@@ -1,4 +1,5 @@
 import unittest
+import subprocess
 
 class TestProcSim(unittest.TestCase):
     def test_pylint(self):
