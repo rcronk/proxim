@@ -2,6 +2,34 @@
 import queue
 
 
+class Simulator():
+    """
+    This is the simulator that orchestrates the simulation.
+    """
+    def __init__(self):
+        """
+        set up the simulator.
+        """
+        self._items = []
+
+    def add(self, item):
+        """
+        Add an item to the simulation
+        """
+        self._items += item
+
+    def run(self):
+        """
+        Run the simulation.
+        """
+        pass
+        # Run each thing on a separate thread.  For how long?  Time speedups?
+        # Should the run command on each thing be in the base class?  It would
+        # wait for queue input and then process it, then get the next one.  The
+        # messages passed could be a class with a terminate type?
+        # Should the simulator be a thing too?  Nested simulators?
+
+
 class Item():
     """
     Abstract base class for all items in the process simulation.
@@ -19,14 +47,18 @@ class Item():
         """
         return self._output
 
+    @property
+    def load(self):
+        return len(self._output)
+        # TODO: Should we be storing input queues instead of output?
 
 class Generator(Item):
     """
-    These generate outputs that will flow to Processors.
+    these generate outputs that will flow to processors.
     """
     def __init__(self):
         """
-        Set up the generator.
+        set up the generator.
         """
         super()
 

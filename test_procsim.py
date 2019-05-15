@@ -12,10 +12,12 @@ class TestProcSim(unittest.TestCase):
         self.assertEqual(0, subprocess.call(['pycodestyle', 'procsim.py']))
 
     def test_simple_process(self):
-        generator = procsim.Generator()
-        load = procsim.LoadBalancer(generator)
-        proc_one = procsim.Processor(load)
-        proc_two = procsim.Processor(load)
+        sim = procsim.Simulator()
+        sim.add(procsim.Generator())
+        sim.add(procsim.LoadBalancer(generator))
+        sim.add(procsim.Processor(load))
+        sim.add(procsim.Processor(load))
+        sim.run()
 
 
 if __name__ == '__main__':
