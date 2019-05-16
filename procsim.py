@@ -3,14 +3,6 @@ import threading
 import queue
 
 
-class Message():
-    """
-    Messages are passed on queues.  We could have terminate and control
-    messages and then user-defined messages.
-    """
-    pass
-
-
 class Simulator():
     """
     This is the simulator that orchestrates the simulation.
@@ -31,7 +23,6 @@ class Simulator():
         """
         Run the simulation.
         """
-        pass
         # Run each thing on a separate thread.  For how long?  Time speedups?
         # Should the run command on each thing be in the base class?  It would
         # wait for queue input and then process it, then get the next one.  The
@@ -49,7 +40,7 @@ class Item(threading.Thread):
         """
         super().__init__()
         self._inputs = []
-        self._queues = {}
+        self._input_queues = {}
         self._outputs = []
 
     @property
@@ -64,13 +55,13 @@ class Item(threading.Thread):
         """
         Return all of this item's input queues.
         """
-        return self._queues
+        return self._input_queues
 
     def get_queue(self, item):
         """
         Return the queue between this item and the item passed in.
         """
-        return self._queues[item]
+        return self._input_queues[item]
 
     @property
     def outputs(self):
@@ -79,14 +70,14 @@ class Item(threading.Thread):
         """
         return self._outputs
 
-    def add_input(self, input):
+    def add_input(self, input_item):
         """
         Add an input object for this item.
         """
-        if input not in self._inputs:
-            self._inputs.append(input)
-            self._queues[input] = queue.Queue()
-            input.add_output(self)
+        if input_item not in self._inputs:
+            self._inputs.append(input_item)
+            self._input_queues[input_item] = queue.Queue()
+            input_item.add_output(self)
 
     def add_output(self, output):
         """
@@ -98,7 +89,10 @@ class Item(threading.Thread):
 
     @property
     def get_total_load(self):
-        return sum([len(x) for x in self._queues])
+        """
+        Returns the total load for this item - all input queue lengths summed.
+        """
+        return sum([len(x) for x in self._input_queues])
 
     def run(self):
         pass
@@ -108,12 +102,6 @@ class Generator(Item):
     """
     these generate outputs that will flow to processors.
     """
-    def __init__(self):
-        """
-        set up the generator.
-        """
-        super().__init__()
-
     def run(self):
         pass
 
@@ -122,12 +110,6 @@ class Processor(Item):
     """
     These convert inputs into outputs.
     """
-    def __init__(self):
-        """
-        Set up the processor.
-        """
-        super().__init__()
-
     def run(self):
         pass
 
@@ -136,12 +118,6 @@ class LoadBalancer(Item):
     """
     This directs inputs to a collection of Processors.
     """
-    def __init__(self):
-        """
-        Set up the LoadBalancer.
-        """
-        super().__init__()
-
     def run(self):
         pass
 
@@ -151,7 +127,3 @@ class Resource(Item):
     We could have various locking resource types.  Like only one at a time
     access, or % slowdown per user of the resource (4 users @ 25% speed each).
     """
-    pass
-
-# Could we define the process as a graph with nodes being generators or
-# processors and edges being queues?
