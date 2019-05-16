@@ -1,5 +1,14 @@
 """ Process Simulator """
+import threading
 import queue
+
+
+class Message():
+    """
+    Messages are passed on queues.  We could have terminate and control
+    messages and then user-defined messages.
+    """
+    pass
 
 
 class Simulator():
@@ -30,7 +39,7 @@ class Simulator():
         # Should the simulator be a thing too?  Nested simulators?
 
 
-class Item():
+class Item(threading.Thread):
     """
     Abstract base class for all items in the process simulation.
     """
@@ -52,6 +61,10 @@ class Item():
         return len(self._output)
         # TODO: Should we be storing input queues instead of output?
 
+    def run(self):
+        pass
+
+
 class Generator(Item):
     """
     these generate outputs that will flow to processors.
@@ -62,8 +75,11 @@ class Generator(Item):
         """
         super()
 
+    def run(self):
+        pass
 
-class Processor():
+
+class Processor(Item):
     """
     These convert inputs into outputs.
     """
@@ -74,8 +90,11 @@ class Processor():
         super()
         self.input = input
 
+    def run(self):
+        pass
 
-class LoadBalancer():
+
+class LoadBalancer(Item):
     """
     This directs inputs to a collection of Processors.
     """
@@ -85,6 +104,17 @@ class LoadBalancer():
         """
         super()
         self.input = input
+
+    def run(self):
+        pass
+
+
+class Resource(Item):
+    """
+    We could have various locking resource types.  Like only one at a time
+    access, or % slowdown per user of the resource (4 users @ 25% speed each).
+    """
+    pass
 
 # Could we define the process as a graph with nodes being generators or
 # processors and edges being queues?
