@@ -13,12 +13,21 @@ class TestProcSim(unittest.TestCase):
 
     def test_simple_process(self):
         sim = procsim.Simulator()
-        generator = procsim.Generator()
-        sim.add(generator)
-        load = procsim.LoadBalancer(generator)
+
+        gen = procsim.Generator()
+        load = procsim.LoadBalancer()
+        p1 = procsim.Processor()
+        p2 = procsim.Processor()
+
+        gen.add_output(load)
+        load.add_output(p1)
+        load.add_output(p2)
+
+        sim.add(gen)
         sim.add(load)
-        sim.add(procsim.Processor(load))
-        sim.add(procsim.Processor(load))
+        sim.add(p1)
+        sim.add(p2)
+
         sim.run()
 
 

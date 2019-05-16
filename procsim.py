@@ -25,7 +25,7 @@ class Simulator():
         """
         Add an item to the simulation
         """
-        self._items += item
+        self._items.append(item)
 
     def run(self):
         """
@@ -47,19 +47,58 @@ class Item(threading.Thread):
         """
         Set up all the things.
         """
-        self._output = queue.Queue()
+        super().__init__()
+        self._inputs = []
+        self._queues = {}
+        self._outputs = []
 
     @property
-    def output(self):
+    def inputs(self):
         """
-        Return this thing's output queue.
+        Return this thing's inputs.
         """
-        return self._output
+        return self._inputs
 
     @property
-    def load(self):
-        return len(self._output)
-        # TODO: Should we be storing input queues instead of output?
+    def queues(self):
+        """
+        Return all of this item's input queues.
+        """
+        return self._queues
+
+    def get_queue(self, item):
+        """
+        Return the queue between this item and the item passed in.
+        """
+        return self._queues[item]
+
+    @property
+    def outputs(self):
+        """
+        Return this thing's outputs.
+        """
+        return self._outputs
+
+    def add_input(self, input):
+        """
+        Add an input object for this item.
+        """
+        if input not in self._inputs:
+            self._inputs.append(input)
+            self._queues[input] = queue.Queue()
+            input.add_output(self)
+
+    def add_output(self, output):
+        """
+        Add an output object for this item.
+        """
+        if output not in self._outputs:
+            self._outputs.append(output)
+            output.add_input(self)
+
+    @property
+    def get_total_load(self):
+        return sum([len(x) for x in self._queues])
 
     def run(self):
         pass
@@ -73,7 +112,7 @@ class Generator(Item):
         """
         set up the generator.
         """
-        super()
+        super().__init__()
 
     def run(self):
         pass
@@ -83,12 +122,11 @@ class Processor(Item):
     """
     These convert inputs into outputs.
     """
-    def __init__(self, input):
+    def __init__(self):
         """
         Set up the processor.
         """
-        super()
-        self.input = input
+        super().__init__()
 
     def run(self):
         pass
@@ -98,12 +136,11 @@ class LoadBalancer(Item):
     """
     This directs inputs to a collection of Processors.
     """
-    def __init__(self, input):
+    def __init__(self):
         """
         Set up the LoadBalancer.
         """
-        super()
-        self.input = input
+        super().__init__()
 
     def run(self):
         pass
