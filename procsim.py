@@ -1,6 +1,12 @@
 """ Process Simulator """
+import logging
 import threading
 import queue
+import random
+import uuid
+import time
+
+import numpy
 
 
 class Simulator():
@@ -19,9 +25,9 @@ class Simulator():
         """
         self._items.append(item)
 
-    def run(self):
+    def run(self, length):
         """
-        Run the simulation.
+        Run the simulation for length seconds.
         """
         # Run each thing on a separate thread.  For how long?  Time speedups?
         # Should the run command on each thing be in the base class?  It would
@@ -42,6 +48,7 @@ class Item(threading.Thread):
         self._inputs = []
         self._input_queues = {}
         self._outputs = []
+        self.keep_going = True
 
     @property
     def inputs(self):
@@ -92,7 +99,7 @@ class Item(threading.Thread):
         """
         Returns the total load for this item - all input queue lengths summed.
         """
-        return sum([len(x) for x in self._input_queues])
+        return sum([x.qsize() for x in self._input_queues])
 
     def run(self):
         pass
@@ -102,8 +109,24 @@ class Generator(Item):
     """
     these generate outputs that will flow to processors.
     """
+    def __init__(self, mean, stdev):
+        """
+        Initializes the generator to sleep a normal distribution around mean
+        seconds given a stdev.
+        """
+        super().__init__()
+        self.mean = mean
+        self.stdev = stdev
+
     def run(self):
-        pass
+        while self.keep_going:
+            output = random.choice(self._outputs)
+            message = uuid.UUID()
+            logging.info('Sending message: %s', message)
+            output.get_queue(self).put(message)
+            delay = numpy.random.normal(loc=self.mean, scale=self.stdev)
+            logging.info('Sleeping %f seconds...', delay)
+            time.sleep(delay)
 
 
 class Processor(Item):
@@ -111,7 +134,19 @@ class Processor(Item):
     These convert inputs into outputs.
     """
     def run(self):
-        pass
+        while self.keep_going:
+            input_queue = random.choice(self._input_queues)
+            try:
+                message = input_queue.get_nowait()
+                logging.info('Got message: %s', message)
+                if message == 'HALT':
+                    self.keep_going = False
+                else:
+                    logging.info('Processing message: %s', message)
+                    time.sleep(0.1)
+                    logging.info('Done processing message: %s', message)
+            except queue.Empty:
+                pass
 
 
 class LoadBalancer(Item):

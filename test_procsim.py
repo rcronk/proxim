@@ -14,7 +14,7 @@ class TestProcSim(unittest.TestCase):
     def test_simple_process(self):
         sim = procsim.Simulator()
 
-        gen = procsim.Generator()
+        gen = procsim.Generator(1.0, 0.3)
         load = procsim.LoadBalancer()
         p1 = procsim.Processor()
         p2 = procsim.Processor()
@@ -28,7 +28,7 @@ class TestProcSim(unittest.TestCase):
         sim.add(p1)
         sim.add(p2)
 
-        sim.run()
+        sim.run(10)
 
 
 if __name__ == '__main__':
