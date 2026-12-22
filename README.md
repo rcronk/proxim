@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 180 tests).
+and each is traced to a test (`uv run pytest`, 183 tests).
 
 ## Install
 

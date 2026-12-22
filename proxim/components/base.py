@@ -540,9 +540,11 @@ class Component:
             if v is None:
                 continue
             spec = self.param_specs[k]
-            if spec.default is not None and self.raw_values.get(k) == spec.default and k not in self.extra_params:
+            sv = spec_value(v)
+            # Compare the resolved value, so "0 s" and 0.0 both count as the default and round trips are stable.
+            if spec.default is not None and (self.raw_values.get(k) == spec.default or sv == spec.default):
                 continue
-            params[k] = spec_value(v)
+            params[k] = sv
         if params:
             d["params"] = params
         if self.extra_params:
