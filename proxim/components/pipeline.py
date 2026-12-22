@@ -51,8 +51,21 @@ class Pipeline(Component):
             if s["name"] in names:
                 raise ModelError(f"{name}: duplicate step {s['name']!r}")
             names.add(s["name"])
-            self.steps.append({"name": s["name"], "deps": list(s.get("deps", [])), "duration": s.get("duration"),
-                               "attrs": dict(s.get("attrs", {})), "kind": s.get("kind", "step")})
+            duration, attrs, kind = s.get("duration"), dict(s.get("attrs", {})), s.get("kind", "step")
+            if s.get("spec"):
+                from ..specs import default_library, SpecError
+                try:
+                    sp = default_library().resolve(s["spec"])
+                except SpecError as e:
+                    raise ModelError(f"{name}: step {s['name']!r}: {e}") from None
+                if sp.type != "Step":
+                    raise ModelError(f"{name}: step {s['name']!r} references {s['spec']!r} which is not a Step spec")
+                if duration is None:
+                    duration = sp.params.get("duration")
+                attrs = {**sp.params.get("attrs", {}), **attrs}
+                kind = s.get("kind", sp.params.get("kind", "step"))
+            self.steps.append({"name": s["name"], "deps": list(s.get("deps", [])), "duration": duration,
+                               "attrs": attrs, "kind": kind, "spec": s.get("spec")})
         for s in self.steps:
             for d in s["deps"]:
                 if d not in names:

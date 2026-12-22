@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Callable, ClassVar
 
+import numpy as np
+
 from ..distributions import Distribution, Constant, from_spec, DistributionError
 from ..errors import ModelError
 from ..expr import Expression, ExpressionError
@@ -485,7 +487,7 @@ class Component:
         self.output_names: list[str] = list(type(self).outputs)
         self.engine = None
         self.ctx = None
-        self.rng = None
+        self.rng = np.random.default_rng(0)  # provisional until bind(); lets specs be sampled for inspection
         self.state = SimpleNamespace()
         self.in_ports: dict[str, InputPort] = {}
         self.out_ports: dict[str, OutputPort] = {}
@@ -493,6 +495,8 @@ class Component:
         self.out_count = 0
         self._params_ns = SimpleNamespace()
         self._explicit_fidelity = fidelity
+        self.spec_name: str | None = None
+        self.spec_overrides: dict[str, Any] = {}
 
     # -- construction helpers ------------------------------------------------
     @property
@@ -503,7 +507,10 @@ class Component:
         kwargs = dict(self.raw_values)
         for k in self.extra_params:
             kwargs.pop(k, None)
-        return type(self)(self.name, extra_params=dict(self.extra_params) or None, **kwargs)
+        c = type(self)(self.name, extra_params=dict(self.extra_params) or None, **kwargs)
+        c.spec_name = self.spec_name
+        c.spec_overrides = dict(self.spec_overrides)
+        return c
 
     def set_param(self, name: str, raw: Any) -> None:
         if name not in self.param_specs:
@@ -518,6 +525,13 @@ class Component:
         d: dict[str, Any] = {"name": self.name, "type": self.type_name}
         if self.declared_fidelity != "statistical":
             d["fidelity"] = self.declared_fidelity
+        if self.spec_name:
+            d["spec"] = self.spec_name
+            if self.spec_overrides:
+                d["params"] = dict(self.spec_overrides)
+            if self.extra_params:
+                d["extra_params"] = dict(self.extra_params)
+            return d
         params = {}
         for k in self.param_specs:
             if k in self.extra_params:

@@ -1,0 +1,14 @@
+name: storage/hdd-7200rpm-generic
+type: Server
+description: Generic 7200 rpm SATA hard disk doing random 4 KiB I/O. One I/O at a time; service time is seek plus rotational latency.
+tags: [storage, hdd, disk]
+params:
+  capacity: 1
+  service_time: {dist: lognormal, mean: 12 ms, std: 4 ms}
+models:
+  detailed:
+    service_time: {expr: "normal(8.5e-3, 2e-3, 1e-3) + uniform(0, 8.33e-3) + item.size / 180e6"}
+provenance:
+  source: estimate
+  date: "2026-12-21"
+  notes: Average seek ~8.5 ms plus mean rotational latency 4.17 ms at 7200 rpm; detailed model adds transfer at ~180 MB/s.

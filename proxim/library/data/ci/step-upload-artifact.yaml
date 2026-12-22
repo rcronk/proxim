@@ -1,0 +1,9 @@
+name: ci/step-upload-artifact
+type: Step
+description: Upload build artifacts; time depends on item.size (bytes) at roughly 50 MB/s plus overhead.
+tags: [ci, step]
+params:
+  duration: {expr: "item.size / 50e6 + 5"}
+provenance:
+  source: estimate
+  date: "2026-12-21"

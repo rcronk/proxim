@@ -1,0 +1,11 @@
+name: storage/ssd-sata-generic
+type: Server
+description: Generic SATA SSD, random 4 KiB reads, queue depth 32.
+tags: [storage, ssd, disk, sata]
+params:
+  capacity: 32
+  service_time: {dist: lognormal, mean: 90 us, std: 40 us}
+provenance:
+  source: estimate
+  date: "2026-12-21"
+  notes: Typical client SATA SSD ~90k IOPS at QD32 with ~0.3 ms average completion latency.

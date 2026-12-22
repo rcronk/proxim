@@ -1,0 +1,10 @@
+name: storage/usb-c-3.2-gen2
+type: ProcessorSharingServer
+description: USB 3.2 Gen 2 (10 Gbit/s) link, ~900 MB/s effective.
+tags: [bus, usb]
+params:
+  rate: 900 MB/s
+  work_from: size
+provenance:
+  source: estimate
+  date: "2026-12-21"

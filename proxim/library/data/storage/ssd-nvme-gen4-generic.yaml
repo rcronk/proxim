@@ -1,0 +1,11 @@
+name: storage/ssd-nvme-gen4-generic
+type: Server
+description: Generic PCIe Gen4 x4 NVMe SSD, random 4 KiB reads, queue depth 128.
+tags: [storage, ssd, disk, nvme]
+params:
+  capacity: 128
+  service_time: {dist: lognormal, mean: 70 us, std: 30 us}
+provenance:
+  source: estimate
+  date: "2026-12-21"
+  notes: Client Gen4 drives reach ~1M IOPS at high queue depth; per-command latency ~70 us.

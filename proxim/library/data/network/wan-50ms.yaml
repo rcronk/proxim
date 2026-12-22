@@ -1,0 +1,10 @@
+name: network/wan-50ms
+type: Delay
+description: Wide-area network one-way propagation delay of about 50 ms with jitter.
+tags: [network, wan]
+params:
+  delay: {dist: normal, mean: 50 ms, std: 5 ms, min: 30 ms}
+provenance:
+  source: estimate
+  date: "2026-12-21"
+  notes: Measure with the ping importer; use half the round-trip time.

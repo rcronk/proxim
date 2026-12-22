@@ -1,0 +1,9 @@
+name: ci/step-cache-restore
+type: Step
+description: Dependency cache restore (hundreds of MB).
+tags: [ci, step]
+params:
+  duration: {dist: lognormal, mean: 25 s, std: 15 s}
+provenance:
+  source: estimate
+  date: "2026-12-21"

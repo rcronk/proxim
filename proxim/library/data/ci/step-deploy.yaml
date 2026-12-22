@@ -1,0 +1,9 @@
+name: ci/step-deploy
+type: Step
+description: Deployment to a staging or production environment.
+tags: [ci, step]
+params:
+  duration: {dist: lognormal, mean: 2 min, std: 1 min}
+provenance:
+  source: estimate
+  date: "2026-12-21"

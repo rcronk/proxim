@@ -1,0 +1,10 @@
+name: network/10gbe-link
+type: ProcessorSharingServer
+description: 10 Gigabit Ethernet link, ~9.4 Gbit/s TCP goodput.
+tags: [network, link, ethernet]
+params:
+  rate: 1.17 GB/s
+  work_from: size
+provenance:
+  source: estimate
+  date: "2026-12-21"

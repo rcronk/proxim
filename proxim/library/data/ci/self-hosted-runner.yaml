@@ -1,0 +1,10 @@
+name: ci/self-hosted-runner
+type: Server
+description: A single self-hosted runner machine. Set capacity to the number of machines in the pool.
+tags: [ci, runner, self-hosted]
+params:
+  capacity: 1
+  speed: 1.0
+provenance:
+  source: estimate
+  date: "2026-12-21"

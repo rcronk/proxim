@@ -1,0 +1,11 @@
+name: ci/github-hosted-8core
+type: Server
+extends: ci/github-hosted-2core
+description: GitHub-hosted larger runner, 8 vCPU.
+tags: [ci, github, runner, larger-runner]
+params:
+  speed: 3.0
+provenance:
+  source: estimate
+  date: "2026-12-21"
+  notes: Typical speedup for parallel builds and test suites; calibrate with measurements.

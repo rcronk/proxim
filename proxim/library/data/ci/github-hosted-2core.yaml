@@ -1,0 +1,12 @@
+name: ci/github-hosted-2core
+type: Server
+description: GitHub-hosted runner pool, standard 2-vCPU Linux runners. Capacity is the plan's concurrent-job limit.
+tags: [ci, github, runner]
+params:
+  capacity: 20
+  speed: 1.0
+provenance:
+  source: estimate
+  url: https://docs.github.com/en/actions/concepts/runners/github-hosted-runners
+  date: "2026-12-21"
+  notes: Concurrency 20 matches the Free plan default; speed 1.0 is the reference for other runner sizes.

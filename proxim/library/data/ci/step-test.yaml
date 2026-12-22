@@ -1,0 +1,9 @@
+name: ci/step-test
+type: Step
+description: Unit and integration test suite for a medium project.
+tags: [ci, step]
+params:
+  duration: {dist: lognormal, mean: 8 min, std: 4 min}
+provenance:
+  source: estimate
+  date: "2026-12-21"

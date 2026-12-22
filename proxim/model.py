@@ -110,6 +110,13 @@ class SimContext:
 
 
 def component_from_dict(d: dict) -> Component:
+    if isinstance(d, dict) and "spec" in d and "name" in d:
+        from .specs import default_library, SpecError
+        try:
+            spec = default_library().resolve(d["spec"])
+            return spec.instantiate(d["name"], fidelity=d.get("fidelity"), **(d.get("params") or {}))
+        except SpecError as e:
+            raise ModelError(str(e)) from None
     if not isinstance(d, dict) or "name" not in d or "type" not in d:
         raise ModelError(f"component definition needs 'name' and 'type': {d!r}")
     type_name = d["type"]

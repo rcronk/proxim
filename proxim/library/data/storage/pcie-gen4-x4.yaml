@@ -1,0 +1,11 @@
+name: storage/pcie-gen4-x4
+type: ProcessorSharingServer
+description: PCIe 4.0 x4 link, ~7 GB/s effective of 7.88 GB/s raw.
+tags: [storage, bus, pcie]
+params:
+  rate: 7 GB/s
+  work_from: size
+provenance:
+  source: datasheet
+  date: "2026-12-21"
+  notes: 16 GT/s per lane with 128b/130b encoding; effective throughput after TLP overhead about 7 GB/s.

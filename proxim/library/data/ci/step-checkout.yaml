@@ -1,0 +1,9 @@
+name: ci/step-checkout
+type: Step
+description: Git checkout of a medium-sized repository (shallow clone).
+tags: [ci, step]
+params:
+  duration: {dist: lognormal, mean: 20 s, std: 10 s}
+provenance:
+  source: estimate
+  date: "2026-12-21"

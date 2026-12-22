@@ -1,0 +1,11 @@
+name: storage/sata-3-bus
+type: ProcessorSharingServer
+description: SATA 3 (6 Gbit/s) link; ~550 MB/s effective after 8b/10b encoding and protocol overhead. Items carry size in bytes.
+tags: [storage, bus, sata]
+params:
+  rate: 550 MB/s
+  work_from: size
+provenance:
+  source: datasheet
+  url: https://sata-io.org/developers/sata-ecosystem/sata-revision-30
+  date: "2026-12-21"

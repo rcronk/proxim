@@ -1,0 +1,4 @@
+{"start": {"connected": [{"remote_host": "10.0.0.2"}], "test_start": {"protocol": "TCP", "duration": 10}},
+ "intervals": [{"sum": {"bits_per_second": 941000000.0, "retransmits": 0}}, {"sum": {"bits_per_second": 939000000.0, "retransmits": 1}}],
+ "end": {"sum_sent": {"bytes": 1175000000, "bits_per_second": 940000000.0, "retransmits": 1},
+         "sum_received": {"bytes": 1172000000, "bits_per_second": 937600000.0}}}

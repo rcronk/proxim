@@ -1,0 +1,101 @@
+"""CI importers (IMP-1): GitHub Actions and GitLab CI job data."""
+from __future__ import annotations
+
+import json
+import os
+import urllib.request
+from typing import Any
+
+from .base import MeasurementRun, ImportError_, parse_time, load_json_source
+
+
+def import_github_actions(src: Any) -> MeasurementRun:
+    """Import jobs from the GitHub Actions API shape: {"jobs": [...]} or a list of jobs.
+
+    Each completed job yields a record (duration = completed - started, wait = started - created)
+    and one record per timed step named "<job>/<step>".
+    """
+    data = load_json_source(src, "github_actions")
+    jobs = data.get("jobs", []) if isinstance(data, dict) else data
+    if not isinstance(jobs, list):
+        raise ImportError_("github_actions: expected a list of jobs or {'jobs': [...]}")
+    run = MeasurementRun(source="github_actions")
+    kept = skipped = 0
+    for job in jobs:
+        if not isinstance(job, dict) or job.get("status") != "completed" or not job.get("completed_at") or not job.get("started_at"):
+            skipped += 1
+            continue
+        name = str(job.get("name", "job"))
+        created = parse_time(job.get("created_at"))
+        started = parse_time(job["started_at"])
+        completed = parse_time(job["completed_at"])
+        labels = job.get("labels") or []
+        attrs = {"conclusion": job.get("conclusion"), "runner": ",".join(labels) if labels else job.get("runner_name"),
+                 "runner_name": job.get("runner_name"), "run_id": job.get("run_id"), "job_id": job.get("id")}
+        wait = (started - created) if created is not None else None
+        run.add(name, start=started, end=completed, wait=wait, kind="job", attrs=attrs)
+        kept += 1
+        for step in job.get("steps") or []:
+            if not step.get("started_at") or not step.get("completed_at"):
+                continue
+            s0, s1 = parse_time(step["started_at"]), parse_time(step["completed_at"])
+            run.add(f"{name}/{step.get('name', 'step')}", start=s0, end=s1, kind="step",
+                    attrs={"conclusion": step.get("conclusion"), "job": name, "run_id": job.get("run_id")})
+    run.metadata.update({"jobs": kept, "skipped": skipped})
+    if kept == 0:
+        raise ImportError_("github_actions: no completed jobs found")
+    return run
+
+
+def fetch_github_actions(repo: str, token: str | None = None, limit: int = 100, workflow_id: str | int | None = None,
+                         branch: str | None = None) -> list[dict]:
+    """Fetch recent workflow runs' jobs from the GitHub API (needs network; token from GITHUB_TOKEN)."""
+    token = token or os.environ.get("GITHUB_TOKEN")
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "proxim"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    base = f"https://api.github.com/repos/{repo}/actions"
+    runs_url = f"{base}/workflows/{workflow_id}/runs" if workflow_id else f"{base}/runs"
+    runs_url += f"?per_page={min(limit, 100)}&status=completed" + (f"&branch={branch}" if branch else "")
+    jobs: list[dict] = []
+
+    def get(url):
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https API host
+            return json.loads(resp.read().decode("utf-8"))
+
+    for r in get(runs_url).get("workflow_runs", [])[:limit]:
+        jobs.extend(get(f"{base}/runs/{r['id']}/jobs?per_page=100").get("jobs", []))
+    return jobs
+
+
+def import_gitlab_ci(src: Any) -> MeasurementRun:
+    """Import GitLab CI jobs (GET /projects/:id/jobs) from a JSON list."""
+    data = load_json_source(src, "gitlab_ci")
+    jobs = data.get("jobs", data) if isinstance(data, dict) else data
+    if not isinstance(jobs, list):
+        raise ImportError_("gitlab_ci: expected a list of jobs")
+    run = MeasurementRun(source="gitlab_ci")
+    kept = skipped = 0
+    for job in jobs:
+        if not isinstance(job, dict) or not job.get("finished_at") or not job.get("started_at"):
+            skipped += 1
+            continue
+        name = str(job.get("name", "job"))
+        started, finished = parse_time(job["started_at"]), parse_time(job["finished_at"])
+        duration = float(job["duration"]) if job.get("duration") is not None else finished - started
+        if job.get("queued_duration") is not None:
+            wait = float(job["queued_duration"])
+        else:
+            created = parse_time(job.get("created_at"))
+            wait = (started - created) if created is not None else None
+        runner = (job.get("runner") or {}).get("description") if isinstance(job.get("runner"), dict) else None
+        run.add(name, duration=duration, start=started, end=finished, wait=wait, kind="job",
+                attrs={"status": job.get("status"), "stage": job.get("stage"), "runner": runner,
+                       "pipeline_id": (job.get("pipeline") or {}).get("id") if isinstance(job.get("pipeline"), dict) else None,
+                       "job_id": job.get("id")})
+        kept += 1
+    run.metadata.update({"jobs": kept, "skipped": skipped})
+    if kept == 0:
+        raise ImportError_("gitlab_ci: no finished jobs found")
+    return run

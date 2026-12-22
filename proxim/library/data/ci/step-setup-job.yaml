@@ -1,0 +1,9 @@
+name: ci/step-setup-job
+type: Step
+description: Runner bootstrap and action download.
+tags: [ci, step]
+params:
+  duration: {dist: lognormal, mean: 6 s, std: 3 s}
+provenance:
+  source: estimate
+  date: "2026-12-21"

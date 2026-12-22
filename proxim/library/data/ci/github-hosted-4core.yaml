@@ -1,0 +1,11 @@
+name: ci/github-hosted-4core
+type: Server
+extends: ci/github-hosted-2core
+description: GitHub-hosted larger runner, 4 vCPU. Speed relative to the 2-core runner for build-type work.
+tags: [ci, github, runner, larger-runner]
+params:
+  speed: 1.7
+provenance:
+  source: estimate
+  date: "2026-12-21"
+  notes: Builds rarely scale linearly with cores; 1.7x is a typical observed speedup. Calibrate with measurements.

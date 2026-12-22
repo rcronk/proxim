@@ -1,0 +1,11 @@
+name: network/1gbe-link
+type: ProcessorSharingServer
+description: Gigabit Ethernet link, ~940 Mbit/s TCP goodput shared among flows. Items carry size in bytes.
+tags: [network, link, ethernet]
+params:
+  rate: 117 MB/s
+  work_from: size
+provenance:
+  source: estimate
+  date: "2026-12-21"
+  notes: Measure with the iperf3 importer for a real link.

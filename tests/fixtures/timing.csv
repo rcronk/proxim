@@ -1,0 +1,7 @@
+component,kind,start,end,size
+pack,box,0.0,12.5,
+pack,box,12.5,24.0,
+pack,box,24.0,37.2,
+label,box,12.5,15.0,
+label,box,24.0,26.6,
+label,box,37.2,39.5,

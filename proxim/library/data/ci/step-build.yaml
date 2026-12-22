@@ -1,0 +1,9 @@
+name: ci/step-build
+type: Step
+description: Compile/build step for a medium project on a 2-core runner.
+tags: [ci, step]
+params:
+  duration: {dist: lognormal, mean: 6 min, std: 3 min}
+provenance:
+  source: estimate
+  date: "2026-12-21"

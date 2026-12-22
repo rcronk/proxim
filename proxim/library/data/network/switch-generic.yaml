@@ -1,0 +1,9 @@
+name: network/switch-generic
+type: Delay
+description: Store-and-forward switch forwarding latency for small frames.
+tags: [network, switch]
+params:
+  delay: {dist: normal, mean: 5 us, std: 1 us, min: 1 us}
+provenance:
+  source: estimate
+  date: "2026-12-21"

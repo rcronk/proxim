@@ -1,0 +1,10 @@
+name: ci/dispatch-delay
+type: Delay
+description: Time between a job becoming ready and a hosted runner picking it up, when capacity is available.
+tags: [ci, github, queue]
+params:
+  delay: {dist: lognormal, mean: 15 s, std: 10 s}
+provenance:
+  source: estimate
+  date: "2026-12-21"
+  notes: Hosted runners typically start within 5-30 s; measure with the GitHub Actions importer (started_at - created_at).

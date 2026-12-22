@@ -1,0 +1,10 @@
+name: ci/artifact-storage
+type: ProcessorSharingServer
+description: Artifact upload/download service; bandwidth is shared among concurrent transfers. Items carry size in bytes.
+tags: [ci, storage, artifacts]
+params:
+  rate: 200 MB/s
+  work_from: size
+provenance:
+  source: estimate
+  date: "2026-12-21"

@@ -1,0 +1,10 @@
+name: storage/uart-115200
+type: ProcessorSharingServer
+description: UART serial link at 115200 baud, 8N1 framing (10 bits per byte).
+tags: [bus, serial, uart]
+params:
+  rate: 11520 B/s
+  work_from: size
+provenance:
+  source: datasheet
+  date: "2026-12-21"
