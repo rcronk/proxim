@@ -1,0 +1,26 @@
+# Random 4 KiB reads from an application across a PCIe Gen4 x4 link to an NVMe SSD and back.
+# The two link components share one processor-sharing resource, as a real full-duplex
+# link would share its DMA engine for the request and completion paths.
+# Try: proxim run examples/nvme_storage_stack.yaml --duration "2 s" --warmup "0.2 s"
+name: nvme-storage-stack
+description: Application -> PCIe -> NVMe SSD -> PCIe -> application, 4 KiB random reads.
+components:
+  - name: app
+    type: Source
+    params:
+      interarrival: {dist: exponential, mean: 12 us}     # ~83k IOPS offered load
+      kind: io
+      size: 4 KiB
+  - name: pcie_request
+    spec: storage/pcie-gen4-x4
+  - name: ssd
+    spec: storage/ssd-nvme-gen4-generic
+  - name: pcie_completion
+    spec: storage/pcie-gen4-x4
+  - name: done
+    type: Sink
+connections:
+  - {from: app, to: pcie_request}
+  - {from: pcie_request, to: ssd}
+  - {from: ssd, to: pcie_completion}
+  - {from: pcie_completion, to: done}

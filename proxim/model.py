@@ -475,10 +475,23 @@ class Model:
 
     @staticmethod
     def _allowed_params(comp: dict) -> dict[str, Any]:
+        """Parameter names a component accepts, mapped to their current base value (default or spec value)."""
         if comp.get("type") == "Composite":
             return {k: v.get("default") for k, v in (comp.get("param_specs") or {}).items()}
-        desc = registry.describe(comp["type"], comp.get("fidelity"))
+        if comp.get("spec"):
+            from .specs import default_library, SpecError
+            try:
+                spec = default_library().resolve(comp["spec"])
+            except SpecError as e:
+                raise ModelError(str(e)) from None
+            type_name = spec.type
+            spec_params = spec.params_for(comp.get("fidelity") or spec.fidelity)
+        else:
+            type_name = comp["type"]
+            spec_params = {}
+        desc = registry.describe(type_name, comp.get("fidelity"))
         allowed = {k: v.get("default") for k, v in desc["params"].items()}
+        allowed.update(spec_params)
         for k in (comp.get("extra_params") or {}):
             allowed[k] = comp["extra_params"][k]
         return allowed

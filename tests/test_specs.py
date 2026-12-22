@@ -125,3 +125,20 @@ def test_pipeline_steps_from_specs():
     r = m.run(duration="2 h", seed=1)
     assert r.components["p"]["jobs_completed"] == 2
     assert Model.from_yaml(m.to_yaml()).to_dict() == m.to_dict()
+
+
+def test_overrides_can_scale_a_spec_parameter():
+    """Scaling a parameter that only the spec defines wraps the spec's value (ANA-3 knobs on spec components)."""
+    m = Model.from_dict({"name": "s", "components": [
+        {"name": "a", "type": "Source", "params": {"interarrival": 10, "kind": "x", "count": 3}},
+        {"name": "d", "spec": "ci/dispatch-delay"},
+        {"name": "z", "type": "Sink"}],
+        "connections": [{"from": "a", "to": "d"}, {"from": "d", "to": "z"}]})
+    m2 = m.with_overrides({"d.delay": {"scale": 0.5}})
+    d = m2.to_dict()["components"][1]
+    assert d["spec"] == "ci/dispatch-delay" and d["params"]["delay"]["dist"] == "scaled"
+    assert d["params"]["delay"]["base"]["dist"] == "lognormal"
+    base = m.run(duration=1000, seed=1).items["x"]["latency"]["mean"]
+    assert m2.run(duration=1000, seed=1).items["x"]["latency"]["mean"] == pytest.approx(base / 2, rel=0.01)
+    from proxim.analysis import knobs_for
+    assert any(k["path"] == "d.delay" and k["kind"] == "scale" for k in knobs_for(m))

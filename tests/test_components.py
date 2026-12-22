@@ -1,4 +1,4 @@
-"""CMP-1, CMP-4, CMP-7, RES-5, ANA-1/2: base components, queues, statistics."""
+"""CMP-1, CMP-4, CMP-7, ENG-7, RES-5, ANA-1/2: base components, queues, external adapter, statistics."""
 import pytest
 
 from proxim.model import Model, QueueSpec, ModelError

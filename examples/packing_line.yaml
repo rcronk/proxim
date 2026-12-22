@@ -1,0 +1,32 @@
+# A manual packing line: orders arrive, three packers pack, one labeler labels,
+# boxes are palletized in groups of 20 and moved by a forklift that is shared
+# with inbound work (modelled as a counted resource).
+# Try: proxim run examples/packing_line.yaml --duration "8 h" --warmup "30 min"
+name: packing-line
+description: Orders -> pack (3 workers) -> label -> palletize (20) -> forklift -> shipped.
+resources:
+  forklift: {kind: exclusive}
+components:
+  - name: orders
+    type: Source
+    params: {interarrival: {dist: exponential, mean: 20 s}, kind: order}
+  - name: pack
+    type: Server
+    params: {capacity: 3, service_time: {dist: lognormal, mean: 50 s, std: 15 s}}
+  - name: label
+    type: Server
+    params: {capacity: 1, service_time: {dist: triangular, low: 8 s, mode: 12 s, high: 20 s}}
+  - name: palletize
+    type: Batch
+    params: {size: 20, timeout: 15 min, kind: pallet}
+  - name: move
+    type: Server
+    params: {resource: forklift, service_time: {dist: normal, mean: 3 min, std: 40 s, min: 1 min}}
+  - name: shipped
+    type: Sink
+connections:
+  - {from: orders, to: pack, queue: {capacity: 50, on_full: block}}
+  - {from: pack, to: label}
+  - {from: label, to: palletize}
+  - {from: palletize, to: move}
+  - {from: move, to: shipped}

@@ -1,0 +1,45 @@
+# A CI/CD pipeline: commits trigger a 7-step DAG. Steps run on a pool of hosted
+# runners after a dispatch delay; deploys go to a single self-hosted deployer.
+# Try: proxim run examples/ci_pipeline.yaml --duration "24 h" --warmup "2 h"
+#      proxim sensitivity examples/ci_pipeline.yaml --duration "24 h" --warmup "2 h" --objective items.job.latency.p95
+name: ci-pipeline
+description: Commits flow through a build/test/deploy DAG on a shared runner pool.
+components:
+  - name: commits
+    type: Source
+    params:
+      interarrival: {dist: exponential, mean: 6 min}
+      kind: job
+      size: {dist: lognormal, mean: 80 MB, std: 30 MB}   # artifact size, used by the upload step
+  - name: pipeline
+    type: Pipeline
+    params:
+      steps:
+        - {name: checkout, spec: ci/step-checkout}
+        - {name: restore_cache, spec: ci/step-cache-restore, deps: [checkout]}
+        - {name: build, spec: ci/step-build, deps: [restore_cache]}
+        - {name: lint, duration: {dist: lognormal, mean: 90 s, std: 30 s}, deps: [checkout]}
+        - {name: test, spec: ci/step-test, deps: [build]}
+        - {name: upload, spec: ci/step-upload-artifact, deps: [build]}
+        - {name: deploy, spec: ci/step-deploy, deps: [test, lint, upload], attrs: {runner: deployer}}
+  - name: dispatch
+    spec: ci/dispatch-delay
+  - name: route
+    type: FanOut
+    params: {outputs: [runners, deployer], policy: by_attr, attr: runner, default: runners}
+  - name: runners
+    spec: ci/github-hosted-2core
+    params: {capacity: 4}
+  - name: deployer
+    spec: ci/self-hosted-runner
+  - name: done
+    type: Sink
+connections:
+  - {from: commits, to: pipeline.in}
+  - {from: pipeline.steps, to: dispatch}
+  - {from: dispatch, to: route}
+  - {from: route.runners, to: runners}
+  - {from: route.deployer, to: deployer}
+  - {from: runners, to: pipeline.done}
+  - {from: deployer, to: pipeline.done}
+  - {from: pipeline.out, to: done}

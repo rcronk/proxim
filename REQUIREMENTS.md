@@ -1,6 +1,7 @@
 # proxim Requirements
 
-Status: draft v1, 2026-12-21. Decisions recorded in the log at the end.
+Status: v1.0 implemented 2026-12-21. Every Must is implemented and traced to a test
+(tests/test_golden.py enforces this). Should/May status is in section 10.
 
 ## 1. Vision
 
@@ -278,6 +279,20 @@ proposed spec via DST-3.
 - Optimizer library: Optuna is the pragmatic choice; confirm license and
   footprint.
 - Name: `proxim`, chosen 2026-12-21. Free on PyPI at that date (procsim was taken by a BPMN simulator).
+
+## 10. Implementation status of Should and May items (v1.0)
+
+| Item | Status |
+|---|---|
+| ENG-7 external adapter | Done: `ExternalCall` component; full hardware-in-the-loop remains a May. |
+| LIB-3 storage and network specs | Done: generic HDD, SATA and NVMe SSDs, SATA/PCIe/USB-C/UART links, Ethernet links, switch, WAN delay. |
+| LIB-5 spec inheritance | Done: `extends` chains resolved by the Library. |
+| IMP-3 fio JSON | Done. blktrace deferred to v1.1 (needs blkparse text parsing). |
+| IMP-4 iperf3 and ping | Done. |
+| ANA-6 stability flags | Done: saturation, growing queues, growing WIP, drops. |
+| VAL-4 calibration history | Partial: calibration results carry measurement ids; a per-spec history view is deferred. |
+| MCP-5 CLI with identical JSON | Done for run, experiment, sensitivity, optimize, import, propose (`--format json`). |
+| NeXosim backend, GUI | Not started (Later). |
 
 ## 9. Decision log (2026-12-21)
 

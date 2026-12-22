@@ -1,0 +1,36 @@
+"""Every shipped example validates and runs."""
+import glob
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from proxim.model import Model
+
+ROOT = Path(__file__).resolve().parent.parent
+EXAMPLES = sorted(glob.glob(str(ROOT / "examples" / "*.yaml")))
+DURATIONS = {"ci_pipeline": ("6 h", "30 min"), "nvme_storage_stack": ("0.2 s", "0.02 s"), "packing_line": ("4 h", "20 min")}
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=[Path(p).stem for p in EXAMPLES])
+def test_example_validates_and_runs(path):
+    m = Model.load(path)
+    assert [p for p in m.validate() if p.severity == "error"] == []
+    duration, warmup = DURATIONS[Path(path).stem]
+    r = m.run(duration=duration, warmup=warmup, seed=1)
+    assert r.throughput > 0
+    assert Model.from_yaml(m.to_yaml()).to_dict() == m.to_dict()
+
+
+def test_examples_cover_the_three_domains():
+    stems = {Path(p).stem for p in EXAMPLES}
+    assert {"ci_pipeline", "nvme_storage_stack", "packing_line"} <= stems
+
+
+@pytest.mark.slow
+def test_closed_loop_script_runs(tmp_path):
+    out = subprocess.run([sys.executable, str(ROOT / "examples" / "closed_loop.py")], capture_output=True, text=True,
+                         timeout=600, cwd=tmp_path)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert "predicted vs actual" in out.stdout
