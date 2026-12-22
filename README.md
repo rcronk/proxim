@@ -438,7 +438,8 @@ at the end stay on screen. Use the HTML page for exploring, the SVG for embeddin
 [examples/diagrams/](examples/diagrams/) holds the loop model and the CI model drawn from a
 run, the packing line's structure, the CI model as Mermaid and as a SMIL animation, and all
 three models as D2 (`d2 --layout elk examples/diagrams/ci_pipeline.d2 ci.svg`, or paste one
-into https://play.d2lang.com).
+into https://play.d2lang.com); `ci_pipeline.d2.svg` and `home_projects.d2.svg` are D2's own
+renderings of two of them (dagre and ELK layouts).
 
 ## Real code in the loop
 

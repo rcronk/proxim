@@ -202,8 +202,12 @@ def _d2s(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
 
 
-def _md(lines: list[str]) -> str:
-    esc = [l.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") for l in lines]
+def _md(lines: list[str], width: int = 64) -> str:
+    """A D2 markdown block; long lines are wrapped because D2 sizes the block from its own font metrics."""
+    wrapped: list[str] = []
+    for l in lines:
+        wrapped += _wrap(l, width)
+    esc = [l.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") for l in wrapped]
     return "|md\n" + "\n".join("  " + l + "  " for l in esc) + "\n|"
 
 

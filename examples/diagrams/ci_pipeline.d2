@@ -37,11 +37,14 @@ legend_: |md
   **Legend**  
   job: circle #0072B2  
   step: square #E69F00  
-  fill: green &lt;50% · yellow &lt;80% · orange &lt;95% · red ≥95% utilization; red outline = busiest  
+  fill: green &lt;50% · yellow &lt;80% · orange &lt;95% · red ≥95%  
+    utilization; red outline = busiest  
 | {near: bottom-right}
 notes_: |md
   **Notes**  
-  1. runners: busiest component: utilization 73%, queue mean 1.0, wait p95 4.154 min  
-  2. pipeline: most common critical path: checkout → restore_cache → build → test → deploy  
+  1. runners: busiest component: utilization 73%, queue mean 1.0,  
+    wait p95 4.154 min  
+  2. pipeline: most common critical path: checkout → restore_cache  
+    → build → test → deploy  
   3. done: 262 job: latency mean 21.91 min, p95 32.52 min  
 | {near: bottom-left}
