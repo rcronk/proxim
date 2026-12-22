@@ -170,3 +170,118 @@ def test_github_actions_step_names_are_normalized_across_action_versions():
     specs, _ = propose_specs(run, prefix="r")
     names = {s.name for s in specs}
     assert "r/build/actions-checkout" in names and "r/build/post-actions-checkout" in names
+
+
+# --- blktrace (IMP-3) ---------------------------------------------------------
+def test_imp3_blktrace_pairs_dispatch_and_completion():
+    from proxim.importers import import_blktrace
+    run = import_blktrace(FIX / "blkparse.txt")
+    assert run.source == "blktrace"
+    assert set(run.components()) == {"sda/write", "sda/read", "sda/arrivals"}  # the name comes from the summary block
+    assert run.durations("sda/write") == pytest.approx([0.0005, 0.0002])       # D to C: time in the device
+    assert run.waits("sda/write") == pytest.approx([0.000049, 0.00001])        # Q to D: the merged request waits from its first bio
+    assert run.sizes("sda/write") == pytest.approx([8192, 4096])               # 512-byte sectors
+    assert run.durations("sda/read") == pytest.approx([0.00019, 0.0003])
+    assert run.sizes("sda/read") == pytest.approx([32768, 4096])
+    w = run.extras["sda/write"]
+    assert w["queue_depth"] == 2 and w["total_ios"] == 2
+    assert w["iops"] == pytest.approx(2 / 0.002) and w["bandwidth"] == pytest.approx(12288 / 0.002)
+    assert 0 < w["mean_in_flight"] < 2
+    # arrivals are the queue (Q) instants; the flush without a sector range is not an I/O to a location
+    assert run.durations("sda/arrivals") == pytest.approx([0.000009, 0.00009, 0.0009, 0.00002])
+    md = run.metadata
+    assert md["time_base"] == "relative" and md["devices"] == {"8,0": "sda"}
+    assert md["merges"] == 1 and md["completions_without_dispatch"] == 1 and md["dispatched_never_completed"] == 1
+
+
+def test_imp3_blktrace_names_and_errors(tmp_path):
+    from proxim.importers import import_blktrace
+    text = (FIX / "blkparse.txt").read_text()
+    events = "\n".join(l for l in text.splitlines() if l.startswith("  8,0"))
+    assert "8,0/write" in import_blktrace(events).components()          # no summary: the device number is the name
+    assert "nvme0n1/write" in import_blktrace(events, devices={"8,0": "nvme0n1"}).components()
+    with pytest.raises(ImportError_, match="no blkparse event lines"):
+        import_blktrace("this is not a trace\nat all\n")
+    only_q = "\n".join(l for l in events.splitlines() if "  Q  " in l)
+    with pytest.raises(ImportError_, match="issue.*complete"):
+        import_blktrace(only_q)
+    binary = tmp_path / "sda.blktrace.0"
+    binary.write_bytes(b"\x07\x74\x72\x61\x65\x00\x00\x01" * 8)
+    with pytest.raises(ImportError_, match="blkparse"):
+        import_blktrace(binary)
+    with pytest.raises(ImportError_, match="not found"):
+        import_blktrace(tmp_path / "missing.txt")
+
+
+def _synthetic_trace(n=400, depth=4, seed=3):
+    """A device with `depth` slots and lognormal service; requests arrive in a Poisson stream."""
+    rng = np.random.default_rng(seed)
+    t, free, rows, seq = 0.0, [0.0] * depth, [], 0
+    for i in range(n):
+        t += rng.exponential(0.0004)
+        slot = min(range(depth), key=lambda k: free[k])
+        d = max(t + 2e-6, free[slot])
+        c = d + rng.lognormal(np.log(0.001), 0.4)
+        free[slot] = c
+        sec = 8 * i
+        rows += [(t, "Q", sec), (d, "D", sec), (c, "C", sec)]
+    out = []
+    for ts, act, sec in sorted(rows):
+        seq += 1
+        out.append(f"259,0    0 {seq:8d} {ts:14.9f}  77  {act}   R {sec} + 8 [{'0' if act == 'C' else 'fio'}]")
+    return "\n".join(out)
+
+
+def test_imp3_blktrace_proposes_device_wait_and_arrival_specs():
+    from proxim.importers import import_blktrace
+    run = import_blktrace(_synthetic_trace(), devices={"259,0": "nvme0n1"})
+    assert run.extras["nvme0n1/read"]["queue_depth"] == 4
+    specs, fits = propose_specs(run, prefix="lab")
+    by = {s.name: s for s in specs}
+    dev = by["lab/nvme0n1/read"]
+    assert dev.type == "Server" and dev.params["capacity"] == 4 and "storage" in dev.tags
+    assert 1e-4 < dev.instantiate("disk").sample("service_time") < 2e-2
+    assert by["lab/nvme0n1/read-wait"].type == "Delay"                   # Q to D, the scheduler queue
+    src = by["lab/nvme0n1/arrivals"]
+    assert src.type == "Source" and "profile" not in src.params           # trace time is not time of day
+    assert dev.provenance.measurement_id == run.id
+
+
+def test_imp3_blktrace_cli_and_mcp(tmp_path, capsys):
+    from proxim.cli import main
+    from proxim.mcp_server import Session
+    out = tmp_path / "run.json"
+    assert main(["import", "blktrace", str(FIX / "blkparse.txt"), "--device", "8,0=disk0", "--out", str(out), "--format", "json"]) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert "disk0/write" in d["components"] and d["summary"]["disk0/write"]["queue_depth"] == 2
+    assert MeasurementRun.load(out).metadata["devices"] == {"8,0": "disk0"}
+    assert main(["import", "fio", str(FIX / "fio.json"), "--device", "8,0=disk0"]) == 2
+    assert "--device" in capsys.readouterr().err
+    s = Session(store_path=tmp_path / "s.sqlite")
+    m = s.import_measurements("blktrace", str(FIX / "blkparse.txt"), options={"devices": {"8,0": "disk0"}})
+    assert "disk0/read" in m["components"] and m["metadata"]["merges"] == 1
+
+
+def test_imp3_blktrace_specs_reproduce_the_traced_queue():
+    """Closing the loop on a trace: the proposed arrival and device specs, wired Source -> Server -> Sink, give back
+    the queue wait the trace measured (Q to D), which no spec carries: it emerges from the arrivals and the capacity."""
+    from proxim.importers import import_blktrace
+    from proxim.model import Model
+    from proxim.components.basic import Sink
+    from proxim.validation import compare_to_measurements
+    run = import_blktrace(_synthetic_trace(n=6000, seed=5), devices={"259,0": "nvme0n1"})
+    by = {s.name: s for s in propose_specs(run, prefix="lab")[0]}
+    m = Model("blk")
+    m.add(by["lab/nvme0n1/arrivals"].instantiate("arrivals"))
+    m.add(by["lab/nvme0n1/read"].instantiate("nvme0n1/read"))
+    m.add(Sink("done"))
+    m.connect("arrivals", "nvme0n1/read")
+    m.connect("nvme0n1/read", "done")
+    r = m.run(duration=6.0, warmup=0.3, seed=1, log_level="off")
+    cmp = compare_to_measurements(r, run, {
+        "components.nvme0n1/read.service.mean": ("nvme0n1/read", "duration", "mean"),
+        "components.nvme0n1/read.wait.mean": ("nvme0n1/read", "wait", "mean"),
+        "components.nvme0n1/read.wait.p95": ("nvme0n1/read", "wait", "p95")})["metrics"]
+    assert abs(cmp["components.nvme0n1/read.service.mean"]["relative_error"]) < 0.05
+    assert abs(cmp["components.nvme0n1/read.wait.mean"]["relative_error"]) < 0.25
+    assert abs(cmp["components.nvme0n1/read.wait.p95"]["relative_error"]) < 0.25

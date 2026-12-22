@@ -62,7 +62,7 @@ uv run proxim optimize examples/ci_pipeline.yaml --duration "24 h" --warmup "2 h
 Bring in real data, fit distributions, and get library specs with measurement provenance:
 
 ```bash
-uv run proxim import github_actions jobs.json --out run.json     # or gitlab_ci, fio, iperf3, ping, csv
+uv run proxim import github_actions jobs.json --out run.json     # or gitlab_ci, fio, blktrace, iperf3, ping, csv
 uv run proxim propose run.json --prefix myrepo --save
 uv run proxim specs list --prefix myrepo/
 ```
@@ -295,6 +295,7 @@ calibrate them with your own data.
 | github_actions | `{"jobs": [...]}` from the API, or `owner/repo` to fetch live | job and step durations, queue waits, runner labels |
 | gitlab_ci | `GET /projects/:id/jobs` JSON | job durations, queued_duration, stage, runner |
 | fio | `fio --output-format=json` | latency distribution per job and direction, IOPS, bandwidth, queue depth |
+| blktrace | the text `blkparse -i <device>` prints (`--device 8,0=sda` names a device) | per device and direction: time in the device (D to C), queue time (Q to D), request sizes; arrival gaps; IOPS, bandwidth, peak and mean requests in the device |
 | iperf3 | `iperf3 --json` | link goodput |
 | ping | ping text | round-trip time samples |
 

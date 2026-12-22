@@ -85,6 +85,8 @@ def _kinds(run: MeasurementRun, comp: str) -> set[str]:
 
 def arrival_profile(run: MeasurementRun, comp: str, tz_offset_hours: float = 0.0) -> list[float] | None:
     """24 hourly weights (mean 1) from a component's arrival instants (`end` of each gap record), or None."""
+    if run.metadata.get("time_base") == "relative":  # seconds since a trace began say nothing about the hour
+        return None
     ends = [r["end"] for r in run.records if r["component"] == comp and r.get("end") is not None]
     if len(ends) < 24:
         return None
@@ -156,7 +158,7 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
                               provenance=prov.model_copy(update={"notes": note})))
             continue
         waits = [w for w in run.waits(comp) if w is not None]
-        if waits and len(waits) >= max(1, min_samples) and "/" not in comp:
+        if waits and len(waits) >= max(1, min_samples) and ("/" not in comp or run.source == "blktrace"):
             wd, wreport = fit_samples(waits)
             wreport["component"] = comp + " (wait)"
             fits.append(wreport)

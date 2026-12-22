@@ -374,6 +374,7 @@ up; an animation shows the flow and the pile-ups happening.
 - v1.3 (2026-12-22) Text exports (Mermaid, D2, Excalidraw, draw.io), SMIL SVG
   animation, D2 rendering through an installed engine (VIS-8); live view of a
   paced run (VIS-7).
+- v1.4 (2026-12-22) blktrace importer (IMP-3 complete).
 - Later: NeXosim backend, hardware-in-the-loop (SIL-8), GUI.
 
 ## 8. Open questions
@@ -406,7 +407,7 @@ p90) move between seeds.
 | ENG-7 external adapter | Superseded by SIL-1..7 (2026-12-22): `ExternalCall` takes a Python callable, an importable function, a JSON-lines subprocess or an HTTP endpoint, reports or measures timing, records calls; `Model.swap`, `proxim run --swap`, `proxim swap-compare`, MCP `swap_component` and `compare_swap`. Hardware-in-the-loop (SIL-8) remains a May. |
 | LIB-3 storage and network specs | Done: generic HDD, SATA and NVMe SSDs, SATA/PCIe/USB-C/UART links, Ethernet links, switch, WAN delay. |
 | LIB-5 spec inheritance | Done: `extends` chains resolved by the Library. |
-| IMP-3 fio JSON | Done. blktrace deferred to v1.1 (needs blkparse text parsing). |
+| IMP-3 fio JSON and blktrace | Done. blktrace (2026-12-22): `import_blktrace` reads the text `blkparse` prints; per device and direction each request issued (D) and completed (C) gives a duration (D to C), a wait (Q to D, from the first bio of a merged request) and a size; `<device>/arrivals` holds the gaps between Q instants; extras carry IOPS, bandwidth and the peak and mean number of requests in the device (`queue_depth`, `mean_in_flight`). `propose` turns that into a Server (capacity = peak in flight), a wait Delay and a Source; no hourly profile is proposed from trace-relative time. A test wires the proposed Source and Server together and gets the traced queue wait back within 25%. Written against blkparse's documented default format with a hand-built fixture: this machine has no blktrace and no root, so it has not yet read a trace captured from a real device. |
 | IMP-4 iperf3 and ping | Done. |
 | ANA-6 stability flags | Done: saturation, growing queues, growing WIP, drops. |
 | VAL-4 calibration history | Done (2026-12-22): `calibrate --store` records each calibrated parameter with its resolved value and originating spec; `proxim history` and the MCP `calibration_history` tool list them with drift (first vs last mean) per spec and parameter. |

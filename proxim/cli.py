@@ -14,7 +14,7 @@ from .analysis import _f
 from .components.base import registry
 from .errors import ProximError
 from .experiments import RunConfig, Scenario, ResultsStore, run_experiment, sweep
-from .importers import (MeasurementRun, import_csv, import_github_actions, import_gitlab_ci, import_fio, import_iperf3,
+from .importers import (MeasurementRun, import_csv, import_github_actions, import_gitlab_ci, import_fio, import_blktrace, import_iperf3,
                         import_ping, propose_specs)
 from .model import Model
 from .optimize import optimize
@@ -409,11 +409,19 @@ def cmd_optimize(a) -> int:
 
 
 IMPORTERS = {"csv": import_csv, "github_actions": import_github_actions, "gitlab_ci": import_gitlab_ci, "fio": import_fio,
-             "iperf3": import_iperf3, "ping": import_ping}
+             "blktrace": import_blktrace, "iperf3": import_iperf3, "ping": import_ping}
 
 
 def cmd_import(a) -> int:
-    run = IMPORTERS[a.kind](a.source)
+    if a.device and a.kind != "blktrace":
+        raise ProximError("--device names a block device in a blktrace import; it does not apply to " + a.kind)
+    if a.kind == "blktrace":
+        bad = [d for d in a.device or [] if "=" not in d]
+        if bad:
+            raise ProximError(f"--device {bad[0]!r} must look like MAJ,MIN=NAME (for example 8,0=sda)")
+        run = import_blktrace(a.source, devices=dict(d.split("=", 1) for d in a.device or []))
+    else:
+        run = IMPORTERS[a.kind](a.source)
     if a.out:
         run.save(a.out)
         print(f"saved measurement run {run.id} ({len(run.records)} records) to {a.out}", file=sys.stderr)
@@ -797,6 +805,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("kind", choices=sorted(IMPORTERS))
     p.add_argument("source")
     p.add_argument("--out", default=None, help="save the measurement run JSON here")
+    p.add_argument("--device", action="append", metavar="MAJ,MIN=NAME",
+                   help="blktrace only: name a device of the trace (8,0=sda); repeatable")
     p.add_argument("--format", choices=["yaml", "json"], default="yaml")
     p.set_defaults(fn=cmd_import)
 

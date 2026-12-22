@@ -19,7 +19,7 @@ from . import analysis
 from .components.base import registry
 from .errors import ProximError, ModelError
 from .experiments import (RunConfig, Scenario, ResultsStore, ExperimentResults, run_experiment, sweep as _sweep)
-from .importers import (MeasurementRun, import_csv, import_github_actions, import_gitlab_ci, import_fio, import_iperf3,
+from .importers import (MeasurementRun, import_csv, import_github_actions, import_gitlab_ci, import_fio, import_blktrace, import_iperf3,
                         import_ping, propose_specs as _propose, fetch_github_actions)
 from .model import Model, component_from_dict
 from .optimize import optimize as _optimize
@@ -652,11 +652,13 @@ class Session:
     # -- measurements and validation ---------------------------------------------
     @_guard
     def import_measurements(self, kind: str, source: str, options: dict | None = None) -> dict:
-        """Import real measurements. kind: csv, github_actions, gitlab_ci, fio, iperf3, ping, json (a saved run).
+        """Import real measurements. kind: csv, github_actions, gitlab_ci, fio, blktrace, iperf3, ping, json (a saved run).
         source: a file path, or for github_actions 'owner/repo' to fetch live (needs GITHUB_TOKEN). A csv has columns
         component, duration (or start,end) and optionally kind (service|wait|arrival: a wait row is a queue wait, an
         arrival row's gap feeds a Source spec), size and attributes; options {columns: {component: ..., duration: ...}}
-        renames columns. describe_measurements shows the result."""
+        renames columns. blktrace takes the text `blkparse` prints (not the binary trace): per device and direction
+        the time in the device (D to C) as duration, the queue time (Q to D) as wait, and the arrival gaps; options
+        {devices: {"8,0": "sda"}} names devices. describe_measurements shows the result."""
         options = options or {}
         if kind == "csv":
             run = import_csv(source, **options)
@@ -669,6 +671,8 @@ class Session:
             run = import_gitlab_ci(source)
         elif kind == "fio":
             run = import_fio(source)
+        elif kind == "blktrace":
+            run = import_blktrace(source, **options)
         elif kind == "iperf3":
             run = import_iperf3(source)
         elif kind == "ping":
@@ -676,7 +680,7 @@ class Session:
         elif kind == "json":
             run = MeasurementRun.load(source)
         else:
-            raise ToolError("kind must be one of csv, github_actions, gitlab_ci, fio, iperf3, ping, json")
+            raise ToolError("kind must be one of csv, github_actions, gitlab_ci, fio, blktrace, iperf3, ping, json")
         self.measurements[run.id] = run
         return {"measurement_id": run.id, "source": run.source, "components": run.components(), "records": len(run.records),
                 "summary": run.summary(), "metadata": run.metadata}
