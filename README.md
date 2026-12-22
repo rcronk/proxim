@@ -117,7 +117,7 @@ A device whose service time depends on its load:
 at depths 1 to 64 on the same disk. The trace shows no queue in front of the device (it takes
 all 64 at once) and its own time rising from 154 us to 465 us, so the model is a `Server` whose
 `load_factor` reads `state.busy`, with a `Delay` for the time fio sees outside the device. Fitted
-on depths 4, 16 and 64, it predicts depths 2, 8 and 32 within 8.4% on IOPS and 12.2% on time in
+on depths 4, 16 and 64, it predicts depths 2, 8 and 32 within 6.0% on IOPS and 7.0% on time in
 the device. The summary per depth is in
 [examples/data/disk_blktrace_sweep.json](examples/data/disk_blktrace_sweep.json).
 
@@ -126,7 +126,8 @@ that circulates through a `Merge`. Nothing completes, so item latency is empty a
 says so in a note; read the loop from the device's `throughput` and from the `Merge`'s `cycle`,
 the time one item takes to come round again.
 
-`proxim types -v` lists every component type with its parameters, ports and metrics.
+`proxim types -v` lists every component type with its ports and parameters (and which are
+required); `proxim metrics MODEL.yaml` lists every metric path a run of the model produces.
 
 ## Concepts
 
@@ -386,7 +387,10 @@ model's `droplet_build`, and a measured `job/step` matches that step of a `Pipel
 nothing matches, the error lists the measured names and the model's names side by side.
 With a blktrace run and the fio run of the same job, `proxim measurements BLK.json --fio
 FIO.json` prints the time fio saw outside the device (its completion latency less the trace's
-queue wait and time in the device), which a model needs as a `Delay` beside the device. The
+queue wait and time in the device), which a model needs as a `Delay` beside the device. For a
+closed loop it also prints the time of one pass (depth / IOPS) and what of that is outside the
+device, which is a little more: fio's latency leaves out the time between a completion and the
+next submission. It warns when the two runs do not look like the same job. The
 same file gives the same measurement id every time it is imported, from the CLI or over MCP.
 
 `proxim measurements RUN.json` prints a measurement run's components and statistics, and

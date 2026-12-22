@@ -648,7 +648,7 @@ def test_imp_capacity_is_named_for_what_it_is():
     b = import_blktrace(_synthetic_trace(n=300))
     assert b.extras["259,0/read"]["peak_in_flight"] == b.extras["259,0/read"]["queue_depth"]
     spec = next(s for s in propose_specs(b, prefix="lab")[0] if s.name == "lab/259-0/read")
-    assert "peak number of requests" in spec.description and "not the device's limit" in spec.description
+    assert "most requests the device held at once" in spec.description and "not the device's limit" in spec.description
 
 
 def test_imp_time_outside_the_device_and_stable_ids(tmp_path, capsys):
@@ -707,3 +707,70 @@ def test_imp_a_startup_burst_of_page_ins_is_outside_the_job():
     assert e["iops"] == pytest.approx(1000, rel=0.01)
     assert e["queue_depth"] == 1 and e["peak_in_flight"] == 12 and e["total_ios"] == 2012
     assert e["outside_window"] == 12
+
+
+def test_imp_condensing_a_long_sample_keeps_its_mean():
+    """11,419 heavy-tailed samples condensed to 2,000 came out 4% high: the groups were 6 and 5 long, the long ones
+    at the small end."""
+    import numpy as np
+    from proxim.importers.propose import _empirical_spec
+    rng = np.random.default_rng(3)
+    x = np.concatenate([rng.normal(120e-6, 5e-6, 11000), rng.uniform(1e-3, 2.4e-3, 419)])
+    s = np.array(_empirical_spec(x)["samples"])
+    assert len(s) == 2000 and s.mean() == pytest.approx(x.mean(), rel=1e-9)
+    assert np.percentile(s, 95) == pytest.approx(np.percentile(x, 95), rel=0.02)
+
+
+def test_imp_fio_samples_have_fios_own_mean_and_percentiles():
+    """Samples rebuilt from fio's percentiles ran 9% over fio's exact mean (a straight line through a long tail)."""
+    import numpy as np
+    raw = json.loads((FIX / "fio.json").read_text())
+    f = import_fio(FIX / "fio.json")
+    for comp in f.components():
+        e = f.extras[comp]
+        if not e.get("latency_mean") or comp.endswith("/sync"):
+            continue
+        d = np.array(f.durations(comp))
+        assert d.mean() == pytest.approx(e["latency_mean"], rel=0.005)
+        job = next(j for j in raw["jobs"] if j["jobname"] == comp.split("/")[0])
+        pct = (job[comp.split("/")[1]].get("clat_ns") or {}).get("percentile") or {}
+        if "50.000000" in pct:
+            assert np.percentile(d, 50) == pytest.approx(pct["50.000000"] * 1e-9, rel=0.03)
+
+
+def test_imp_time_outside_per_pass_and_mismatched_runs(capsys):
+    from proxim.importers import import_blktrace, time_outside_device
+    rows = []
+    for i in range(400):                                  # one read at a time, 1 ms apart, 130 us in the device
+        t = i * 0.001
+        rows += [(t, "Q", "R", f"{1000 + 8 * i} + 8 [fio]"), (t + 0.00001, "D", "R", f"{1000 + 8 * i} + 8 [fio]"),
+                 (t + 0.00014, "C", "R", f"{1000 + 8 * i} + 8 [0]")]
+    blk = import_blktrace(_blk(*sorted(rows)))
+    def fio(iops):
+        return import_fio({"jobs": [{"jobname": "j", "job options": {"iodepth": "1", "rw": "randread"}, "read": {
+            "total_ios": 400, "iops": iops, "clat_ns": {"mean": 160000, "min": 150000, "max": 170000,
+                                                        "percentile": {"50.000000": 160000}}}}]})
+    row = time_outside_device(blk, fio(1000.0))[0]
+    assert row["pass_time"] == pytest.approx(0.001) and row["outside_per_pass"] == pytest.approx(0.001 - 0.00014, rel=0.01)
+    assert "mismatch" not in row
+    assert "do not look like the same job" in time_outside_device(blk, fio(5000.0))[0]["mismatch"]
+
+
+def test_cli_types_say_what_is_required_and_metrics_take_overrides(tmp_path, capsys):
+    from proxim.cli import main
+    assert main(["types", "-v"]) == 0
+    out = capsys.readouterr().out
+    assert "interarrival: quantity/time required" in out and "connected as <name>.<input>" in out
+    model = tmp_path / "m.yaml"
+    model.write_text("""
+name: m
+components:
+  - {name: src, type: Source, params: {interarrival: 1.0}}
+  - {name: work, type: Server, params: {service_time: 0.1}}
+  - {name: done, type: Sink}
+connections:
+  - {from: src, to: work}
+  - {from: work, to: done}
+""")
+    assert main(["metrics", str(model), "--duration", "50", "--override", "work.capacity=3", "--filter", "work.capacity"]) == 0
+    assert "| 3 " in capsys.readouterr().out

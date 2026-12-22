@@ -501,7 +501,8 @@ def cmd_compare(a) -> int:
     mm = _parse_metric_map(a.map) or metric_map_for(r, run)
     if not mm:
         raise ProximError(no_match_message(r, run) + " On the command line: "
-                          "--map components.brain_poll.batch_age.p50=brain-pickup:duration:p50")
+                          "--map components.brain_poll.batch_age.p50=brain-pickup:duration:p50, or a measured fact: "
+                          "--map components.disk.throughput=sda/read:iops")
     cmp = compare_to_measurements(r, run, mm)
     if a.format == "json":
         _emit(cmp, "json")
@@ -729,10 +730,18 @@ def cmd_measurements(a) -> int:
             raise ProximError(f"no read/write/discard component is in both {a.run} and {a.fio}; the first must be a "
                               f"blktrace import and --fio a fio import of the same job")
         print("\nTime outside the device (fio's completion latency less the trace's queue wait and time in the device):\n")
-        print(analysis._table(["direction", "fio latency", "in device", "queue wait", "outside the device", "share"],
+        print(analysis._table(["direction", "fio latency", "in device", "queue wait", "outside the device", "share",
+                               "one pass (depth / IOPS)", "outside per pass"],
                               [[x["direction"], _f(x["fio_latency"], "time"), _f(x["in_device"], "time"),
-                                _f(x["queue_wait"], "time"), _f(x["outside"], "time"), f"{x['share_of_fio_latency']:.0%}"]
-                               for x in rows]))
+                                _f(x["queue_wait"], "time"), _f(x["outside"], "time"), f"{x['share_of_fio_latency']:.0%}",
+                                _f(x.get("pass_time"), "time") if x.get("pass_time") else "-",
+                                _f(x.get("outside_per_pass"), "time") if x.get("pass_time") else "-"] for x in rows]))
+        for x in rows:
+            if x.get("mismatch"):
+                print(f"\nwarning: {x['mismatch']}")
+        if any(x.get("pass_time") for x in rows):
+            print("\nFor a closed loop of that many requests use `outside per pass` as the Delay: it includes the time "
+                  "between a completion and the next submission, which fio's latency leaves out.")
         print("\nThat is the path above the block layer. A model built from the trace alone leaves it out: put it in as "
               "a Delay beside the device (a closed loop without it runs too fast).")
     print("\nIn --map, a measured component's durations are the field `duration` and its waits `wait`.")
@@ -741,10 +750,12 @@ def cmd_measurements(a) -> int:
 
 def cmd_types(a) -> int:
     for t in registry.list_types():
-        print(f"{t['type']} [{t['fidelity']}]  in={t['inputs']} out={t['outputs']}")
+        ins = t["inputs"] or ("the names in `inputs`, connected as <name>.<input>" if "inputs" in t["params"] else [])
+        print(f"{t['type']} [{t['fidelity']}]  in={ins} out={t['outputs']}")
         if a.verbose:
             for n, p in t["params"].items():
-                print(f"    {n}: {p['kind']}/{p['dimension']} default={p['default']}  {p['description']}")
+                need = "required" if p.get("required") else f"default={p['default']}"
+                print(f"    {n}: {p['kind']}/{p['dimension']} {need}  {p['description']}")
     return 0
 
 
@@ -922,7 +933,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     p.add_argument("run", help="measurement run JSON from `proxim import`")
     run_args(p)
-    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat> (repeatable); "
+    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat>, or <metric path>=<measured component>:<fact> "
+                   "for a recorded number such as iops (repeatable); "
                                                  "default: match component names")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.set_defaults(fn=cmd_compare)
@@ -934,7 +946,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_args(p)
     p.add_argument("--space", action="append", required=True,
                    help="path=low:high, path=scale:low:high (keeps a distribution's shape) or path=a,b,c (repeatable)")
-    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat> (repeatable)")
+    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat>, or <metric path>=<measured component>:<fact> "
+                   "for a recorded number such as iops (repeatable)")
     p.add_argument("--metric", action="append", help="restrict the auto-matched metrics to these paths")
     p.add_argument("--trials", type=int, default=20)
     p.add_argument("--replications", type=int, default=1)
@@ -949,6 +962,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("metrics", help="list every metric path of a run with its value and unit")
     p.add_argument("model", help="model YAML to run, or a results JSON written by `proxim run --save`")
     p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
+    p.add_argument("--override", action="append", help="path=value (repeatable)")
     run_args(p)
     p.add_argument("--filter", action="append", help="only paths containing this text (repeatable)")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")

@@ -14,7 +14,11 @@ import numpy as np
 from .base import MeasurementRun, ImportError_, load_json_source
 
 
-def _samples_from_percentiles(pct: dict[str, float], lo: float | None, hi: float | None, n: int, scale: float) -> np.ndarray:
+def _samples_from_percentiles(pct: dict[str, float], lo: float | None, hi: float | None, n: int, scale: float,
+                              mean: float | None = None) -> np.ndarray:
+    """n samples whose percentiles are the given ones. Between two percentiles the curve is a power of the
+    position, the same power throughout, chosen so that the samples' mean is `mean` when that is given: a straight
+    line between the sparse upper percentiles of a long tail put the mean 9% over fio's own."""
     pts = sorted((float(k) / 100.0, float(v) * scale) for k, v in pct.items())
     if not pts:
         return np.empty(0)
@@ -27,7 +31,24 @@ def _samples_from_percentiles(pct: dict[str, float], lo: float | None, hi: float
         ps.append(1.0)
         vs.append(hi * scale)
     u = (np.arange(n) + 0.5) / n
-    return np.interp(u, ps, vs)
+    if mean is None or len(ps) < 2:
+        return np.interp(u, ps, vs)
+    pa, va = np.asarray(ps), np.asarray(vs)
+    i = np.clip(np.searchsorted(pa, u, side="right") - 1, 0, len(pa) - 2)
+    t = np.clip((u - pa[i]) / (pa[i + 1] - pa[i]), 0.0, 1.0)
+
+    def curve(g: float) -> np.ndarray:
+        return va[i] + (va[i + 1] - va[i]) * t ** g
+    lo_g, hi_g = 0.05, 50.0                    # a larger power bends every segment down, so the mean falls
+    if not curve(hi_g).mean() < mean < curve(lo_g).mean():
+        return np.interp(u, ps, vs)            # the mean is outside what these percentiles allow: leave the line
+    for _ in range(60):
+        g = math.sqrt(lo_g * hi_g)
+        if curve(g).mean() > mean:
+            lo_g = g
+        else:
+            hi_g = g
+    return curve(math.sqrt(lo_g * hi_g))
 
 
 def import_fio(src: Any, samples_per_job: int = 2000) -> MeasurementRun:
@@ -53,7 +74,8 @@ def import_fio(src: Any, samples_per_job: int = 2000) -> MeasurementRun:
             if not clat and d.get("clat"):
                 clat, scale = d["clat"], 1e-6
             pct = clat.get("percentile") or {}
-            samples = _samples_from_percentiles(pct, clat.get("min"), clat.get("max"), samples_per_job, scale)
+            samples = _samples_from_percentiles(pct, clat.get("min"), clat.get("max"), samples_per_job, scale,
+                                                float(clat["mean"]) * scale if clat.get("mean") else None)
             if samples.size == 0 and clat.get("mean"):
                 samples = np.full(samples_per_job, float(clat["mean"]) * scale)
             for s in samples:
@@ -66,7 +88,7 @@ def import_fio(src: Any, samples_per_job: int = 2000) -> MeasurementRun:
             lat = sync.get("lat_ns") or {}
             comp = f"{name}/sync"
             samples = _samples_from_percentiles(lat.get("percentile") or {}, lat.get("min"), lat.get("max"),
-                                                samples_per_job, 1e-9)
+                                                samples_per_job, 1e-9, float(lat["mean"]) * 1e-9 if lat.get("mean") else None)
             if samples.size == 0 and lat.get("mean"):
                 samples = np.full(samples_per_job, float(lat["mean"]) * 1e-9)
             for s in samples:
@@ -438,8 +460,19 @@ def time_outside_device(blk: MeasurementRun, fio: MeasurementRun) -> list[dict[s
         d = blk.durations(bc)
         w = blk.waits(bc)
         device, wait = sum(d) / len(d), (sum(w) / len(w) if w else 0.0)
-        seen = float(fio.extras[fc]["latency_mean"])
-        out.append({"direction": direction, "fio_component": fc, "blktrace_component": bc, "fio_latency": seen,
-                    "in_device": device, "queue_wait": wait, "outside": seen - device - wait,
-                    "share_of_fio_latency": (seen - device - wait) / seen if seen else None})
+        fe, be = fio.extras[fc], blk.extras.get(bc, {})
+        seen = float(fe["latency_mean"])
+        row = {"direction": direction, "fio_component": fc, "blktrace_component": bc, "fio_latency": seen,
+               "in_device": device, "queue_wait": wait, "outside": seen - device - wait,
+               "share_of_fio_latency": (seen - device - wait) / seen if seen else None}
+        both = [c for c in fio.components() if c.split("/")[-1] in ("read", "write", "trim") and fio.extras.get(c, {}).get("iops")]
+        if fe.get("iops") and fe.get("configured_iodepth") and len(both) == 1:
+            # one pass of a closed loop of `iodepth` requests: longer than fio's latency by the time between a
+            # completion and the next submission, which fio's clock leaves out
+            row["pass_time"] = fe["configured_iodepth"] / fe["iops"]
+            row["outside_per_pass"] = row["pass_time"] - device - wait
+        if fe.get("iops") and be.get("iops") and abs(be["iops"] / fe["iops"] - 1) > 0.10:
+            row["mismatch"] = (f"the trace saw {be['iops']:.4g} {direction}s a second and fio reports {fe['iops']:.4g}: "
+                               f"these do not look like the same job")
+        out.append(row)
     return out

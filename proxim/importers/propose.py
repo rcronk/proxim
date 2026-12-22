@@ -64,8 +64,19 @@ def _empirical_spec(x: np.ndarray) -> dict[str, Any]:
     did not: one 60 ms outlier among 26,000 reads near 129 us put them all in one bin over a millisecond wide.)"""
     if len(x) <= MAX_EMPIRICAL:
         return Empirical(samples=[float(v) for v in x]).to_spec()
-    groups = np.array_split(np.sort(x), MAX_EMPIRICAL)
-    return Empirical(samples=[float(g.mean()) for g in groups]).to_spec()
+    return Empirical(samples=[float(v) for v in condense(x, MAX_EMPIRICAL)]).to_spec()
+
+
+def condense(x, m: int) -> np.ndarray:
+    """Means of m groups of the sorted samples, every group the same length (a fraction of a sample at the edges
+    when the count is not a multiple of m), so the mean of the result is the mean of the samples."""
+    x = np.sort(np.asarray(x, dtype=float))
+    n = len(x)
+    if n <= m:
+        return x
+    total = np.concatenate([[0.0], np.cumsum(x)])
+    edges = np.arange(m + 1) * (n / m)
+    return np.diff(np.interp(edges, np.arange(n + 1), total)) / (n / m)
 
 
 def _check_spec(spec: dict[str, Any], x: np.ndarray) -> dict[str, float]:
@@ -234,8 +245,9 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
                               + (f" ({extra.get('rw')}, bs={extra.get('block_size')})" if extra.get("rw") else "")
                               + ("; capacity is fio's configured iodepth, the most the job kept outstanding, not a "
                                  "measured limit of the device" if "configured_iodepth" in extra else
-                                 "; capacity is the peak number of requests in the device at once during the trace "
-                                 "(what the workload reached, not the device's limit)" if "peak_in_flight" in extra else "")
+                                 "; capacity is the most requests the device held at once during the job in this "
+                                 "trace (what this workload reached, not the device's limit: a capture at a higher "
+                                 "queue depth shows more, so set capacity to the depth you are modelling)" if "peak_in_flight" in extra else "")
                               + (f"; the capacity is the whole device's, shared with "
                                  f"{', '.join(extra['shares_device_with'])}: to model the device once, for all its I/O, "
                                  f"use {prefix}/{spec_slug(extra['device_component'])}"

@@ -10,6 +10,9 @@ The model is a closed loop of N requests over a Server that holds them all, whos
 the depth-1 distribution times `1 + a * max(0, busy - k)`, and a Delay for the time fio sees outside
 the device (linear in N). `a`, `k` and the Delay's line are fitted on depths 4, 16 and 64; depths 2,
 8 and 32 are predicted without having been seen.
+
+The search here is a plain grid to keep the example in one file; `proxim calibrate` does the same job
+for a model in YAML. It takes about a minute.
 """
 import json
 from pathlib import Path
@@ -26,8 +29,8 @@ FIT, HELD_OUT = [4, 16, 64], [2, 8, 32]
 
 # time outside the device: a line through the calibration depths (least squares)
 n = len(FIT)
-mx, my = sum(FIT) / n, sum(meas[q]["outside_device"] for q in FIT) / n
-c1 = sum((q - mx) * (meas[q]["outside_device"] - my) for q in FIT) / sum((q - mx) ** 2 for q in FIT)
+mx, my = sum(FIT) / n, sum(meas[q]["outside_per_pass"] for q in FIT) / n
+c1 = sum((q - mx) * (meas[q]["outside_per_pass"] - my) for q in FIT) / sum((q - mx) ** 2 for q in FIT)
 c0 = my - c1 * mx
 
 
@@ -55,7 +58,7 @@ def error(a: float, k: float) -> float:
 
 
 print(f"outside the device: {c0 * 1e6:.1f} us + {c1 * 1e6:.2f} us per request in the loop (fit on depths {FIT})")
-print("fitting the load dependence ...", flush=True)
+print("fitting the load dependence (35 candidates, about a minute) ...", flush=True)
 best = min(((error(a, k), a, k) for k in (2, 4, 6, 8, 10) for a in (0.02, 0.025, 0.03, 0.035, 0.04, 0.045, 0.05)))
 err, a, k = best
 print(f"service time = depth-1 time x (1 + {a} x max(0, in flight - {k})); mean abs error on depths {FIT}: {err:.1%}\n")

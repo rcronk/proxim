@@ -740,6 +740,29 @@ from them, cold. It raised 20 points. Fixed, each with a test unless marked:
 | The component reference and the `Session` class were hard to find | README points at `proxim types -v`; `Session` has a docstring (no test). |
 | The disk example reads as the device's limit | README and the example say it measures a Python benchmark; fio reached 90,000 a second at depth 16. The example prints progress. |
 
+### Changes from the cold-drive agent round on the depth sweep (2026-12-22)
+
+A fresh agent imported the depth 1, 8 and 64 captures, built a closed loop for depth 8 from the
+proposed specs and ran the sweep example, with the README and the CLI help only. It raised 14
+points. Fixed, each with a test unless marked:
+
+| Seen | Change |
+|---|---|
+| The proposed service time was 4.5% over the trace's mean (162.2 us against 154.7 us) | Condensing a long sample to 2,000 values split it into groups of 6 and 5, the longer ones at the small end. `condense` now gives every group the same length, a fraction of a sample at the edges, and keeps the mean exactly. The example's data was rebuilt with it. |
+| fio's samples had a mean of 180.6 us beside fio's own `latency_mean` of 165.2 us | Samples rebuilt from fio's percentiles follow a power curve between percentiles, the power chosen so their mean is fio's; the percentiles stay where fio put them. |
+| The Delay from `measurements --fio` made a closed loop 4.5% too fast once the service time was right: 8 / 43,319 is 184.7 us, fio's latency 178.8 us | The table adds one pass (depth / IOPS) and the time outside per pass (27.6 us against 21.7 us at depth 8), and says to use it for a closed loop. |
+| `measurements blk1.json --fio fio8.json` printed a table without complaint | A warning when the trace's rate and fio's differ by over 10%. |
+| The depth-1 spec has `capacity: 1` and the loop of 8 ran at 6,196 a second | The description says the capacity is what this job reached and to set it to the depth being modelled (wording; the number is what was measured). |
+| The closed-loop note named two metrics the report does not show | The note carries the throughput and the mean time of a pass. |
+| `metrics` had no `--override` | Added. |
+| `--map comp:iops` worked and was not in the help; `types -v` did not say `interarrival` is required or how a Merge's inputs are named; the README promised metrics from `types -v` | Help text, `required`, the port syntax, and the README points at `proxim metrics` (no test for the help text). |
+| The sweep example: 72 s with one line of progress, a data file with no account of how it was made, a service-input row 2.7% off | Progress line with the count, an `about` in the data file, the per-pass outside time; the service-input row is now within 1.3% and the held-out depths within 6.0% and 7.0%. |
+
+Not changed: `calibrate` with eight random trials can miss a scale that lies inside the space and
+says "no improvement" when it does; a two-sample flush is still proposed as a spec; a blktrace
+import without `--device` names components after the file, so `compare` against a model needs
+`--map`.
+
 The last two points, closed after the sweep, each with a test: a `Merge` times an item that
 comes round again (`components.<merge>.cycle`, the time of one pass of a closed loop, named in
 the `closed_loop` note); and a shared resource no longer counts a request granted at once as
@@ -764,7 +787,7 @@ The device takes every request at once at every depth (queue wait stays near 1 u
 equals the depth), so the load dependence is inside it: flat to depth 8, then rising about 5 us
 per request in flight. `examples/disk_depth_sweep.py` models that with `load_factor` reading
 `state.busy` and a Delay for the time outside; fitted on depths 4, 16 and 64 it predicts 2, 8 and
-32 within 8.4% on IOPS and 12.2% on time in the device (the largest miss is depth 32).
+32 within 6.0% on IOPS and 7.0% on time in the device (the largest miss is depth 32).
 
 What the sweep showed in the importer, fixed with a test:
 

@@ -211,9 +211,11 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
         out.append({"kind": "closed_loop", "component": busiest or "", "severity": "info",
                     "message": "no Sink: a closed loop, so no item completes and item latency is empty. Read the loop "
                                "from its components"
-                               + "".join(f"; components.{n}.cycle is the time of one pass" for n, c in r.components.items()
-                                         if isinstance(c.get("cycle"), dict))
-                               + (f": components.{busiest}.throughput is the rate of passes, and one pass takes the "
+                               + "".join(f"; components.{n}.cycle is the time of one pass (mean "
+                                         f"{format_quantity(c['cycle']['mean'], 'time')})" for n, c in r.components.items()
+                                         if isinstance(c.get("cycle"), dict) and c["cycle"].get("mean") is not None)
+                               + (f": components.{busiest}.throughput is the rate of passes "
+                                  f"({r.components[busiest].get('throughput') or 0:.4g} a second), and one pass takes the "
                                   f"population divided by that rate (wait + service at each stage)" if busiest else "")})
     for name, c in r.components.items():
         if c.get("type") == "ExternalCall" and (c.get("timed_by") or {}).get("wall", 0) and c.get("calls"):
