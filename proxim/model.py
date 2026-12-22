@@ -1,0 +1,492 @@
+"""Model: topology of components, resources and connections (CMP-8, CMP-9), and running it."""
+from __future__ import annotations
+
+import copy
+import time as _time
+from dataclasses import dataclass
+from typing import Any
+
+import yaml
+
+from .components.base import (Component, Item, QueueSpec, PortQueue, registry, spec_value)
+from .components.composite import Composite
+from .engine import Engine, CountedResource, ProcessorSharing
+from .errors import ModelError
+from .monitors import LevelMonitor, SampleMonitor
+from .results import Results, downsample
+from .units import to_base, UnitError
+
+__all__ = ["Model", "QueueSpec", "ModelError", "Problem", "component_from_dict", "SimContext"]
+
+
+@dataclass
+class Problem:
+    severity: str  # "error" | "warning"
+    component: str | None
+    message: str
+
+    def to_dict(self) -> dict:
+        return {"severity": self.severity, "component": self.component, "message": self.message}
+
+
+@dataclass
+class Connection:
+    src: str
+    src_port: str
+    dst: str
+    dst_port: str
+    queue: QueueSpec
+
+    def to_dict(self) -> dict:
+        d = {"from": f"{self.src}.{self.src_port}", "to": f"{self.dst}.{self.dst_port}"}
+        q = self.queue.to_dict()
+        if q:
+            d["queue"] = q
+        return d
+
+
+RESOURCE_FIELDS = {
+    "counted": {"capacity": "count", "preemptive": None},
+    "exclusive": {"preemptive": None},
+    "processor_sharing": {"rate": None, "max_users": "count"},
+}
+
+
+class SimContext:
+    """Per-run shared state handed to every component."""
+
+    def __init__(self, engine: Engine, model_name: str):
+        self.engine = engine
+        self.model_name = model_name
+        self.resources: dict[str, Any] = {}
+        self.components: dict[str, Component] = {}
+        self._next_id = 0
+        self.wip: dict[str, LevelMonitor] = {}
+        self.completed: dict[str, int] = {}
+        self.latency: dict[str, SampleMonitor] = {}
+
+    def _wip(self, kind: str) -> LevelMonitor:
+        m = self.wip.get(kind)
+        if m is None:
+            m = self.wip[kind] = LevelMonitor(self.engine.now)
+        return m
+
+    def new_item(self, kind: str = "item", created: float | None = None, **fields) -> Item:
+        self._next_id += 1
+        item = Item(self._next_id, kind=kind, created=self.engine.now if created is None else created, **fields)
+        self._wip(kind).increment(self.engine.now)
+        return item
+
+    def copy_item(self, item: Item) -> Item:
+        self._next_id += 1
+        c = Item(self._next_id, kind=item.kind, created=item.created, priority=item.priority, size=item.size,
+                 work=item.work, attrs=dict(item.attrs), parent=item.parent)
+        c.history = [list(h) for h in item.history]
+        c.meta = dict(item.meta)
+        self._wip(item.kind).increment(self.engine.now)
+        return c
+
+    def item_completed(self, item: Item) -> None:
+        self._wip(item.kind).decrement(self.engine.now)
+        self.completed[item.kind] = self.completed.get(item.kind, 0) + 1
+        self.latency.setdefault(item.kind, SampleMonitor()).add(self.engine.now - item.created)
+        self.engine.item_completed()
+
+    def item_absorbed(self, item: Item) -> None:
+        self._wip(item.kind).decrement(self.engine.now)
+
+    def hold_item(self, item: Item) -> None:
+        """A parent item is parked inside a component while children or steps run."""
+
+    def release_item(self, item: Item) -> None:
+        """The parked parent continues."""
+
+    def reset(self, now: float) -> None:
+        for m in self.wip.values():
+            m.reset(now)
+        self.completed = {}
+        for m in self.latency.values():
+            m.reset()
+
+
+def component_from_dict(d: dict) -> Component:
+    if not isinstance(d, dict) or "name" not in d or "type" not in d:
+        raise ModelError(f"component definition needs 'name' and 'type': {d!r}")
+    type_name = d["type"]
+    fidelity = d.get("fidelity")
+    cls = registry.get(type_name, fidelity)
+    if cls is Composite:
+        from .components.composite import _param_from_dict
+        specs = {k: _param_from_dict(k, v) for k, v in (d.get("param_specs") or {}).items()}
+        children = [component_from_dict(c) for c in d.get("components", [])]
+        return Composite(d["name"], components=children, connections=d.get("connections", []),
+                         inputs=d.get("inputs", {}), outputs=d.get("outputs", {}), params=specs,
+                         values=d.get("params", {}), fidelity=fidelity)
+    params = dict(d.get("params") or {})
+    kwargs: dict[str, Any] = {}
+    if fidelity is not None:
+        kwargs["fidelity"] = fidelity
+    if d.get("extra_params"):
+        kwargs["extra_params"] = dict(d["extra_params"])
+    return cls(d["name"], **kwargs, **params)
+
+
+class Model:
+    def __init__(self, name: str = "model", description: str = ""):
+        self.name = name
+        self.description = description
+        self.components: dict[str, Component] = {}
+        self.connections: list[Connection] = []
+        self.resources: dict[str, dict[str, Any]] = {}
+
+    # -- building -----------------------------------------------------------
+    def add(self, component: Component) -> Component:
+        if not isinstance(component, Component):
+            raise ModelError(f"add() expects a Component, got {component!r}")
+        if component.name in self.components:
+            raise ModelError(f"duplicate component name {component.name!r}")
+        if component.name == "resources":
+            raise ModelError("'resources' is a reserved name")
+        self.components[component.name] = component
+        return component
+
+    def remove(self, name: str) -> None:
+        if name not in self.components:
+            raise ModelError(f"no component named {name!r}")
+        del self.components[name]
+        self.connections = [c for c in self.connections if c.src != name and c.dst != name]
+
+    def add_resource(self, name: str, kind: str = "counted", capacity: int | None = None, preemptive: bool = False,
+                     rate: Any = None, max_users: int | None = None) -> None:
+        if name in self.resources:
+            raise ModelError(f"duplicate resource name {name!r}")
+        if kind not in RESOURCE_FIELDS:
+            raise ModelError(f"unknown resource kind {kind!r}; known: {sorted(RESOURCE_FIELDS)}")
+        spec: dict[str, Any] = {"kind": kind}
+        if kind == "exclusive":
+            spec["capacity"] = 1
+        elif kind == "counted":
+            spec["capacity"] = int(to_base(capacity if capacity is not None else 1, "count"))
+        if kind in ("counted", "exclusive"):
+            spec["preemptive"] = bool(preemptive)
+        if kind == "processor_sharing":
+            if rate is None:
+                raise ModelError(f"resource {name!r}: processor_sharing needs a rate")
+            spec["rate"] = to_base(rate, None) if isinstance(rate, str) else float(rate)
+            if max_users is not None:
+                spec["max_users"] = int(max_users)
+        self.resources[name] = spec
+
+    def _resolve(self, spec: str, direction: str) -> tuple[str, str]:
+        if not isinstance(spec, str) or not spec:
+            raise ModelError(f"invalid port reference {spec!r}")
+        if "." in spec:
+            comp_name, port = spec.split(".", 1)
+        else:
+            comp_name, port = spec, None
+        comp = self.components.get(comp_name)
+        if comp is None:
+            raise ModelError(f"unknown component {comp_name!r}")
+        names = comp.input_names if direction == "input" else comp.output_names
+        if not names:
+            raise ModelError(f"{comp_name} ({comp.type_name}) has no {direction} ports")
+        if port is None:
+            if len(names) != 1:
+                raise ModelError(f"{comp_name} has several {direction} ports {names}; specify one as '{comp_name}.<port>'")
+            port = names[0]
+        if port not in names:
+            raise ModelError(f"{comp_name} has no {direction} port {port!r}; options: {names}")
+        return comp_name, port
+
+    def connect(self, src: str, dst: str, queue: QueueSpec | dict | None = None) -> Connection:
+        sc, sp = self._resolve(src, "output")
+        dc, dp = self._resolve(dst, "input")
+        for c in self.connections:
+            if c.src == sc and c.src_port == sp:
+                raise ModelError(f"output {sc}.{sp} is already connected to {c.dst}.{c.dst_port}")
+        if queue is None:
+            q = QueueSpec()
+        elif isinstance(queue, QueueSpec):
+            q = queue
+        else:
+            q = QueueSpec.from_dict(queue)
+        conn = Connection(sc, sp, dc, dp, q)
+        self.connections.append(conn)
+        return conn
+
+    def disconnect(self, src: str) -> None:
+        sc, sp = self._resolve(src, "output")
+        self.connections = [c for c in self.connections if not (c.src == sc and c.src_port == sp)]
+
+    # -- structure ----------------------------------------------------------
+    def _flatten(self, comps: dict[str, Component]) -> tuple[dict[str, Component], list[tuple]]:
+        """Return all leaf-and-composite components by full name, and all connections at leaf level."""
+        flat: dict[str, Component] = {}
+        conns: list[tuple] = []
+
+        def walk(comp: Component, full: str):
+            flat[full] = comp
+            if isinstance(comp, Composite):
+                comp.resolve_refs()
+                for child in comp.children.values():
+                    walk(child, f"{full}.{child.name}")
+                for sc, sp, dc, dp, q in comp.internal_connections:
+                    conns.append((f"{full}.{sc}", sp, f"{full}.{dc}", dp, q))
+
+        for name, comp in comps.items():
+            walk(comp, name)
+        for c in self.connections:
+            conns.append((c.src, c.src_port, c.dst, c.dst_port, c.queue))
+        resolved = []
+        for sc, sp, dc, dp, q in conns:
+            s_full, s_port = self._leaf(flat, sc, sp, "output")
+            d_full, d_port = self._leaf(flat, dc, dp, "input")
+            resolved.append((s_full, s_port, d_full, d_port, q))
+        return flat, resolved
+
+    @staticmethod
+    def _leaf(flat: dict[str, Component], full: str, port: str, direction: str) -> tuple[str, str]:
+        comp = flat[full]
+        while isinstance(comp, Composite):
+            mapping = comp.exposed_inputs if direction == "input" else comp.exposed_outputs
+            if port not in mapping:
+                raise ModelError(f"{full} has no exposed {direction} port {port!r}")
+            child, port = mapping[port]
+            full = f"{full}.{child}"
+            comp = flat[full]
+        return full, port
+
+    def validate(self) -> list[Problem]:
+        problems: list[Problem] = []
+        try:
+            flat, conns = self._flatten(self.components)
+        except ModelError as e:
+            return [Problem("error", None, str(e))]
+        out_connected = {(s, sp) for s, sp, _, _, _ in conns}
+        in_connected = {(d, dp) for _, _, d, dp, _ in conns}
+        for full, comp in flat.items():
+            if isinstance(comp, Composite):
+                continue
+            for o in comp.output_names:
+                if (full, o) not in out_connected:
+                    problems.append(Problem("error", full, f"output port {o!r} is not connected; items would be lost"))
+            for i in comp.input_names:
+                if (full, i) not in in_connected:
+                    problems.append(Problem("warning", full, f"input port {i!r} is not connected"))
+            res = comp.values.get("resource") if "resource" in comp.param_specs else None
+            if res and res not in self.resources:
+                problems.append(Problem("error", full, f"references unknown resource {res!r}"))
+        # queue spec conflicts on shared input ports
+        seen: dict[tuple, QueueSpec] = {}
+        for _, _, d, dp, q in conns:
+            prev = seen.get((d, dp))
+            if prev is not None and prev != q and q != QueueSpec() and prev != QueueSpec():
+                problems.append(Problem("warning", d, f"input {dp!r} has conflicting queue specs; the first wins"))
+            seen.setdefault((d, dp), q)
+        return problems
+
+    # -- running ------------------------------------------------------------
+    def run(self, duration: Any = None, seed: int = 0, warmup: Any = 0.0, items: int | None = None,
+            wall_time: float | None = None, predicate=None, log_level: str = "info",
+            realtime_factor: float | None = None, max_events: int | None = None,
+            log_max_rows: int | None = 1_000_000) -> Results:
+        problems = self.validate()
+        errors = [p for p in problems if p.severity == "error"]
+        if errors:
+            raise ModelError("model is invalid:\n" + "\n".join(f"  {p.component}: {p.message}" for p in errors))
+        try:
+            dur = to_base(duration, "time") if duration is not None else None
+            warm = to_base(warmup, "time") if warmup else 0.0
+        except UnitError as e:
+            raise ModelError(str(e)) from None
+        if dur is None and items is None and wall_time is None and predicate is None:
+            raise ModelError("run() needs a duration, an item count, a wall-time limit or a predicate")
+        if dur is not None and warm >= dur:
+            raise ModelError("warmup must be shorter than duration")
+        t0 = _time.perf_counter()
+        engine = Engine(seed=seed, warmup=warm, realtime_factor=realtime_factor, log_level=log_level,
+                        max_events=max_events, log_max_rows=log_max_rows)
+        ctx = SimContext(engine, self.name)
+        for name, spec in self.resources.items():
+            if spec["kind"] == "processor_sharing":
+                ctx.resources[name] = ProcessorSharing(engine, name, spec["rate"], spec.get("max_users"))
+            else:
+                ctx.resources[name] = CountedResource(engine, name, spec.get("capacity", 1), spec.get("preemptive", False))
+        fresh = {name: c.clone() for name, c in self.components.items()}
+        flat, conns = self._flatten(fresh)
+        for full, comp in flat.items():
+            comp.bind(engine, ctx, full)
+            ctx.components[full] = comp
+        for s_full, s_port, d_full, d_port, q in conns:
+            src = flat[s_full].out_ports[s_port]
+            dst = flat[d_full].in_ports[d_port]
+            if dst.queue is None:
+                spec = flat[d_full].input_queue_spec(d_port)
+                if spec is None and q == QueueSpec():
+                    spec = flat[s_full].output_queue_spec(s_port)
+                dst.queue = PortQueue(engine, dst.full_name, spec or q)
+            dst.connected += 1
+            src.target = dst
+        for comp in flat.values():
+            comp.start()
+
+        def _reset(now):
+            for c in flat.values():
+                c.reset_statistics(now)
+            for r in ctx.resources.values():
+                r.reset(now)
+            ctx.reset(now)
+
+        engine.on_warmup_end(_reset)
+        engine.run(until=dur, items=items, wall_time=wall_time, predicate=predicate)
+        wall = _time.perf_counter() - t0
+        return self._collect(engine, ctx, flat, dur, warm, seed, wall)
+
+    def _collect(self, engine, ctx, flat, dur, warm, seed, wall) -> Results:
+        now = engine.now
+        measured = max(now - warm, 0.0) if now > warm else now
+        components = {full: comp.stats(now) for full, comp in flat.items()}
+        resources = {name: r.stats(now) for name, r in ctx.resources.items()}
+        items: dict[str, dict] = {}
+        kinds = set(ctx.completed) | set(ctx.wip)
+        for kind in sorted(kinds):
+            n = ctx.completed.get(kind, 0)
+            lat = ctx.latency.get(kind, SampleMonitor()).summary()
+            items[kind] = {"completed": n, "throughput": (n / measured) if measured > 0 else 0.0, "latency": lat}
+        wip = {}
+        for kind, m in ctx.wip.items():
+            wip[kind] = {"mean": m.time_weighted_mean(now), "max": m.max, "current": m.current,
+                         "series": downsample(m.series())}
+        total = sum(ctx.completed.values())
+        try:
+            model_dict = self.to_dict()
+        except ModelError:
+            model_dict = None
+        return Results(model=self.name, model_dict=model_dict, duration=dur, warmup=warm, seed=seed,
+                       stop_reason=engine.stop_reason.value, event_count=engine.event_count, wall_seconds=wall,
+                       end_time=now, measured_time=measured, components=components, resources=resources,
+                       items=items, wip=wip, throughput=(total / measured) if measured > 0 else 0.0,
+                       event_log=engine.event_log)
+
+    # -- serialization (CMP-8) -----------------------------------------------
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {"name": self.name}
+        if self.description:
+            d["description"] = self.description
+        if self.resources:
+            d["resources"] = copy.deepcopy(self.resources)
+        d["components"] = [c.to_dict() for c in self.components.values()]
+        d["connections"] = [c.to_dict() for c in self.connections]
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Model":
+        if not isinstance(d, dict):
+            raise ModelError("model definition must be a mapping")
+        m = cls(d.get("name", "model"), d.get("description", ""))
+        for name, spec in (d.get("resources") or {}).items():
+            spec = dict(spec)
+            kind = spec.pop("kind", "counted")
+            m.add_resource(name, kind=kind, **spec)
+        for c in d.get("components") or []:
+            m.add(component_from_dict(c))
+        for c in d.get("connections") or []:
+            if "from" not in c or "to" not in c:
+                raise ModelError(f"connection needs 'from' and 'to': {c!r}")
+            m.connect(c["from"], c["to"], QueueSpec.from_dict(c.get("queue")))
+        return m
+
+    def to_yaml(self) -> str:
+        return yaml.safe_dump(self.to_dict(), sort_keys=False, default_flow_style=None)
+
+    @classmethod
+    def from_yaml(cls, text: str) -> "Model":
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise ModelError(f"invalid YAML: {e}") from None
+        return cls.from_dict(data)
+
+    def save(self, path: str) -> None:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.to_yaml())
+
+    @classmethod
+    def load(cls, path: str) -> "Model":
+        with open(path, encoding="utf-8") as f:
+            return cls.from_yaml(f.read())
+
+    # -- overrides and parameter listing ------------------------------------
+    def with_overrides(self, overrides: dict[str, Any]) -> "Model":
+        d = self.to_dict()
+        for path, value in (overrides or {}).items():
+            parts = path.split(".")
+            if parts[0] == "resources":
+                if len(parts) != 3 or parts[1] not in (d.get("resources") or {}):
+                    raise ModelError(f"override {path!r}: unknown resource")
+                res = d["resources"][parts[1]]
+                allowed = set(RESOURCE_FIELDS[res["kind"]])
+                if parts[2] not in allowed:
+                    raise ModelError(f"override {path!r}: resource field must be one of {sorted(allowed)}")
+                res[parts[2]] = value
+                continue
+            if len(parts) < 2:
+                raise ModelError(f"override {path!r}: expected '<component>.<param>'")
+            comp = self._find_component_dict(d["components"], parts[:-1], path)
+            param = parts[-1]
+            allowed_params = self._allowed_params(comp)
+            if param not in allowed_params:
+                raise ModelError(f"override {path!r}: unknown parameter {param!r}; known: {sorted(allowed_params)}")
+            params = comp.setdefault("params", {})
+            if isinstance(value, dict) and set(value) == {"scale"}:
+                existing = params.get(param, allowed_params[param])
+                if existing is None:
+                    raise ModelError(f"override {path!r}: cannot scale a parameter with no value")
+                if isinstance(existing, dict) and existing.get("dist") == "scaled":
+                    existing = dict(existing)
+                    existing["factor"] = existing["factor"] * float(value["scale"])
+                    params[param] = existing
+                else:
+                    params[param] = {"dist": "scaled", "base": existing, "factor": float(value["scale"])}
+            else:
+                params[param] = value
+        return Model.from_dict(d)
+
+    @staticmethod
+    def _find_component_dict(components: list[dict], path: list[str], full: str) -> dict:
+        cur_list = components
+        comp = None
+        for i, name in enumerate(path):
+            comp = next((c for c in cur_list if c.get("name") == name), None)
+            if comp is None:
+                raise ModelError(f"override {full!r}: unknown component {'.'.join(path[:i + 1])!r}")
+            if i < len(path) - 1:
+                if "components" not in comp:
+                    raise ModelError(f"override {full!r}: {name!r} has no addressable children")
+                cur_list = comp["components"]
+        return comp
+
+    @staticmethod
+    def _allowed_params(comp: dict) -> dict[str, Any]:
+        if comp.get("type") == "Composite":
+            return {k: v.get("default") for k, v in (comp.get("param_specs") or {}).items()}
+        desc = registry.describe(comp["type"], comp.get("fidelity"))
+        allowed = {k: v.get("default") for k, v in desc["params"].items()}
+        for k in (comp.get("extra_params") or {}):
+            allowed[k] = comp["extra_params"][k]
+        return allowed
+
+    def parameters(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for name, comp in self.components.items():
+            out.extend(comp.parameters(name))
+        for name, spec in self.resources.items():
+            for field, dim in RESOURCE_FIELDS[spec["kind"]].items():
+                if field in spec:
+                    out.append({"path": f"resources.{name}.{field}", "component": f"resources.{name}", "param": field,
+                                "type": f"resource:{spec['kind']}", "dimension": dim, "kind": "quantity",
+                                "value": spec[field], "default": None, "description": ""})
+        return out
+
+    def __repr__(self) -> str:
+        return f"Model({self.name!r}, {len(self.components)} components, {len(self.connections)} connections)"

@@ -1,0 +1,94 @@
+"""CMP-6, ANA-4: DAG workloads and critical path."""
+import pytest
+
+from proxim.model import Model
+from proxim.components.basic import Source, Sink, Server
+from proxim.components.routing import FanOut
+from proxim.components.pipeline import Pipeline
+
+
+STEPS = [
+    {"name": "checkout", "duration": 1.0},
+    {"name": "build", "deps": ["checkout"], "duration": 5.0},
+    {"name": "lint", "deps": ["checkout"], "duration": 2.0},
+    {"name": "test", "deps": ["build"], "duration": 4.0},
+    {"name": "deploy", "deps": ["test", "lint"], "duration": 1.0, "attrs": {"runner": "deployer"}},
+]
+
+
+def ci_model(capacity=10, count=3, steps=STEPS):
+    m = Model("ci")
+    m.add(Source("commits", interarrival=100.0, kind="job", count=count))
+    m.add(Pipeline("pipe", steps=steps))
+    m.add(FanOut("route", outputs=["runners", "deployer"], policy="by_attr", attr="runner", default="runners"))
+    m.add(Server("runners", capacity=capacity))
+    m.add(Server("deployer", capacity=1))
+    m.add(Sink("done", keep_items=True))
+    m.connect("commits", "pipe.in")
+    m.connect("pipe.steps", "route")
+    m.connect("route.runners", "runners")
+    m.connect("route.deployer", "deployer")
+    m.connect("runners", "pipe.done")
+    m.connect("deployer", "pipe.done")
+    m.connect("pipe.out", "done")
+    return m
+
+
+def test_pipeline_runs_dag_with_parallelism():
+    r = ci_model().run(duration=1000, seed=1)
+    jobs = r.components["done"]["items"]
+    assert len(jobs) == 3
+    # critical path checkout(1) -> build(5) -> test(4) -> deploy(1) = 11; lint runs in parallel
+    assert all(j["completed_at"] - j["created"] == pytest.approx(11.0) for j in jobs)
+    assert r.components["runners"]["in_count"] == 12
+    assert r.components["deployer"]["in_count"] == 3
+
+
+def test_pipeline_records_step_timings_and_critical_path():
+    r = ci_model().run(duration=1000, seed=1)
+    p = r.components["pipe"]
+    assert p["jobs_completed"] == 3
+    cp = p["critical_path"]
+    assert cp["most_common"] == ["checkout", "build", "test", "deploy"]
+    assert cp["steps"]["build"]["on_path_fraction"] == 1.0
+    assert cp["steps"]["lint"]["on_path_fraction"] == 0.0
+    assert cp["steps"]["build"]["mean_duration"] == pytest.approx(5.0)
+    assert p["steps"]["lint"]["duration"]["mean"] == pytest.approx(2.0)
+    assert p["steps"]["lint"]["wait"]["mean"] == pytest.approx(0.0)
+
+
+def test_pipeline_contention_shows_queue_wait_in_steps():
+    r = ci_model(capacity=1, count=1).run(duration=1000, seed=1)
+    # with one runner, lint and build serialize: 1 + 5 + 2 + 4 + 1 = 13
+    j = r.components["done"]["items"][0]
+    assert j["completed_at"] - j["created"] == pytest.approx(13.0)
+    assert r.components["pipe"]["steps"]["lint"]["wait"]["mean"] + r.components["pipe"]["steps"]["build"]["wait"]["mean"] > 0
+
+
+def test_pipeline_step_durations_can_be_distributions_and_item_attrs():
+    steps = [{"name": "a", "duration": {"dist": "uniform", "low": 1, "high": 2}},
+             {"name": "b", "deps": ["a"], "duration": {"expr": "item.attrs['loc'] * 0.001"}}]
+    m = Model("ci2")
+    m.add(Source("commits", interarrival=100.0, kind="job", count=5, attrs={"loc": 2000}))
+    m.add(Pipeline("pipe", steps=steps))
+    m.add(Server("runners", capacity=10))
+    m.add(Sink("done", keep_items=True))
+    m.connect("commits", "pipe.in"); m.connect("pipe.steps", "runners"); m.connect("runners", "pipe.done"); m.connect("pipe.out", "done")
+    r = m.run(duration=1000, seed=1)
+    for j in r.components["done"]["items"]:
+        assert 3.0 <= j["completed_at"] - j["created"] <= 4.0
+
+
+def test_pipeline_rejects_cyclic_or_unknown_deps():
+    from proxim.model import ModelError
+    with pytest.raises(ModelError):
+        Pipeline("p", steps=[{"name": "a", "deps": ["b"]}, {"name": "b", "deps": ["a"]}])
+    with pytest.raises(ModelError):
+        Pipeline("p", steps=[{"name": "a", "deps": ["zzz"]}])
+
+
+def test_pipeline_yaml_roundtrip():
+    m = ci_model()
+    m2 = Model.from_yaml(m.to_yaml())
+    r = m2.run(duration=1000, seed=1)
+    assert r.components["pipe"]["jobs_completed"] == 3

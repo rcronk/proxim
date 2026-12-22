@@ -1,0 +1,209 @@
+"""DAG workload component (CMP-6) with critical-path tracking (ANA-4)."""
+from __future__ import annotations
+
+from collections import Counter
+from typing import Any
+
+from ..errors import ModelError
+from ..monitors import SampleMonitor
+from .base import Component, Item, Param, registry, resolve_attr
+
+
+class _JobState:
+    __slots__ = ("job", "remaining", "dispatched", "finished", "service", "started")
+
+    def __init__(self, job: Item, steps):
+        self.job = job
+        self.remaining = {s["name"]: len(s.get("deps", [])) for s in steps}
+        self.dispatched: dict[str, float] = {}
+        self.started: dict[str, float] = {}
+        self.finished: dict[str, float] = {}
+        self.service: dict[str, float] = {}
+
+
+@registry.register
+class Pipeline(Component):
+    """Runs a DAG of steps for each incoming job.
+
+    Each ready step is emitted on `steps` as a step item (kind "step", attrs
+    include `step` and `job_id`, work = sampled duration). Completed step items
+    return on `done`; when all steps are finished the job leaves on `out`.
+    """
+    type_name = "Pipeline"
+    inputs = ["in", "done"]
+    outputs = ["steps", "out"]
+    params = {
+        "steps": Param(kind="list", required=True,
+                       description="[{name, deps: [...], duration: <time spec>, attrs: {...}, kind: 'step'}]"),
+        "max_jobs": Param("count", default=1000, description="kept job records for reporting"),
+    }
+
+    def __init__(self, name, **values):
+        super().__init__(name, **values)
+        steps = self.values["steps"]
+        if not steps:
+            raise ModelError(f"{name}: steps must be non-empty")
+        self.steps: list[dict[str, Any]] = []
+        names = set()
+        for s in steps:
+            if not isinstance(s, dict) or "name" not in s:
+                raise ModelError(f"{name}: each step needs a name")
+            if s["name"] in names:
+                raise ModelError(f"{name}: duplicate step {s['name']!r}")
+            names.add(s["name"])
+            self.steps.append({"name": s["name"], "deps": list(s.get("deps", [])), "duration": s.get("duration"),
+                               "attrs": dict(s.get("attrs", {})), "kind": s.get("kind", "step")})
+        for s in self.steps:
+            for d in s["deps"]:
+                if d not in names:
+                    raise ModelError(f"{name}: step {s['name']!r} depends on unknown step {d!r}")
+        self._order = self._toposort()
+        self._duration = {s["name"]: (resolve_attr(s["duration"]) if s["duration"] is not None else None)
+                          for s in self.steps}
+        self._attr_values = {s["name"]: {k: resolve_attr(v) for k, v in s["attrs"].items()} for s in self.steps}
+        self._dependents = {s["name"]: [t["name"] for t in self.steps if s["name"] in t["deps"]] for s in self.steps}
+        self._deps = {s["name"]: s["deps"] for s in self.steps}
+
+    def _toposort(self) -> list[str]:
+        indeg = {s["name"]: len(s["deps"]) for s in self.steps}
+        order = [n for n, d in indeg.items() if d == 0]
+        seen = list(order)
+        i = 0
+        while i < len(seen):
+            n = seen[i]
+            i += 1
+            for t in self.steps:
+                if n in t["deps"]:
+                    indeg[t["name"]] -= 1
+                    if indeg[t["name"]] == 0:
+                        seen.append(t["name"])
+        if len(seen) != len(self.steps):
+            raise ModelError(f"{self.name}: step dependencies contain a cycle")
+        return seen
+
+    def setup(self):
+        self.jobs: dict[int, _JobState] = {}
+        self.jobs_completed = 0
+        self.job_latency = SampleMonitor()
+        self.step_duration = {s["name"]: SampleMonitor() for s in self.steps}
+        self.step_wait = {s["name"]: SampleMonitor() for s in self.steps}
+        self.step_turnaround = {s["name"]: SampleMonitor() for s in self.steps}
+        self.path_counts: Counter = Counter()
+        self.on_path: Counter = Counter()
+        self.records: list[dict] = []
+
+    def reset_extra(self, now):
+        self.jobs_completed = 0
+        self.job_latency.reset()
+        for m in list(self.step_duration.values()) + list(self.step_wait.values()) + list(self.step_turnaround.values()):
+            m.reset()
+        self.path_counts = Counter()
+        self.on_path = Counter()
+        self.records = []
+
+    def process(self):
+        self.engine.process(self._completions())
+        while True:
+            job = yield self.receive("in")
+            st = _JobState(job, self.steps)
+            self.jobs[job.id] = st
+            self.ctx.hold_item(job)
+            for name in self._order:
+                if st.remaining[name] == 0:
+                    yield from self._dispatch(st, name)
+
+    def _dispatch(self, st: _JobState, name: str):
+        job = st.job
+        dur = self._duration[name]
+        work = self.evaluate(dur, job) if dur is not None else None
+        attrs = {**job.attrs, **{k: self.evaluate(v, job) for k, v in self._attr_values[name].items()},
+                 "step": name, "job_id": job.id}
+        spec = next(s for s in self.steps if s["name"] == name)
+        step = self.ctx.new_item(kind=spec["kind"], created=self.now, priority=job.priority, size=job.size,
+                                 work=work, attrs=attrs, parent=job)
+        st.dispatched[name] = self.now
+        step.enter(self.full_name, self.now)
+        self.log("dispatch", step, step=name)
+        yield self.send("steps", step)
+
+    def _completions(self):
+        while True:
+            step = yield self.receive("done")
+            job = step.parent
+            name = step.attrs.get("step")
+            st = self.jobs.get(job.id) if job is not None else None
+            if st is None or name not in st.remaining:
+                raise ModelError(f"{self.full_name}: got a completed step that does not belong to an active job")
+            now = self.now
+            service = step.meta.get("service_time", now - st.dispatched[name])
+            st.finished[name] = now
+            st.service[name] = service
+            st.started[name] = now - service
+            turnaround = now - st.dispatched[name]
+            self.step_duration[name].add(service)
+            self.step_turnaround[name].add(turnaround)
+            self.step_wait[name].add(max(0.0, turnaround - service))
+            step.exit(now)
+            self.ctx.item_absorbed(step)
+            for dep in self._dependents[name]:
+                st.remaining[dep] -= 1
+                if st.remaining[dep] == 0:
+                    yield from self._dispatch(st, dep)
+            if len(st.finished) == len(self.steps):
+                yield from self._finish(st)
+
+    def _critical_path(self, st: _JobState) -> list[str]:
+        last = max(st.finished, key=lambda n: st.finished[n])
+        path = [last]
+        cur = last
+        while True:
+            deps = self._deps[cur]
+            if not deps:
+                break
+            gate = max(deps, key=lambda d: st.finished[d])
+            path.append(gate)
+            cur = gate
+        path.reverse()
+        return path
+
+    def _finish(self, st: _JobState):
+        job = st.job
+        del self.jobs[job.id]
+        path = self._critical_path(st)
+        self.path_counts[tuple(path)] += 1
+        for n in path:
+            self.on_path[n] += 1
+        self.jobs_completed += 1
+        self.job_latency.add(self.now - job.created)
+        job.meta["steps"] = {n: {"dispatched": st.dispatched[n], "started": st.started[n], "finished": st.finished[n],
+                                 "service": st.service[n]} for n in st.finished}
+        job.attrs["critical_path"] = path
+        if len(self.records) < int(self.param("max_jobs") or 0):
+            self.records.append({"job_id": job.id, "created": job.created, "finished": self.now,
+                                 "steps": job.meta["steps"], "critical_path": path})
+        self.ctx.release_item(job)
+        job.enter(self.full_name, self.now)
+        self.log("job_done", job)
+        yield self.send("out", job)
+
+    def extra_stats(self, now):
+        n = self.jobs_completed
+        steps = {}
+        for s in self.steps:
+            name = s["name"]
+            steps[name] = {"duration": self.step_duration[name].summary(), "wait": self.step_wait[name].summary(),
+                           "turnaround": self.step_turnaround[name].summary(), "deps": list(s["deps"])}
+        most_common = list(self.path_counts.most_common(1)[0][0]) if self.path_counts else []
+        cp_steps = {}
+        for s in self.steps:
+            name = s["name"]
+            cp_steps[name] = {"on_path_fraction": (self.on_path[name] / n) if n else 0.0,
+                              "on_path_count": self.on_path[name],
+                              "mean_duration": self.step_duration[name].mean,
+                              "mean_wait": self.step_wait[name].mean}
+        return {"jobs_completed": n, "jobs_active": len(self.jobs), "job_latency": self.job_latency.summary(),
+                "steps": steps,
+                "critical_path": {"most_common": most_common,
+                                  "paths": [{"path": list(p), "count": c} for p, c in self.path_counts.most_common(10)],
+                                  "steps": cp_steps},
+                "jobs": list(self.records)}

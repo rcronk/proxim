@@ -1,0 +1,91 @@
+"""Results of one simulation run."""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+
+def downsample(series: list, max_points: int = 2000) -> list:
+    if len(series) <= max_points:
+        return series
+    step = len(series) / max_points
+    return [series[int(i * step)] for i in range(max_points)] + [series[-1]]
+
+
+class Results:
+    def __init__(self, *, model: str, model_dict: dict | None, duration: float | None, warmup: float, seed: int,
+                 stop_reason: str, event_count: int, wall_seconds: float, end_time: float, measured_time: float,
+                 components: dict[str, dict], resources: dict[str, dict], items: dict[str, dict],
+                 wip: dict[str, dict], throughput: float, event_log=None):
+        self.model = model
+        self.model_dict = model_dict
+        self.duration = duration
+        self.warmup = warmup
+        self.seed = seed
+        self.stop_reason = stop_reason
+        self.event_count = event_count
+        self.wall_seconds = wall_seconds
+        self.end_time = end_time
+        self.measured_time = measured_time
+        self.components = components
+        self.resources = resources
+        self.items = items
+        self.wip = wip
+        self.throughput = throughput
+        self.event_log = event_log
+
+    def to_dict(self, include_model: bool = False) -> dict[str, Any]:
+        d = {
+            "model": self.model, "duration": self.duration, "warmup": self.warmup, "seed": self.seed,
+            "stop_reason": self.stop_reason, "event_count": self.event_count, "wall_seconds": self.wall_seconds,
+            "end_time": self.end_time, "measured_time": self.measured_time, "throughput": self.throughput,
+            "components": self.components, "resources": self.resources, "items": self.items, "wip": self.wip,
+        }
+        if include_model:
+            d["model_dict"] = self.model_dict
+        return d
+
+    def to_json(self, indent: int | None = 2, include_model: bool = False) -> str:
+        return json.dumps(self.to_dict(include_model), indent=indent, default=str)
+
+    def metric(self, path: str) -> Any:
+        """Look up a value by dotted path, e.g. "components.build.utilization" or "items.job.latency.p95"."""
+        cur: Any = self.to_dict()
+        for part in path.split("."):
+            if isinstance(cur, dict) and part in cur:
+                cur = cur[part]
+            elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+                cur = cur[int(part)]
+            else:
+                raise KeyError(f"metric {path!r} not found (missing {part!r})")
+        return cur
+
+    def metrics_flat(self, max_depth: int = 4) -> dict[str, float]:
+        """All numeric metrics as a flat {path: value} dict (used by experiments)."""
+        out: dict[str, float] = {}
+
+        def walk(obj, prefix, depth):
+            if depth > max_depth:
+                return
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    if k in ("series", "items", "jobs", "paths", "by_kind", "children"):
+                        continue
+                    walk(v, f"{prefix}.{k}" if prefix else k, depth + 1)
+            elif isinstance(obj, bool):
+                return
+            elif isinstance(obj, (int, float)) and obj is not None:
+                out[prefix] = float(obj)
+
+        for key in ("throughput", "components", "resources", "items", "wip"):
+            walk(getattr(self, key), key, 0)
+        return out
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Results":
+        return cls(model=d["model"], model_dict=d.get("model_dict"), duration=d.get("duration"), warmup=d.get("warmup", 0),
+                   seed=d.get("seed", 0), stop_reason=d.get("stop_reason", ""), event_count=d.get("event_count", 0),
+                   wall_seconds=d.get("wall_seconds", 0.0), end_time=d.get("end_time", 0.0),
+                   measured_time=d.get("measured_time", 0.0), components=d.get("components", {}),
+                   resources=d.get("resources", {}), items=d.get("items", {}), wip=d.get("wip", {}),
+                   throughput=d.get("throughput", 0.0))
