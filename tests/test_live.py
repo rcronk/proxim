@@ -377,3 +377,9 @@ def test_vis7_viewer_count_drops_after_the_run(ci):
         while srv.status()["viewers"] and time.perf_counter() < deadline:
             time.sleep(0.1)
         assert srv.status()["viewers"] == 0
+
+
+def test_vis7_stop_button_does_not_stay_on_stopping(ci):
+    """Seen in Chrome: after a stop the run was DONE and the button still read 'Stopping...'."""
+    page = live_html(ci, None)
+    assert "stopBtn.textContent = 'Stopped'" in page

@@ -735,8 +735,15 @@ Also from this round: `compare` called a simulated 0 against a measured wait p50
 that is, with its prediction, under 2% of the component's measured mean is now marked
 `negligible` and left out of the score (VAL-1), with a warning.
 
-Not yet done in a browser: clicking Pause view, Stop run and "Colour by the run", and the
-SMIL SVG in motion.
+Later the same day the live page's buttons were clicked in headless Chrome (a scratch proxy
+in front of `proxim live` injected a script that clicks on the Nth stream message, since
+Chrome's virtual clock stands still while the event stream is open): Stop run stopped the run
+(`stopped` at t = 10 min), Pause view went to "Resume view (0 queued)" and back, and "Colour by
+the run" recoloured the diagram with the run's utilization and notes, all without script
+errors. One flaw: after a stop the button still read "Stopping…" beside the DONE badge; it now
+reads "Stopped". The SMIL SVG was seen mid-replay with its progress bar and tokens in place.
+What a person at a screen would still add: judging the motion itself (smoothness, speed
+slider feel), which screenshots cannot.
 
 ### Software-in-the-loop (2026-12-22, use case stated in full)
 

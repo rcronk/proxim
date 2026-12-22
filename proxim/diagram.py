@@ -1366,7 +1366,7 @@ function showCounts(){ counts.textContent = nEvents + ' events · ' + nDone + ' 
 function take(ev){
   if (ev.k === 'init'){ clearItems(); placeInitial(ev.initial); t = ev.t; setBadge('LIVE', ''); dirty = true; return; }
   if (ev.k === 'time'){ if (ev.t >= t) t = ev.t; tBase = ev.t; tWall = performance.now(); nEvents = ev.events; nDone = ev.completed; if (ev.state === 'waiting') setBadge('WAITING', 'wait'); else if (!done) setBadge('LIVE', ''); dirty = true; return; }
-  if (ev.k === 'done'){ done = true; t = ev.t; nEvents = ev.events; nDone = ev.completed; setBadge('DONE', 'done'); stopBtn.disabled = true;
+  if (ev.k === 'done'){ done = true; t = ev.t; nEvents = ev.events; nDone = ev.completed; setBadge('DONE', 'done'); stopBtn.disabled = true; if (stopBtn.textContent !== 'Stop run') stopBtn.textContent = 'Stopped';
     summary.style.display = 'block'; summary.textContent = ev.summary || ''; summary.insertAdjacentHTML('beforeend', '\n<a href="results.json">results.json</a> <a href="diagram.svg">diagram.svg</a> <a href="report.md">report.md</a>');
     colourBtn.style.display = ''; dirty = true; return; }
   if (ev.k === 'lost'){ setBadge('CONNECTION LOST', 'lost'); note.textContent = ev.text || ''; return; }
