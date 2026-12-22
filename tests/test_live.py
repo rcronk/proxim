@@ -245,6 +245,21 @@ def test_vis7_cli_live(tmp_path, capsys):
     assert "cannot be negative" in capsys.readouterr().err
 
 
+def test_vis7_cli_live_survives_a_wait_that_times_out_as_the_run_ends(monkeypatch, capsys):
+    """The CLI polled `wait(0.5)` and `state`; a timeout landing just before the run thread stored its results
+    left it with state "done" and no results ("the live run failed: no results"), about one run in three."""
+    from proxim.live import LiveServer
+
+    def timed_out_just_before_the_end(self, timeout=None):
+        self._finished.wait(30)
+        return None  # what a timeout returned an instant before `results` was assigned
+
+    monkeypatch.setattr(LiveServer, "wait", timed_out_just_before_the_end)
+    assert main(["live", str(EXAMPLES / "ci_pipeline.yaml"), "--duration", "1 h", "--seed", "1", "--speed", "0",
+                 "--port", "0", "--no-wait", "--exit-when-done", "--format", "json"]) == 0
+    assert "run finished: duration" in capsys.readouterr().err
+
+
 def test_vis7_mcp_live_tools(tmp_path):
     from proxim.mcp_server import Session, ToolError
     s = Session(store_path=tmp_path / "s.sqlite")

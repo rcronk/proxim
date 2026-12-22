@@ -110,6 +110,12 @@ class LiveServer:
         self._finished.wait(timeout)
         return self.results
 
+    @property
+    def finished(self) -> bool:
+        """True once the run thread has ended and `results` (or `error`) is final. `state` turns to "done" a moment
+        earlier, so wait on this, not on `state`."""
+        return self._finished.is_set()
+
     def close(self) -> None:
         """Stop the run if needed and shut the HTTP server down."""
         self.stop()

@@ -271,8 +271,9 @@ def cmd_live(a) -> int:
             print("note: could not open a browser; open the URL yourself", file=sys.stderr)
     r = None
     try:
-        while r is None and srv.state not in ("done", "failed"):
-            r = srv.wait(0.5)
+        while not srv.finished:  # not srv.state: it turns "done" just before the results are final
+            srv.wait(0.5)
+        r = srv.results
     except KeyboardInterrupt:
         print("\nstopping the run", file=sys.stderr)
         srv.stop()
