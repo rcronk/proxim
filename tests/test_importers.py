@@ -468,7 +468,8 @@ Throughput (R/W): 0KiB/s / 0KiB/s
 Events (sda): 13 entries
 Skips: 0 forward (0 -   0.0%)
 """)
-    assert run.components() == ["sda/write", "sda/arrivals"] or set(run.components()) == {"sda/write"}   # named by Events
+    assert set(run.components()) == {"sda/write", "sda/flush"}                # named by the Events header
+    assert run.durations("sda/flush") == pytest.approx([0.020841694, 0.019126302])
     assert run.durations("sda/write") == pytest.approx([0.000466147])
     assert run.waits("sda/write") == pytest.approx([0.020936884])           # it waited for its preflush
     md = run.metadata
@@ -605,3 +606,46 @@ def test_imp3_blktrace_rate_ignores_stray_requests_but_keeps_a_slow_start():
     slow = [1.0 + i * 0.01 for i in range(50)] + [1.5 + i * 0.001 for i in range(1000)]   # a slow first half second
     e = import_blktrace(trace(slow)).extras["8,0/read"]
     assert e["iops"] == pytest.approx(1050 / 1.5, rel=0.01)              # the average over the whole run, as fio reports
+
+
+def test_imp3_fsync_and_flush_are_timed():
+    """A job that fsyncs spends most of its time there (real capture: 1412 fsyncs at 1.8 ms, 2.5 s of a 4 s run);
+    neither importer showed it."""
+    from proxim.importers import import_blktrace
+    run = import_blktrace("""
+  8,48   9      146     0.653889637  1672  Q FWFSM 1092163152 + 8 [jbd2/sdd-8]
+  8,48   9      147     0.653890398  1672  G FWFSM 1092163152 + 8 [jbd2/sdd-8]
+  8,48   9      148     0.653899626   265  D  FN [kworker/9:1H]
+  8,48   3        2     0.713614947     0  C  FN 0 [0]
+  8,48   3        3     0.713650000   265  D WFSM 1092163152 + 8 [kworker/3:1H]
+  8,48   3        4     0.713900000     0  C WFSM 1092163152 + 8 [0]
+  8,48   3        5     0.713910000   265  D  FN [kworker/3:1H]
+  8,48   3        6     0.714410000     0  C  FN 0 [0]
+  8,48   3        7     0.714420000     0  C WFSM 1092163152 [0]
+""", processes=["fio"] if False else None)
+    assert run.durations("8,48/flush") == pytest.approx([0.059715321, 0.0005])
+    assert run.metadata["flushes"] == 2 and run.extras["8,48/flush"]["total_ios"] == 2
+    assert "queue_depth" not in run.extras["8,48/flush"]
+    data = json.loads((FIX / "fio.json").read_text())
+    job = data["jobs"][0]
+    job["sync"] = {"total_ios": 1412, "lat_ns": {"min": 834905, "max": 297512938, "mean": 1792065.99, "N": 1412,
+                                                 "percentile": {"1.000000": 872448, "50.000000": 1056768, "99.000000": 9764864}}}
+    f = import_fio(data)
+    name = job["jobname"] + "/sync"
+    assert name in f.components() and f.extras[name]["total_ios"] == 1412
+    assert f.extras[name]["latency_mean"] == pytest.approx(0.001792066) and "queue_depth" not in f.extras[name]
+    assert 0.9e-3 < np.median(f.durations(name)) < 1.2e-3
+    spec = next(s for s in propose_specs(f, prefix="lab")[0] if s.name.endswith("/sync"))
+    assert spec.type == "Server" and "capacity" not in spec.params
+
+
+def test_imp_capacity_is_named_for_what_it_is():
+    from proxim.importers import import_blktrace
+    f = import_fio(FIX / "fio.json")
+    assert f.extras["randread/read"]["configured_iodepth"] == 32
+    spec = next(s for s in propose_specs(f, prefix="lab")[0] if s.name == "lab/randread/read")
+    assert "configured iodepth" in spec.description and "not a measured limit" in spec.description
+    b = import_blktrace(_synthetic_trace(n=300))
+    assert b.extras["259,0/read"]["peak_in_flight"] == b.extras["259,0/read"]["queue_depth"]
+    spec = next(s for s in propose_specs(b, prefix="lab")[0] if s.name == "lab/259-0/read")
+    assert "peak number of requests" in spec.description and "not the device's limit" in spec.description

@@ -466,9 +466,14 @@ def _parse_metric_map(items: list[str] | None) -> dict | None:
         return None
     out = {}
     for it in items:
-        if "=" not in it or it.count(":") < 2:
-            raise ProximError(f"map {it!r} must look like <metric path>=<measured component>:<duration|wait>:<stat>")
+        if "=" not in it or ":" not in it.split("=", 1)[1]:
+            raise ProximError(f"map {it!r} must look like <metric path>=<measured component>:<duration|wait>:<stat>, or "
+                              f"<metric path>=<measured component>:<fact> for a recorded number such as iops")
         path, rhs = it.split("=", 1)
+        if rhs.count(":") == 1:
+            comp, stat = rhs.split(":")
+            out[path.strip()] = (comp.strip(), "fact", stat.strip())
+            continue
         comp, field, stat = rhs.rsplit(":", 2)
         field = {"service": "duration", "durations": "duration", "waits": "wait"}.get(field.strip(), field.strip())
         if field not in ("duration", "wait", "bandwidth"):
@@ -542,7 +547,10 @@ def _parse_space(items: list[str]) -> dict:
             out[path.strip()] = {"type": "scale", "low": float(_val(lo)), "high": float(_val(hi))}
         elif ":" in rhs:
             lo, hi = rhs.split(":", 1)
-            lo_v, hi_v = _val(lo), _val(hi)
+            try:
+                lo_v, hi_v = (to_base(v, None) if isinstance(v, str) else v for v in (_val(lo), _val(hi)))
+            except Exception as e:  # noqa: BLE001 - a bound that is neither a number nor a quantity
+                raise ProximError(f"space {it!r}: {e}") from None
             kind = "int" if isinstance(lo_v, int) and isinstance(hi_v, int) else "float"
             out[path.strip()] = {"type": kind, "low": lo_v, "high": hi_v}
         else:
@@ -558,9 +566,21 @@ def cmd_calibrate(a) -> int:
     run = MeasurementRun.load(a.run)
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     store = ResultsStore(a.store) if a.store else None
-    res = calibrate(m, run, _parse_space(a.space), cfg, trials=a.trials, replications=a.replications, method=a.method,
+    try:
+        res = _calibrate_cli(calibrate, m, run, cfg, store, a)
+    except ValueError as e:
+        raise ProximError(str(e)) from None
+    return _calibrate_report(res, a)
+
+
+def _calibrate_cli(calibrate, m, run, cfg, store, a):
+    return calibrate(m, run, _parse_space(a.space), cfg, trials=a.trials, replications=a.replications, method=a.method,
                     seed=a.seed, metrics=a.metric, metric_map=_parse_metric_map(a.map), parallel=not a.no_parallel,
                     store=store, label=a.label or "")
+
+
+def _calibrate_report(res, a) -> int:
+    m, run, store = _load_model(a), MeasurementRun.load(a.run), a.store
     if store is not None and res.get("calibration_id"):
         print(f"saved calibration {res['calibration_id']} to {a.store}", file=sys.stderr)
     if a.format == "json":

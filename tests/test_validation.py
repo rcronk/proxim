@@ -1,4 +1,5 @@
 """VAL-1..VAL-4: compare predictions with measurements, calibrate, track predicted vs actual."""
+import json
 from pathlib import Path
 
 import numpy as np
@@ -126,3 +127,45 @@ def test_ana_busy_is_a_count_and_throughput_a_rate():
     assert metric_dimension("components.disk.busy.mean") is None
     assert metric_dimension("components.disk.service.mean") == "time"
     assert metric_dimension("components.disk.throughput") == "rate" and metric_dimension("items.io.throughput") == "rate"
+
+
+def test_val2_calibrate_takes_units_and_measured_facts(tmp_path, capsys):
+    """From the cold drive on real captures: `--space host.delay="5 us:60 us"` died in numpy, and IOPS, the thing
+    to fit for a closed loop, could not be a target."""
+    from proxim.cli import main, _parse_space, _parse_metric_map
+    from proxim.optimize import ParamSpec
+    from proxim.validation import metric_map_for
+    assert ParamSpec("x", "float", "5 us", "60 us").grid()[0] == pytest.approx(5e-6)
+    assert _parse_space(["host.delay=5 us:60 us"])["host.delay"]["low"] == pytest.approx(5e-6)
+    assert _parse_metric_map(["components.disk.throughput=disk:iops"]) == {"components.disk.throughput": ("disk", "fact", "iops")}
+    run = MeasurementRun(source="test")
+    for _ in range(50):
+        run.add("disk", duration=0.001)
+    run.set_extra("disk", iops=800.0, queue_depth=1)
+    path = tmp_path / "run.json"
+    run.save(path)
+    model = tmp_path / "m.yaml"
+    model.write_text("""
+name: m
+components:
+  - {name: src, type: Source, params: {interarrival: {dist: exponential, mean: 0.002}, kind: io}}
+  - {name: disk, type: Server, params: {service_time: 0.001}}
+  - {name: done, type: Sink}
+connections:
+  - {from: src, to: disk}
+  - {from: disk, to: done}
+""")
+    r = Model.load(model).run(duration=20, seed=1)
+    mm = metric_map_for(r, run)
+    assert mm["components.disk.throughput"] == ("disk", "fact", "iops")          # matched without being asked
+    cmp = compare_to_measurements(r, run, mm)
+    assert cmp["metrics"]["components.disk.throughput"]["relative_error"] == pytest.approx(500 / 800 - 1, abs=0.05)
+    assert main(["calibrate", str(model), str(path), "--duration", "20", "--trials", "6", "--no-parallel", "--method", "grid",
+                 "--space", "src.interarrival=1 ms:2 ms", "--map", "components.disk.throughput=disk:iops",
+                 "--format", "json"]) == 0
+    best = json.loads(capsys.readouterr().out)["best"]["params"]["src.interarrival"]
+    assert best == pytest.approx(0.00125, abs=0.0003)                              # 800 a second
+    assert main(["calibrate", str(model), str(path), "--duration", "5", "--space", "src.interarrival=1 ms:2 ms",
+                 "--map", "components.disk.throughput=disk:duration:iops"]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "disk:iops" in err                          # says how to name a fact

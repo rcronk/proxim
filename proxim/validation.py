@@ -55,6 +55,8 @@ def metric_map_for(results: Results | dict, run: MeasurementRun) -> dict[str, tu
             if s["wait"]["count"] and isinstance(c.get("wait"), dict):
                 for st in _STATS:
                     mapping[f"components.{comp}.wait.{st}"] = (measured, "wait", st)
+            if isinstance(s.get("iops"), (int, float)) and isinstance(c.get("throughput"), (int, float)):
+                mapping[f"components.{comp}.throughput"] = (measured, "fact", "iops")
             if s.get("bandwidth") is not None and c.get("rate") is not None:
                 mapping[f"components.{comp}.rate"] = (measured, "bandwidth", "value")
         kind = items_by_norm.get(norm_name(measured))
@@ -84,6 +86,9 @@ def _measured_value(summary: dict, comp: str, field: str, stat: str):
         return None, 0
     if field == "bandwidth":
         return s.get("bandwidth"), 1
+    if field == "fact":                 # a number the importer recorded about the component: iops, mean_in_flight
+        v = s.get(stat)
+        return (float(v), 1) if isinstance(v, (int, float)) and not isinstance(v, bool) else (None, 0)
     block = s.get(field) or {}
     return block.get(stat), block.get("count", 0)
 
@@ -103,12 +108,16 @@ def coerce_metric_map(metric_map: dict | None) -> dict[str, tuple[str, str, str]
         return None
     out = {}
     for path, v in metric_map.items():
+        if isinstance(v, (list, tuple)) and len(v) == 2:      # [component, fact]: a recorded number such as iops
+            v = [v[0], "fact", v[1]]
         if isinstance(v, str) or not isinstance(v, (list, tuple)) or len(v) != 3:
-            raise ValueError(f"metric_map values must be [measured component, 'duration'|'wait', stat]; got {v!r} for {path!r}")
+            raise ValueError(f"metric_map values must be [measured component, 'duration'|'wait', stat] or "
+                             f"[measured component, fact]; got {v!r} for {path!r}")
         comp, field, stat = (str(x) for x in v)
         field = {"service": "duration", "durations": "duration", "waits": "wait"}.get(field, field)
-        if field not in ("duration", "wait", "bandwidth"):
-            raise ValueError(f"metric_map {path!r}: the measured field must be 'duration' or 'wait', not {field!r}")
+        if field not in ("duration", "wait", "bandwidth", "fact"):
+            raise ValueError(f"metric_map {path!r}: the measured field must be 'duration' or 'wait' (or give "
+                             f"[component, fact] for a recorded number such as iops), not {field!r}")
         out[path] = (comp, field, stat)
     return out
 
@@ -197,7 +206,12 @@ def _explain_missing(summary: dict, path: str, comp: str, field: str, stat: str)
         known = ", ".join(sorted(summary)) or "none"
         return f"{path}: measured component {comp!r} not in the run (components: {known})"
     have = [f for f in ("duration", "wait") if (s.get(f) or {}).get("count")]
-    return f"{path}: {comp!r} has no {field} {stat} (recorded fields: {', '.join(have) or 'none'})"
+    facts = sorted(k for k, v in s.items() if isinstance(v, (int, float)) and not isinstance(v, bool))
+    hint = ""
+    if stat in facts:
+        hint = f"; {stat} is a recorded fact of {comp!r}: map it as {comp}:{stat}"
+    return (f"{path}: {comp!r} has no {field} {stat} (recorded fields: {', '.join(have) or 'none'}"
+            + (f"; recorded facts: {', '.join(facts)}" if facts else "") + ")" + hint)
 
 
 def calibration_objective(run: MeasurementRun, metric_map: dict[str, tuple]):

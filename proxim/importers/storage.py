@@ -58,8 +58,19 @@ def import_fio(src: Any, samples_per_job: int = 2000) -> MeasurementRun:
             for s in samples:
                 run.add(comp, duration=float(s), kind="io")
             run.set_extra(comp, iops=float(d.get("iops", 0.0)), bandwidth=float(d.get("bw_bytes", d.get("bw", 0) * 1024)),
-                          queue_depth=qd, block_size=bs, total_ios=int(d.get("total_ios", 0)),
+                          queue_depth=qd, configured_iodepth=qd, block_size=bs, total_ios=int(d.get("total_ios", 0)),
                           latency_mean=float(clat.get("mean", 0.0)) * scale, rw=opts.get("rw"))
+        sync = job.get("sync") or {}
+        if sync.get("total_ios"):          # fsync/fdatasync calls: often most of a syncing job's time
+            lat = sync.get("lat_ns") or {}
+            comp = f"{name}/sync"
+            samples = _samples_from_percentiles(lat.get("percentile") or {}, lat.get("min"), lat.get("max"),
+                                                samples_per_job, 1e-9)
+            if samples.size == 0 and lat.get("mean"):
+                samples = np.full(samples_per_job, float(lat["mean"]) * 1e-9)
+            for s in samples:
+                run.add(comp, duration=float(s), kind="sync")
+            run.set_extra(comp, total_ios=int(sync["total_ios"]), latency_mean=float(lat.get("mean", 0.0)) * 1e-9)
     if not run.extras:
         raise ImportError_("fio: no jobs with completed I/Os")
     return run
@@ -120,8 +131,8 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None,
     What is not a record, and is counted in the run's metadata instead: bios merged into another request
     (`merges`), requests the device gave back (`requeues`: the record runs from the issue that stuck, and its wait
     reaches up to that issue), splits (`splits`: the remainder's second Q is not a new arrival and waits from the
-    original Q), flushes (`flushes`: they have no location and no record, though a write that carries a preflush
-    waits for it), SCSI commands passed through the queue (`passthrough`), completions with an error (`errors`), completions of requests issued before the trace began
+    original Q), flushes (`flushes`: they are timed, issue to completion, in `<device>/flush`, whatever
+    process asked, and a write that carries a preflush waits for it), SCSI commands passed through the queue (`passthrough`), completions with an error (`errors`), completions of requests issued before the trace began
     (`completions_without_dispatch`), requests still in the device at the end (`dispatched_never_completed`),
     and non-event lines ahead of the summary (`lines_skipped`). A stacked device that never issues to hardware
     (device-mapper, md: it shows Q and C only) is listed in `devices_without_dispatch` and left out; the same
@@ -191,6 +202,8 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None,
         m = _BLK_PROC_RE.search(rest)
         return m.group(1) if m else "?"
     flush_seen = {"Q": 0, "D": 0, "C": 0}
+    flush_open: dict[str, list[float]] = {d: [] for d in devs}     # issue times of flush requests, oldest first
+    flush_recs: dict[str, list[tuple[float, float]]] = {d: [] for d in devs}
     merges = requeues = splits = errors = passthrough = 0
 
     def held(st: dict, t: float, delta: int) -> None:
@@ -219,6 +232,10 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None,
         if sector is None or direction is None:
             if act in flush_seen and "F" in rwbs and (direction is None or sector is None and not _BLK_SECTOR_ONLY_RE.match(rest)):
                 flush_seen[act] += 1       # a flush: no location (or, as "FN 0 + 0", no data)
+                if direction is None and act == "D":
+                    flush_open[dev].append(t)
+                elif direction is None and act == "C" and flush_open[dev]:
+                    flush_recs[dev].append((flush_open[dev].pop(0), t))
             elif act == "D" and "F" not in rwbs and _BLK_BYTES_RE.match(rest):
                 passthrough += 1           # a SCSI command sent through the queue: a byte count, no sector range
             continue
@@ -347,7 +364,7 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None,
         total = sum(sizes)
         # mean in flight by Little's law (rate x time in the device), so it shares the window of the rate
         out = {"iops": rate, "bandwidth": rate * total / n,
-               "queue_depth": int(own["peak"]), "mean_in_flight": rate * mean_d2c,
+               "queue_depth": int(own["peak"]), "peak_in_flight": int(own["peak"]), "mean_in_flight": rate * mean_d2c,
                "total_ios": len(recs), "block_size": int(Counter(sizes).most_common(1)[0][0]),
                "mean_request_bytes": total / len(recs), "window": [round(lo, 9), round(hi, 9)]}
         if processes is not None:
@@ -372,6 +389,10 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None,
                         kind="io", attrs={"direction": direction})
             reads = sum(1 for r in st["recs"] if r[0] == "read")
             run.set_extra(name, **facts(dev, st["recs"]), read_fraction=reads / len(st["recs"]), directions=directions)
+        if flush_recs[dev]:                # cache flushes, whoever asked: an fsync is issued by the journal thread
+            for d_time, c_time in flush_recs[dev]:
+                run.add(f"{name}/flush", duration=round(c_time - d_time, 9), start=d_time, end=c_time, kind="flush")
+            run.set_extra(f"{name}/flush", total_ios=len(flush_recs[dev]), measured="flush request, issue to completion")
         instants = st["arrivals"] or [t for t, keep in st["issues"] if keep]
         comp = f"{name}/arrivals"
         for a, b in zip(instants, instants[1:]):

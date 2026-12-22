@@ -9,6 +9,7 @@ from typing import Any, Callable
 import numpy as np
 
 from .errors import ProximError
+from .units import UnitError, to_base
 from .experiments import RunConfig, run_replications
 from .expr import Expression, ExpressionError
 from .model import Model
@@ -36,6 +37,10 @@ class ParamSpec:
         if self.type in ("int", "float", "scale"):
             if self.low is None or self.high is None:
                 raise OptimizeError(f"{self.path}: {self.type} parameters need low and high")
+            try:        # "5 us", "2 min": bounds may carry units like any other quantity
+                self.low, self.high = (to_base(v, None) if isinstance(v, str) else v for v in (self.low, self.high))
+            except UnitError as e:
+                raise OptimizeError(f"{self.path}: {e}") from None
             if self.high < self.low:
                 raise OptimizeError(f"{self.path}: high must be >= low")
             if self.type == "scale" and self.low <= 0:

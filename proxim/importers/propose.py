@@ -232,6 +232,10 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
         elif "queue_depth" in extra:
             specs.append(Spec(name=name, type="Server", description=f"Storage device measured by {run.source}"
                               + (f" ({extra.get('rw')}, bs={extra.get('block_size')})" if extra.get("rw") else "")
+                              + ("; capacity is fio's configured iodepth, the most the job kept outstanding, not a "
+                                 "measured limit of the device" if "configured_iodepth" in extra else
+                                 "; capacity is the peak number of requests in the device at once during the trace "
+                                 "(what the workload reached, not the device's limit)" if "peak_in_flight" in extra else "")
                               + (f"; the capacity is the whole device's, shared with "
                                  f"{', '.join(extra['shares_device_with'])}: to model the device once, for all its I/O, "
                                  f"use {prefix}/{spec_slug(extra['device_component'])}"
