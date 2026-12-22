@@ -43,7 +43,10 @@ def test_github_actions_import_from_json():
     assert run.source == "github_actions"
     # only completed jobs are kept
     assert sorted(run.components()) == ["build", "build/Build", "build/Checkout", "build/Set up job", "build/Upload",
-                                        "test", "test/Checkout", "test/Test"]
+                                        "test", "test/Checkout", "test/Test", "triggers"]
+    # the arrival process is part of the measurement: gaps between distinct runs' created_at (IMP-1)
+    assert run.durations("triggers") == pytest.approx([3600.0, 3600.0])
+    assert {r["kind"] for r in run.records if r["component"] == "triggers"} == {"arrival"}
     assert run.durations("build") == pytest.approx([480.0, 420.0])
     assert run.waits("build") == pytest.approx([30.0, 10.0])
     assert run.durations("test") == pytest.approx([600.0, 540.0])
@@ -105,8 +108,15 @@ def test_propose_specs_fits_distributions_with_provenance():
     f = next(f for f in fits if f["component"] == "build")
     assert f["n"] == 2 and "family" in f and "ks_statistic" in f and "p_value" in f
     # step specs are Step type with a duration
-    assert by_name["myrepo/build/Build"].type == "Step"
-    assert "duration" in by_name["myrepo/build/Build"].params
+    assert by_name["myrepo/build/build"].type == "Step"
+    assert "duration" in by_name["myrepo/build/build"].params
+    # spec names are slugs; the measured name survives in the description
+    assert "myrepo/build/set-up-job" in by_name and "Set up job" in by_name["myrepo/build/set-up-job"].description
+    # the job's queue wait becomes a Delay spec, the arrival process a Source spec
+    w = by_name["myrepo/build-wait"]
+    assert w.type == "Delay" and w.instantiate("w").sample("delay") >= 0
+    t = by_name["myrepo/triggers"]
+    assert t.type == "Source" and t.instantiate("t").sample("interarrival") == pytest.approx(3600.0)
 
 
 def test_propose_specs_for_storage_and_link():
@@ -142,3 +152,21 @@ def test_many_samples_fit_recovers_family():
     f = fits[0]
     assert f["family"] in ("lognormal", "gamma", "weibull")
     assert f["p_value"] > 0.01
+
+
+def test_github_actions_step_names_are_normalized_across_action_versions():
+    jobs = []
+    for i, ref in enumerate(["abc123", "def456", "v4"]):
+        t0 = f"2026-12-01T1{i}:00:00Z"
+        jobs.append({"name": "build", "status": "completed", "conclusion": "success", "run_id": 200 + i,
+                     "created_at": t0, "started_at": t0, "completed_at": f"2026-12-01T1{i}:01:00Z",
+                     "steps": [{"name": f"Run actions/checkout@{ref}", "started_at": t0, "completed_at": f"2026-12-01T1{i}:00:05Z"},
+                               {"name": f"Post Run actions/checkout@{ref}", "started_at": t0, "completed_at": f"2026-12-01T1{i}:00:01Z"},
+                               {"name": "Run the test suite", "started_at": t0, "completed_at": f"2026-12-01T1{i}:00:40Z"}]})
+    run = import_github_actions(jobs)
+    assert sorted(run.components()) == ["build", "build/Run the test suite", "build/actions/checkout",
+                                        "build/post actions/checkout", "triggers"]
+    assert run.durations("build/actions/checkout") == pytest.approx([5.0, 5.0, 5.0])
+    specs, _ = propose_specs(run, prefix="r")
+    names = {s.name for s in specs}
+    assert "r/build/actions-checkout" in names and "r/build/post-actions-checkout" in names

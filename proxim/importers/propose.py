@@ -1,6 +1,8 @@
 """Turn a MeasurementRun into library specs with fitted distributions (IMP-5, DST-3)."""
 from __future__ import annotations
 
+import re
+
 from typing import Any
 
 import numpy as np
@@ -10,8 +12,24 @@ from ..specs import Spec, Provenance
 from .base import MeasurementRun
 
 
+def _py(obj: Any) -> Any:
+    """Plain Python numbers throughout (YAML and JSON cannot represent numpy scalars)."""
+    if isinstance(obj, dict):
+        return {k: _py(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_py(v) for v in obj]
+    if isinstance(obj, np.generic):
+        return obj.item()
+    return obj
+
+
 def fit_samples(samples: list[float]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return (distribution spec, fit report) for a list of samples."""
+    spec, report = _fit_samples(samples)
+    return _py(spec), _py(report)
+
+
+def _fit_samples(samples: list[float]) -> tuple[dict[str, Any], dict[str, Any]]:
     x = np.asarray(samples, dtype=float)
     n = len(x)
     if n == 0:
@@ -35,6 +53,26 @@ def _histogram_spec(x: np.ndarray, bins: int = 50) -> dict[str, Any]:
     return {"dist": "empirical", "bins": [float(e) for e in edges], "counts": [int(c) for c in counts]}
 
 
+def spec_slug(component: str) -> str:
+    """Spec-name form of a measured component name: one path segment per '/' in a job/step name,
+    lower case, words joined by '-' ("test/Run the test suite" -> "test/run-the-test-suite")."""
+    job, sep, rest = component.partition("/")
+    def seg(x: str) -> str:
+        x = re.sub(r"[^a-z0-9]+", "-", x.lower()).strip("-")
+        return x or "x"
+    return seg(job) + (("/" + seg(rest)) if sep else "")
+
+
+def _fit_note(report: dict[str, Any], what: str) -> str:
+    if report.get("note"):
+        return f"{what}: {report['n']} samples; {report['note']} (best parametric: {report['family']})"
+    return f"fit {report['family']} to {report['n']} {what}"
+
+
+def _kinds(run: MeasurementRun, comp: str) -> set[str]:
+    return {r.get("kind") for r in run.records if r["component"] == comp}
+
+
 def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, min_samples: int = 1) -> tuple[list[Spec], list[dict]]:
     specs: list[Spec] = []
     fits: list[dict] = []
@@ -43,7 +81,25 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
         extra = run.extras.get(comp, {})
         samples = run.durations(comp)
         prov = Provenance(source="measurement", measurement_id=run.id, date=run.collected_at[:10] or None, author=author)
-        name = f"{prefix}/{comp}"
+        name = f"{prefix}/{spec_slug(comp)}"
+        kinds = _kinds(run, comp)
+        if kinds == {"arrival"} and len(samples) >= max(1, min_samples):
+            dist_spec, report = fit_samples(samples)
+            report["component"] = comp
+            fits.append(report)
+            specs.append(Spec(name=name, type="Source", description=f"Arrival process {comp!r} measured from {run.source}",
+                              tags=[run.source, "measured", "arrivals"], params={"interarrival": dist_spec},
+                              provenance=prov.model_copy(update={"notes": _fit_note(report, "arrival gaps")})))
+            continue
+        waits = [w for w in run.waits(comp) if w is not None]
+        if waits and len(waits) >= max(1, min_samples) and "/" not in comp:
+            wd, wreport = fit_samples(waits)
+            wreport["component"] = comp + " (wait)"
+            fits.append(wreport)
+            specs.append(Spec(name=f"{name}-wait", type="Delay",
+                              description=f"Queue wait before {comp!r} measured from {run.source}",
+                              tags=[run.source, "measured", "wait"], params={"delay": wd},
+                              provenance=prov.model_copy(update={"notes": _fit_note(wreport, "queue waits")})))
         if "bandwidth" in extra and (not samples or extra.get("protocol")):
             spec = Spec(name=name, type="ProcessorSharingServer", description=f"Link measured by {run.source}",
                         tags=[run.source, "measured"], params={"rate": float(extra["bandwidth"]), "work_from": "size"},
@@ -63,7 +119,7 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
         prov = prov.model_copy(update={"notes": notes})
         is_step = "/" in comp and run.source in ("github_actions", "gitlab_ci")
         if is_step:
-            specs.append(Spec(name=name, type="Step", description=f"Step {comp} measured from {run.source}",
+            specs.append(Spec(name=name, type="Step", description=f"Step {comp!r} measured from {run.source}",
                               tags=[run.source, "measured", "step"], params={"duration": dist_spec}, provenance=prov))
         elif "queue_depth" in extra:
             specs.append(Spec(name=name, type="Server", description=f"Storage device measured by {run.source}"
@@ -72,7 +128,7 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
                               params={"capacity": int(extra["queue_depth"]), "service_time": dist_spec}, provenance=prov))
         else:
             params: dict[str, Any] = {"service_time": dist_spec}
-            specs.append(Spec(name=name, type="Server", description=f"{comp} measured from {run.source}",
+            specs.append(Spec(name=name, type="Server", description=f"{comp!r} measured from {run.source}",
                               tags=[run.source, "measured"], params=params, provenance=prov))
     _ = summary
     return specs, fits

@@ -3,17 +3,41 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.request
 from typing import Any
 
 from .base import MeasurementRun, ImportError_, parse_time, load_json_source
 
 
+_ACTION_REF = re.compile(r"@[\w.\-/]+$")
+
+
+def normalize_step_name(name: str) -> str:
+    """Make one component out of a step across action versions.
+
+    "Run actions/checkout@<sha>" -> "actions/checkout", "Post Run actions/setup-node@v4" ->
+    "post actions/setup-node"; a named step ("Run the test suite") is left as written.
+    """
+    n = name.strip()
+    post = False
+    if n.startswith("Post Run "):
+        post, n = True, n[len("Post Run "):]
+    elif n.startswith("Run "):
+        rest = n[len("Run "):]
+        if "/" in rest.split(" ")[0]:  # "Run owner/action@ref", not "Run the test suite"
+            n = rest
+    n = _ACTION_REF.sub("", n)
+    return ("post " + n) if post else n
+
+
 def import_github_actions(src: Any) -> MeasurementRun:
     """Import jobs from the GitHub Actions API shape: {"jobs": [...]} or a list of jobs.
 
     Each completed job yields a record (duration = completed - started, wait = started - created)
-    and one record per timed step named "<job>/<step>".
+    and one record per timed step named "<job>/<step>" (step names normalized across action
+    versions). Gaps between distinct runs' created_at become "triggers" records of kind
+    "arrival": the measured arrival process.
     """
     data = load_json_source(src, "github_actions")
     jobs = data.get("jobs", []) if isinstance(data, dict) else data
@@ -21,7 +45,14 @@ def import_github_actions(src: Any) -> MeasurementRun:
         raise ImportError_("github_actions: expected a list of jobs or {'jobs': [...]}")
     run = MeasurementRun(source="github_actions")
     kept = skipped = 0
+    run_created: dict[Any, float] = {}
     for job in jobs:
+        if isinstance(job, dict) and job.get("created_at"):
+            # Every triggered run is an arrival, whether or not its jobs completed.
+            c = parse_time(job["created_at"])
+            rid = job.get("run_id", job.get("id"))
+            if c is not None:
+                run_created[rid] = min(c, run_created.get(rid, c))
         if not isinstance(job, dict) or job.get("status") != "completed" or not job.get("completed_at") or not job.get("started_at"):
             skipped += 1
             continue
@@ -39,9 +70,13 @@ def import_github_actions(src: Any) -> MeasurementRun:
             if not step.get("started_at") or not step.get("completed_at"):
                 continue
             s0, s1 = parse_time(step["started_at"]), parse_time(step["completed_at"])
-            run.add(f"{name}/{step.get('name', 'step')}", start=s0, end=s1, kind="step",
-                    attrs={"conclusion": step.get("conclusion"), "job": name, "run_id": job.get("run_id")})
-    run.metadata.update({"jobs": kept, "skipped": skipped})
+            run.add(f"{name}/{normalize_step_name(str(step.get('name', 'step')))}", start=s0, end=s1, kind="step",
+                    attrs={"conclusion": step.get("conclusion"), "job": name, "run_id": job.get("run_id"),
+                           "step_name": step.get("name")})
+    times = sorted(run_created.values())
+    for a, b in zip(times, times[1:]):
+        run.add("triggers", duration=b - a, start=a, end=b, kind="arrival")
+    run.metadata.update({"jobs": kept, "skipped": skipped, "runs": len(times)})
     if kept == 0:
         raise ImportError_("github_actions: no completed jobs found")
     return run

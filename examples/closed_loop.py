@@ -33,8 +33,8 @@ print("proposed specs:", [s.name for s in specs])
 # 3. Build the model from those specs: a two-step pipeline on a runner pool.
 m = Model("myrepo-ci")
 m.add(Source("commits", interarrival={"dist": "exponential", "mean": "20 min"}, kind="job"))
-m.add(Pipeline("pipeline", steps=[{"name": "build", "spec": "myrepo/build/Build"},
-                                  {"name": "test", "spec": "myrepo/test/Test", "deps": ["build"]}]))
+m.add(Pipeline("pipeline", steps=[{"name": "build", "spec": "myrepo/build/build"},
+                                  {"name": "test", "spec": "myrepo/test/test", "deps": ["build"]}]))
 m.add(Server("runners", capacity=2))
 m.add(Sink("done"))
 m.connect("commits", "pipeline.in")

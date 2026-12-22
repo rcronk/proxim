@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 183 tests).
+and each is traced to a test (`uv run pytest`, 188 tests).
 
 ## Install
 
@@ -81,6 +81,13 @@ uv run proxim experiment examples/home_projects.yaml --duration "28 d" --warmup 
     --scenario base --scenario "both_1min:brain_poll.period=60;droplet_sync.period=65" \
     --metric items.event.latency.mean --metric items.event.latency.p95
 ```
+
+The same path from raw CI history to a model, with no hand-typed distributions:
+[examples/home_projects_ci.yaml](examples/home_projects_ci.yaml) references specs that
+`proxim propose` wrote into [examples/library/](examples/library/) from a repository's
+GitHub Actions job list (step durations, runner-assignment waits and the push arrival
+process, each with measurement provenance). A model file names its own spec directories
+with `library: [./library]`, resolved relative to the file.
 
 ## Concepts
 
@@ -220,6 +227,14 @@ calibrate them with your own data.
 `propose_specs` fits the standard families to each component's samples (AIC-ranked, with
 Kolmogorov-Smirnov statistics), falls back to an empirical distribution when nothing fits,
 and emits specs with measurement provenance plus a fit report.
+
+The GitHub Actions importer normalizes step names across action versions
+(`Run actions/checkout@<sha>` becomes `actions/checkout`), records the gaps between
+runs as an arrival process (`triggers`), and `propose` turns a job's queue wait into a
+`Delay` spec (`<prefix>/<job>-wait`) and the arrival process into a `Source` spec.
+Spec names are slugs of the measured names; the original name stays in the description.
+When no parametric family fits (the GitHub API reports whole seconds, so this is
+common), the spec carries the measured samples as an empirical distribution.
 
 ## Validation loop
 

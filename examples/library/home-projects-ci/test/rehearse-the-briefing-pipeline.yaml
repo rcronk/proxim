@@ -1,0 +1,19 @@
+name: home-projects-ci/test/rehearse-the-briefing-pipeline
+type: Step
+description: Step 'test/Rehearse the briefing pipeline' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [5.0, 3.0, 6.0, 5.0, 5.0, 0.0, 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 4.0, 6.0,
+      4.0, 4.0, 4.0, 5.0, 6.0, 6.0, 4.0, 5.0, 5.0, 6.0, 4.0, 4.0, 5.0, 6.0, 4.0, 4.0,
+      4.0, 6.0, 5.0, 6.0, 5.0, 5.0, 5.0, 4.0, 6.0, 3.0, 6.0, 6.0, 5.0, 6.0, 4.0, 4.0,
+      5.0, 4.0, 5.0, 6.0, 4.0, 4.0, 0.0, 5.0, 5.0, 5.0, 4.0, 4.0, 3.0, 5.0, 6.0, 5.0,
+      4.0, 3.0, 6.0, 5.0, 5.0, 3.0, 5.0, 4.0, 6.0, 4.0, 7.0, 4.0, 5.0, 3.0, 5.0, 5.0,
+      5.0, 0.0, 0.0, 5.0, 0.0, 0.0, 3.0, 5.0, 4.0, 5.0, 5.0, 0.0, 4.0, 4.0, 3.0, 4.0,
+      5.0, 6.0, 4.0, 4.0, 6.0, 4.0, 4.0, 6.0, 4.0, 4.0, 4.0, 4.0, 4.0, 5.0, 4.0, 5.0,
+      3.0, 6.0, 3.0, 4.0, 4.0, 4.0, 6.0, 3.0, 4.0, 4.0, 6.0, 6.0, 5.0, 0.0, 3.0, 5.0,
+      5.0, 5.0, 4.0, 6.0, 4.0, 3.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 23fef6ea320b, date: '2026-12-22',
+  author: rcronk, notes: 'fit uniform to 132 samples (ks=0.3896103896103896, p=1.481240946285933e-18);
+    poor parametric fit; empirical distribution used'}

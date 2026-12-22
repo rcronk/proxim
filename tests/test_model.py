@@ -210,3 +210,29 @@ def test_overrides_can_scale_an_expression_parameter():
     r = m2.run(duration=200, seed=1)
     assert r.components["s"]["service"]["mean"] == pytest.approx(1.0)
     assert "expr" in m2.to_dict()["components"][1]["params"]["service_time"]
+
+
+def test_model_yaml_can_name_library_dirs_relative_to_the_file(tmp_path):
+    from proxim.specs import default_library
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "local-server.yaml").write_text(textwrap.dedent("""
+        name: local/server
+        type: Server
+        params: {service_time: 2.0}
+        provenance: {source: estimate}
+    """))
+    (tmp_path / "m.yaml").write_text(textwrap.dedent("""
+        name: with-lib
+        library: [./lib]
+        components:
+          - {name: a, type: Source, params: {interarrival: 1.0, kind: x, count: 5}}
+          - {name: s, spec: local/server}
+          - {name: z, type: Sink}
+        connections: [{from: a, to: s}, {from: s, to: z}]
+    """))
+    m = Model.load(str(tmp_path / "m.yaml"))
+    r = m.run(duration=100, seed=1)
+    assert r.items["x"]["completed"] == 5
+    assert "local/server" in default_library().names()
+    assert m.to_dict()["library"] == ["./lib"]

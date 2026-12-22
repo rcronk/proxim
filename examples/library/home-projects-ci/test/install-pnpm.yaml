@@ -1,0 +1,19 @@
+name: home-projects-ci/test/install-pnpm
+type: Step
+description: Step 'test/Install pnpm' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 3.0, 1.0, 2.0,
+      1.0, 2.0, 2.0, 3.0, 2.0, 2.0, 3.0, 2.0, 2.0, 3.0, 1.0, 2.0, 2.0, 3.0, 2.0, 1.0,
+      1.0, 2.0, 1.0, 2.0, 2.0, 2.0, 1.0, 2.0, 1.0, 3.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+      2.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 3.0, 2.0, 1.0, 1.0, 3.0, 2.0, 2.0, 2.0,
+      2.0, 1.0, 2.0, 3.0, 2.0, 2.0, 1.0, 2.0, 2.0, 3.0, 2.0, 2.0, 1.0, 2.0, 1.0, 2.0,
+      2.0, 1.0, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 3.0, 2.0, 2.0,
+      1.0, 2.0, 2.0, 2.0, 4.0, 1.0, 2.0, 3.0, 2.0, 2.0, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0,
+      1.0, 2.0, 1.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 2.0,
+      2.0, 4.0, 1.0, 3.0, 2.0, 2.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 23fef6ea320b, date: '2026-12-22',
+  author: rcronk, notes: 'fit gamma to 132 samples (ks=0.3408069674591287, p=3.459044687500298e-14);
+    poor parametric fit; empirical distribution used'}

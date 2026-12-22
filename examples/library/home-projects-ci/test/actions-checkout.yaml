@@ -1,0 +1,8 @@
+name: home-projects-ci/test/actions-checkout
+type: Step
+description: Step 'test/actions/checkout' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 21.452010174842382, scale: 0.34467349836569433}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 23fef6ea320b, date: '2026-12-22',
+  author: rcronk, notes: 'fit gamma to 132 samples (ks=0.13918161120178996, p=0.01080497177100651)'}

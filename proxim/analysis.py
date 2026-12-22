@@ -165,11 +165,11 @@ def latency_breakdown(results: Results | dict) -> dict[str, Any]:
     `share` is the stage's fraction of mean end-to-end latency; stages are sorted by share.
     """
     r = _as_results(results)
-    per_kind: dict[str, dict[str, Any]] = {}
-    for c in r.components.values():
+    per_kind: dict[tuple[str, str], dict[str, Any]] = {}
+    for sink, c in r.components.items():
         for it in c.get("items") or []:
             kind = it["kind"]
-            agg = per_kind.setdefault(kind, {"n": 0, "latency": 0.0, "stages": {}, "order": []})
+            agg = per_kind.setdefault((kind, sink), {"n": 0, "latency": 0.0, "stages": {}, "order": []})
             end = it.get("completed_at")
             if end is None:
                 continue
@@ -186,8 +186,11 @@ def latency_breakdown(results: Results | dict) -> dict[str, Any]:
                 st["in"] += max(0.0, exit_ - enter)
                 st["n"] += 1
                 prev_exit = exit_
+    sinks_per_kind: dict[str, int] = {}
+    for kind, _sink in per_kind:
+        sinks_per_kind[kind] = sinks_per_kind.get(kind, 0) + 1
     out: dict[str, Any] = {}
-    for kind, agg in per_kind.items():
+    for (kind, sink), agg in per_kind.items():
         n = agg["n"]
         if n == 0:
             continue
@@ -199,7 +202,9 @@ def latency_breakdown(results: Results | dict) -> dict[str, Any]:
             stages.append({"stage": name, "mean_wait": mean_wait, "mean_in": mean_in, "visits": st["n"] / n,
                            "share": ((mean_wait + mean_in) / mean_lat) if mean_lat > 0 else 0.0})
         stages.sort(key=lambda s: -s["share"])
-        out[kind] = {"items": n, "mean_latency": mean_lat, "stages": stages}
+        # One entry per kind; when a kind ends in several sinks, one per (kind, sink): different journeys.
+        key = kind if sinks_per_kind[kind] == 1 else f"{kind} @ {sink}"
+        out[key] = {"items": n, "mean_latency": mean_lat, "sink": sink, "stages": stages}
     return out
 
 

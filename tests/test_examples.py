@@ -11,7 +11,7 @@ from proxim.model import Model
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = sorted(glob.glob(str(ROOT / "examples" / "*.yaml")))
 DURATIONS = {"ci_pipeline": ("6 h", "30 min"), "nvme_storage_stack": ("0.2 s", "0.02 s"), "packing_line": ("4 h", "20 min"),
-             "home_projects": ("3 d", "6 h")}
+             "home_projects": ("3 d", "6 h"), "home_projects_ci": ("3 d", "6 h")}
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[Path(p).stem for p in EXAMPLES])

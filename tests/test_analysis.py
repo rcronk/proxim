@@ -115,3 +115,34 @@ def test_latency_breakdown_without_kept_items_is_empty():
     r = two_stage().run(duration=100, seed=1)
     from proxim.analysis import latency_breakdown
     assert latency_breakdown(r) == {}
+
+
+def test_latency_breakdown_separates_journeys_that_end_in_different_sinks():
+    from proxim.analysis import latency_breakdown
+    from proxim.components.basic import Delay
+    m = Model("lb2")
+    m.add(Source("a", interarrival=1.0, kind="req", count=20))
+    m.add(FanOut("f", outputs=["x", "y"], policy="broadcast"))
+    m.add(Delay("short", delay=1.0)); m.add(Delay("long", delay=5.0))
+    m.add(Sink("z1", keep_items=True)); m.add(Sink("z2", keep_items=True))
+    m.connect("a", "f"); m.connect("f.x", "short"); m.connect("f.y", "long")
+    m.connect("short", "z1"); m.connect("long", "z2")
+    r = m.run(duration=100, seed=1)
+    lb = latency_breakdown(r)
+    assert set(lb) == {"req @ z1", "req @ z2"}
+    assert lb["req @ z1"]["mean_latency"] == pytest.approx(1.0)
+    assert lb["req @ z2"]["mean_latency"] == pytest.approx(5.0)
+    # the broadcast copy carries no open history entry: shares add up to one
+    assert sum(s["share"] for s in lb["req @ z2"]["stages"]) == pytest.approx(1.0)
+    # a Pipeline job closes its single pipeline entry when it leaves
+    m2 = Model("lb3")
+    m2.add(Source("a", interarrival=1.0, kind="job", count=10))
+    m2.add(Pipeline("p", steps=[{"name": "s", "duration": 1.0}]))
+    m2.add(Server("w", capacity=4))  # service time comes from the step work
+    m2.add(Delay("after", delay=3.0))
+    m2.add(Sink("z", keep_items=True))
+    m2.connect("a", "p.in"); m2.connect("p.steps", "w"); m2.connect("w", "p.done"); m2.connect("p.out", "after"); m2.connect("after", "z")
+    r2 = m2.run(duration=100, seed=1)
+    rows = {s["stage"]: s for s in latency_breakdown(r2)["job"]["stages"]}
+    assert rows["p"]["mean_in"] == pytest.approx(1.0)
+    assert rows["after"]["mean_in"] == pytest.approx(3.0)

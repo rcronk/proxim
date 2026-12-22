@@ -1,0 +1,21 @@
+name: home-projects-ci/invariants/live-log-and-briefing-invariants
+type: Step
+description: Step 'invariants/Live-log and briefing invariants' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [1.0, 0.0, 1.0, 1.0, 2.0, 1.0, 2.0, 1.0, 3.0, 1.0, 1.0, 1.0, 1.0, 3.0,
+      2.0, 4.0, 2.0, 1.0, 1.0, 1.0, 3.0, 4.0, 0.0, 3.0, 1.0, 0.0, 3.0, 2.0, 1.0, 3.0,
+      2.0, 1.0, 0.0, 2.0, 2.0, 1.0, 1.0, 1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0, 1.0, 3.0,
+      2.0, 1.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0,
+      1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 2.0, 1.0, 2.0, 3.0, 1.0, 1.0, 2.0,
+      0.0, 2.0, 3.0, 0.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 0.0, 2.0, 1.0, 1.0, 2.0,
+      2.0, 2.0, 1.0, 2.0, 1.0, 1.0, 0.0, 1.0, 0.0, 4.0, 1.0, 5.0, 0.0, 1.0, 1.0, 4.0,
+      1.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 2.0, 3.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+      2.0, 1.0, 1.0, 2.0, 1.0, 2.0, 1.0, 1.0, 4.0, 3.0, 1.0, 1.0, 2.0, 2.0, 0.0, 0.0,
+      2.0, 1.0, 0.0, 3.0, 2.0, 0.0, 1.0, 3.0, 0.0, 1.0, 1.0, 1.0, 3.0, 1.0, 1.0, 2.0,
+      1.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 23fef6ea320b, date: '2026-12-22',
+  author: rcronk, notes: 'fit uniform to 159 samples (ks=0.4742138364779874, p=2.359191427059642e-33);
+    poor parametric fit; empirical distribution used'}

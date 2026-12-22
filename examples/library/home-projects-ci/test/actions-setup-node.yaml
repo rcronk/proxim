@@ -1,0 +1,19 @@
+name: home-projects-ci/test/actions-setup-node
+type: Step
+description: Step 'test/actions/setup-node' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [7.0, 7.0, 5.0, 8.0, 6.0, 6.0, 7.0, 5.0, 8.0, 1.0, 2.0, 3.0, 1.0, 1.0,
+      7.0, 1.0, 2.0, 4.0, 1.0, 1.0, 4.0, 0.0, 1.0, 1.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0,
+      1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 6.0, 0.0, 6.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0,
+      1.0, 4.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 4.0, 6.0, 1.0, 1.0, 1.0,
+      1.0, 1.0, 1.0, 3.0, 1.0, 2.0, 0.0, 3.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0,
+      1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0, 3.0, 3.0, 4.0,
+      1.0, 1.0, 0.0, 1.0, 4.0, 1.0, 1.0, 3.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 3.0,
+      1.0, 1.0, 0.0, 4.0, 1.0, 3.0, 0.0, 1.0, 4.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+      1.0, 6.0, 1.0, 4.0, 0.0, 0.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 23fef6ea320b, date: '2026-12-22',
+  author: rcronk, notes: 'fit uniform to 132 samples (ks=0.5946969696969697, p=4.4462538903502153e-45);
+    poor parametric fit; empirical distribution used'}

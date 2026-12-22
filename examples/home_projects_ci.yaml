@@ -1,0 +1,138 @@
+# The home-projects CI/CD path, parameterized from the repository's own GitHub
+# Actions history rather than from formulas. Every spec under library/home-projects-ci
+# was proposed by `proxim propose` from measurements (provenance: measurement):
+#
+#   gh api --paginate "repos/<owner>/<repo>/actions/runs?per_page=100&status=completed" ...
+#   gh api "repos/<owner>/<repo>/actions/runs/<id>/jobs" ... > jobs.json      (293 runs, 292 jobs)
+#   proxim import github_actions jobs.json --out ci_run.json
+#   PROXIM_LIBRARY=examples/library proxim propose ci_run.json --prefix home-projects-ci --save
+#   (push arrival gaps for 852 triggers went through the csv importer the same way)
+#
+# Two workflows run on GitHub-hosted runners. A code push (about 7 a day) triggers
+# both `tests` (about 5 min: pnpm install, the suite, a production build, rehearsals,
+# then moving the `release` branch) and `invariants` (about 12 s). A data push
+# (about 38 a day: phone taps, briefings, usage records) triggers `invariants` only.
+# The droplet polls `origin/release` every five minutes and rebuilds the app
+# (about four minutes on a 1 vCPU box) when it moved.
+#
+# Step durations are the measured samples themselves (empirical distributions) where
+# no parametric family fit; the GitHub API reports whole seconds, so most are.
+# Try: proxim run examples/home_projects_ci.yaml --duration "14 d" --warmup "1 d"
+name: home-projects-ci
+description: code and data pushes -> GitHub Actions workflows on a shared runner pool -> release branch -> droplet deploy timer -> deployed
+library: [./library]
+components:
+  - name: code_pushes
+    spec: home-projects-ci/code-pushes
+    params: {kind: code_push}
+  - name: data_pushes
+    spec: home-projects-ci/data-pushes
+    params: {kind: data_push}
+  - name: both_workflows               # a code push starts both workflows
+    type: FanOut
+    params: {outputs: [tests, invariants], policy: broadcast}
+  - name: invariants_in
+    type: Merge
+    params: {inputs: [code, data]}
+  - name: tests
+    type: Pipeline
+    params:
+      steps:
+        - {name: set-up-job, spec: home-projects-ci/test/set-up-job}
+        - {name: checkout, spec: home-projects-ci/test/actions-checkout, deps: [set-up-job]}
+        - {name: setup-node, spec: home-projects-ci/test/actions-setup-node, deps: [checkout]}
+        - {name: setup-python, spec: home-projects-ci/test/actions-setup-python, deps: [setup-node]}
+        - {name: install-pnpm, spec: home-projects-ci/test/install-pnpm, deps: [setup-python]}
+        - {name: install-web-deps, spec: home-projects-ci/test/install-web-dependencies, deps: [install-pnpm]}
+        - {name: test-suite, spec: home-projects-ci/test/run-the-test-suite, deps: [install-web-deps]}
+        - {name: build, spec: home-projects-ci/test/build-the-app, deps: [test-suite]}
+        - {name: health-check, spec: home-projects-ci/test/health-check, deps: [build]}
+        - {name: replay-marker, spec: home-projects-ci/test/skill-md-has-been-replayed, deps: [health-check]}
+        - {name: rehearse, spec: home-projects-ci/test/rehearse-the-briefing-pipeline, deps: [replay-marker]}
+        - {name: dress-rehearsal, spec: home-projects-ci/test/dress-rehearsal, deps: [rehearse]}
+        - {name: publish-release, spec: home-projects-ci/test/publish-the-green-commit, deps: [dress-rehearsal]}
+        - {name: post-python, spec: home-projects-ci/test/post-actions-setup-python, deps: [publish-release]}
+        - {name: post-node, spec: home-projects-ci/test/post-actions-setup-node, deps: [post-python]}
+        - {name: post-checkout, spec: home-projects-ci/test/post-actions-checkout, deps: [post-node]}
+        - {name: complete-job, spec: home-projects-ci/test/complete-job, deps: [post-checkout]}
+  - name: invariants
+    type: Pipeline
+    params:
+      steps:
+        - {name: set-up-job, spec: home-projects-ci/invariants/set-up-job}
+        - {name: checkout, spec: home-projects-ci/invariants/actions-checkout, deps: [set-up-job]}
+        - {name: setup-python, spec: home-projects-ci/invariants/actions-setup-python, deps: [checkout]}
+        - {name: history, spec: home-projects-ci/invariants/live-log-and-briefing-invariants, deps: [setup-python]}
+        - {name: state-files, spec: home-projects-ci/invariants/state-files-are-valid, deps: [history]}
+        - {name: adr-check, spec: home-projects-ci/invariants/decision-records-point-at-files-that-exist, deps: [state-files]}
+        - {name: post-python, spec: home-projects-ci/invariants/post-actions-setup-python, deps: [adr-check]}
+        - {name: post-checkout, spec: home-projects-ci/invariants/post-actions-checkout, deps: [post-python]}
+        - {name: complete-job, spec: home-projects-ci/invariants/complete-job, deps: [post-checkout]}
+  # Only a job's first step waits for a runner to be assigned (measured started_at - created_at).
+  - name: dispatch
+    type: FanOut
+    params:
+      outputs: [tests_wait, invariants_wait, run]
+      policy: rules
+      default: run
+      rules:
+        - {when: "item.attrs['step'] == 'set-up-job' and item.attrs['pipeline'] == 'tests'", to: tests_wait}
+        - {when: "item.attrs['step'] == 'set-up-job'", to: invariants_wait}
+  - name: tests_wait
+    spec: home-projects-ci/test-wait
+  - name: invariants_wait
+    spec: home-projects-ci/invariants-wait
+  - name: wait_merge
+    type: Merge
+    params: {inputs: [a, b, c]}
+  - name: runners                     # GitHub-hosted pool; capacity is the plan's concurrent-job limit
+    spec: ci/github-hosted-2core
+    params: {capacity: 20}
+  - name: back
+    type: FanOut
+    params: {outputs: [tests, invariants], policy: by_attr, attr: pipeline}
+  - name: green_tap                   # `release` moved: record "CI green" and continue to the droplet
+    type: FanOut
+    params: {outputs: [record, deploy], policy: broadcast}
+  - name: green
+    type: Sink
+    params: {keep_items: true}
+  - name: checked
+    type: Sink
+  # The droplet: home-projects-deploy.timer every 5 min (restarts after each run, so it drifts),
+  # `git fetch`, and a production build when origin/release moved.
+  - name: deploy_timer
+    type: Poller
+    params: {period: 305 s, overhead: 5 s, mode: batch, kind: deploy}
+  - name: droplet_build
+    type: Server
+    params: {capacity: 1, service_time: {dist: lognormal, mean: 4 min, std: 1 min}}   # estimate: "four minutes of a 1GB box's CPU"
+  - name: unbatch
+    type: Unbatch
+  - name: deployed
+    type: Sink
+    params: {keep_items: true}
+connections:
+  - {from: code_pushes, to: both_workflows}
+  - {from: both_workflows.tests, to: tests.in}
+  - {from: both_workflows.invariants, to: invariants_in.code}
+  - {from: data_pushes, to: invariants_in.data}
+  - {from: invariants_in, to: invariants.in}
+  - {from: tests.steps, to: dispatch}
+  - {from: invariants.steps, to: dispatch}
+  - {from: dispatch.tests_wait, to: tests_wait}
+  - {from: dispatch.invariants_wait, to: invariants_wait}
+  - {from: dispatch.run, to: wait_merge.c}
+  - {from: tests_wait, to: wait_merge.a}
+  - {from: invariants_wait, to: wait_merge.b}
+  - {from: wait_merge, to: runners}
+  - {from: runners, to: back}
+  - {from: back.tests, to: tests.done}
+  - {from: back.invariants, to: invariants.done}
+  - {from: tests.out, to: green_tap}
+  - {from: green_tap.record, to: green}
+  - {from: green_tap.deploy, to: deploy_timer}
+  - {from: deploy_timer, to: droplet_build}
+  - {from: droplet_build, to: unbatch}
+  - {from: unbatch, to: deployed}
+  - {from: invariants.out, to: checked}

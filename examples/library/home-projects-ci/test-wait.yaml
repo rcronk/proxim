@@ -1,0 +1,19 @@
+name: home-projects-ci/test-wait
+type: Delay
+description: Queue wait before 'test' measured from github_actions
+params:
+  delay:
+    dist: empirical
+    samples: [6.0, 6.0, 7.0, 7.0, 7.0, 5.0, 7.0, 7.0, 5.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+      1.0, 2.0, 2.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0, 1.0, 2.0, 2.0, 2.0, 3.0, 2.0, 2.0,
+      2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 3.0, 10.0, 2.0, 3.0, 2.0, 2.0, 1.0, 2.0, 1.0,
+      2.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0, 3.0, 2.0, 2.0, 3.0, 2.0, 2.0, 2.0, 1.0, 1.0,
+      1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 1.0,
+      1.0, 2.0, 1.0, 6.0, 1.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 2.0, 1.0, 2.0,
+      2.0, 2.0, 1.0, 6.0, 1.0, 1.0, 2.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0,
+      2.0, 2.0, 1.0, 1.0, 2.0, 2.0, 1.0, 2.0, 2.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+      1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 3.0, 2.0]
+tags: [github_actions, measured, wait]
+provenance: {source: measurement, measurement_id: 23fef6ea320b, date: '2026-12-22',
+  author: rcronk, notes: 'queue waits: 133 samples; poor parametric fit; empirical
+    distribution used (best parametric: lognormal)'}

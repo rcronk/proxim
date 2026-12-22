@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 import time as _time
 from dataclasses import dataclass
 from typing import Any
@@ -13,6 +14,7 @@ from .components.composite import Composite
 from .engine import Engine, CountedResource, ProcessorSharing
 from .errors import ModelError
 from .monitors import LevelMonitor, SampleMonitor
+from .specs import BUILTIN_DIR
 from .results import Results, downsample
 from .units import to_base, UnitError
 
@@ -81,7 +83,8 @@ class SimContext:
         self._next_id += 1
         c = Item(self._next_id, kind=item.kind, created=item.created, priority=item.priority, size=item.size,
                  work=item.work, attrs=dict(item.attrs), parent=item.parent)
-        c.history = [list(h) for h in item.history]
+        # The copy is born here: it inherits the finished stages, and whoever copies it enters it anew.
+        c.history = [list(h) for h in item.history if h[2] is not None]
         c.meta = dict(item.meta)
         self._wip(item.kind).increment(self.engine.now)
         return c
@@ -145,6 +148,7 @@ class Model:
         self.components: dict[str, Component] = {}
         self.connections: list[Connection] = []
         self.resources: dict[str, dict[str, Any]] = {}
+        self.library_dirs: list[str] = []
 
     # -- building -----------------------------------------------------------
     def add(self, component: Component) -> Component:
@@ -380,6 +384,8 @@ class Model:
         d: dict[str, Any] = {"name": self.name}
         if self.description:
             d["description"] = self.description
+        if self.library_dirs:
+            d["library"] = list(self.library_dirs)
         if self.resources:
             d["resources"] = copy.deepcopy(self.resources)
         d["components"] = [c.to_dict() for c in self.components.values()]
@@ -387,10 +393,23 @@ class Model:
         return d
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Model":
+    def from_dict(cls, d: dict, base_dir: str | None = None) -> "Model":
         if not isinstance(d, dict):
             raise ModelError("model definition must be a mapping")
         m = cls(d.get("name", "model"), d.get("description", ""))
+        dirs = d.get("library") or []
+        if not isinstance(dirs, list):
+            raise ModelError("'library' must be a list of directories")
+        m.library_dirs = [str(x) for x in dirs]
+        if dirs:
+            from .specs import default_library, Library, set_default_library
+            root = Path(base_dir) if base_dir else Path.cwd()
+            resolved = [(root / x).resolve() for x in m.library_dirs]
+            lib = default_library()
+            missing = [p for p in resolved if p not in lib.dirs]
+            if missing:
+                set_default_library(Library(user_dir=lib.user_dir, extra_dirs=[*(d_ for d_ in lib.dirs if d_ != BUILTIN_DIR
+                                                                                 and d_ != lib.user_dir), *missing]))
         for name, spec in (d.get("resources") or {}).items():
             spec = dict(spec)
             kind = spec.pop("kind", "counted")
@@ -407,12 +426,12 @@ class Model:
         return yaml.safe_dump(self.to_dict(), sort_keys=False, default_flow_style=None)
 
     @classmethod
-    def from_yaml(cls, text: str) -> "Model":
+    def from_yaml(cls, text: str, base_dir: str | None = None) -> "Model":
         try:
             data = yaml.safe_load(text)
         except yaml.YAMLError as e:
             raise ModelError(f"invalid YAML: {e}") from None
-        return cls.from_dict(data)
+        return cls.from_dict(data, base_dir=base_dir)
 
     def save(self, path: str) -> None:
         with open(path, "w", encoding="utf-8") as f:
@@ -420,8 +439,9 @@ class Model:
 
     @classmethod
     def load(cls, path: str) -> "Model":
+        """Load a model file; `library:` directories in it are resolved relative to the file."""
         with open(path, encoding="utf-8") as f:
-            return cls.from_yaml(f.read())
+            return cls.from_yaml(f.read(), base_dir=str(Path(path).resolve().parent))
 
     # -- overrides and parameter listing ------------------------------------
     def with_overrides(self, overrides: dict[str, Any]) -> "Model":

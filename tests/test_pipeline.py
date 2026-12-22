@@ -92,3 +92,24 @@ def test_pipeline_yaml_roundtrip():
     m2 = Model.from_yaml(m.to_yaml())
     r = m2.run(duration=1000, seed=1)
     assert r.components["pipe"]["jobs_completed"] == 3
+
+
+def test_step_items_name_their_pipeline_so_shared_pools_can_route_back():
+    from proxim.components.basic import Source, Sink, Server
+    from proxim.components.routing import FanOut
+    m = Model("two-pipelines")
+    m.add(Source("a", interarrival=10.0, kind="job", count=4))
+    m.add(Source("b", interarrival=10.0, kind="job", count=4, start=1.0))
+    m.add(Pipeline("p1", steps=[{"name": "s", "duration": 1.0}]))
+    m.add(Pipeline("p2", steps=[{"name": "s", "duration": 2.0}]))
+    m.add(Server("pool", capacity=2))
+    m.add(FanOut("back", outputs=["p1", "p2"], policy="by_attr", attr="pipeline"))
+    m.add(Sink("z1")); m.add(Sink("z2"))
+    m.connect("a", "p1.in"); m.connect("b", "p2.in")
+    m.connect("p1.steps", "pool"); m.connect("p2.steps", "pool")
+    m.connect("pool", "back"); m.connect("back.p1", "p1.done"); m.connect("back.p2", "p2.done")
+    m.connect("p1.out", "z1"); m.connect("p2.out", "z2")
+    r = m.run(duration=100, seed=1)
+    assert r.components["z1"]["completed"] == 4 and r.components["z2"]["completed"] == 4
+    assert r.components["z1"]["latency"]["mean"] == pytest.approx(1.0)
+    assert r.components["z2"]["latency"]["mean"] == pytest.approx(2.0)

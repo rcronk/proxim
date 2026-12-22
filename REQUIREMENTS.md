@@ -303,6 +303,18 @@ proposed spec via DST-3.
 | Scaling expression parameters | `with_overrides({path: {scale: f}})` now wraps an `{expr: ...}` value, so sensitivity and optimization work on expression-valued service times. |
 | Not yet modelled | Time-of-day arrival profiles (non-homogeneous Poisson sources), calendar-based schedules (`start` offsets stand in), explicit failure/retry paths (zero failed runs in the measured window). |
 
+### Additions after building the CI/CD model from GitHub Actions history (2026-12-22)
+
+| Item | Status |
+|---|---|
+| IMP-1 step-name normalization | GitHub Actions step names lose the `Run ` prefix and `@<ref>` suffix so one logical step aggregates across action versions. |
+| IMP-1 arrival process | The importer records gaps between runs as `triggers` records of kind `arrival`; `propose` turns them into a `Source` spec. |
+| IMP-5 wait specs and slugs | `propose` emits a `Delay` spec for a job's measured queue wait and names specs as slugs; provenance notes say when the empirical fallback was used and which parametric family was closest. |
+| CMP-8 `library:` key | A model file lists spec directories relative to itself, so a model and its measured specs travel together. |
+| CMP-6 shared pools | Step items carry a `pipeline` attribute so several pipelines can share one runner pool and route completions back with `FanOut by_attr`. |
+| ANA-1 breakdown fixes | A `Pipeline` job and a broadcast copy no longer carry an open history entry; the breakdown is reported per (kind, sink) when one kind ends in several sinks. |
+| Observed limitation | Heavy-tailed arrival gaps resampled i.i.d. reproduce the mean rate but not the day/night pattern; counts vary widely between seeds, so compare scenarios with common random numbers rather than reading one run. |
+
 ## 9. Decision log (2026-12-21)
 
 | Topic | Decision |

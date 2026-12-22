@@ -130,7 +130,7 @@ class Pipeline(Component):
         dur = self._duration[name]
         work = self.evaluate(dur, job) if dur is not None else None
         attrs = {**job.attrs, **{k: self.evaluate(v, job) for k, v in self._attr_values[name].items()},
-                 "step": name, "job_id": job.id}
+                 "step": name, "job_id": job.id, "pipeline": self.full_name}
         spec = next(s for s in self.steps if s["name"] == name)
         step = self.ctx.new_item(kind=spec["kind"], created=self.now, priority=job.priority, size=job.size,
                                  work=work, attrs=attrs, parent=job)
@@ -195,7 +195,7 @@ class Pipeline(Component):
             self.records.append({"job_id": job.id, "created": job.created, "finished": self.now,
                                  "steps": job.meta["steps"], "critical_path": path})
         self.ctx.release_item(job)
-        job.enter(self.full_name, self.now)
+        # The job's open history entry (from receive) is closed by send(); no second entry.
         self.log("job_done", job)
         yield self.send("out", job)
 
