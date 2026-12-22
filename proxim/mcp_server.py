@@ -67,6 +67,7 @@ class Session:
         self.measurements: dict[str, MeasurementRun] = {}
         self.optimizations: dict[str, dict] = {}
         self.model_meta: dict[str, dict] = {}
+        self.live_views: dict[str, dict] = {}
         self._counters: dict[str, int] = {}
         self.library = default_library()
 
@@ -476,6 +477,75 @@ class Session:
         """Markdown report of a run with the numbers behind every statement."""
         return {"result_id": result_id, "markdown": analysis.report(self._results(result_id), title=title)}
 
+    # -- live view (VIS-7) --------------------------------------------------------
+    @_guard
+    def live(self, model_id: str, duration: Any = None, seed: int = 0, warmup: Any = 0, items: int | None = None,
+             speed: float = 1.0, port: int = 0, host: str = "127.0.0.1", start: str = "viewer",
+             title: str | None = None) -> dict:
+        """Start a run that a person can watch live in a browser: the model's diagram with items moving as the
+        simulation runs, paced to the wall clock at `speed` simulated seconds per wall second (1 = real time, 60 = a
+        simulated minute per second, 0 = unpaced). Returns at once with a live_id and the local URL to give the
+        person; the run starts when the first browser opens the page (start "viewer") or immediately (start "now").
+        Real-code components (swap_component) are watched like any other, which is how to see the code under test
+        working inside the simulated system. live_status reports progress and, when the run ends, a result_id for
+        the usual analysis tools; stop_live ends it early. The page itself can stop the run and, once it has
+        finished, colour the diagram by the run and download results.json."""
+        from .live import LiveServer
+        m = self._model(model_id)
+        cfg = self._config(duration, warmup, items)          # bounds the duration; wall time is the run's pace
+        if speed is not None and speed < 0:
+            raise ToolError("speed cannot be negative (0 means unpaced)")
+        if len(self.live_views) >= 8:
+            raise ToolError("at most 8 live views per session; stop_live(live_id, close=True) frees one")
+        srv = LiveServer(m, duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, speed=speed,
+                         host=host, port=port, title=title, start=start, max_events=cfg.max_events)
+        try:
+            url = srv.start()
+        except OSError as e:
+            raise ToolError(f"cannot listen on {host}:{port}: {e} (port 0 picks a free one)") from None
+        lid = self._id("live")
+        self.live_views[lid] = {"server": srv, "model_id": model_id, "result_id": None}
+        return {"live_id": lid, "model_id": model_id, "url": url, "state": srv.state, "speed": srv.speed,
+                "duration": srv.duration, "items": items,
+                "note": ("open the URL in a browser; the run starts when the page connects" if start == "viewer"
+                         else "the run has started; open the URL to watch")}
+
+    @_guard
+    def live_status(self, live_id: str) -> dict:
+        """Progress of a live view: state (waiting, running, done, failed), simulated time, events, completed items,
+        viewers, and when done the result_id of the finished run (results are kept like any run's)."""
+        lv = self._live(live_id)
+        srv = lv["server"]
+        d = {"live_id": live_id, "model_id": lv["model_id"], **srv.status()}
+        if srv.results is not None and lv["result_id"] is None:
+            rid = self._id("r")
+            self.results[rid] = srv.results
+            lv["result_id"] = rid
+        if lv["result_id"]:
+            d["result_id"] = lv["result_id"]
+            d["summary"] = self._summary(srv.results)
+        return d
+
+    @_guard
+    def stop_live(self, live_id: str, close: bool = False) -> dict:
+        """Stop a live run at its next event (its results cover what ran so far and get a result_id from
+        live_status). With close, also shut the page's server down and forget the live view."""
+        lv = self._live(live_id)
+        srv = lv["server"]
+        srv.stop()
+        srv.wait(10)
+        d = self.live_status(live_id)
+        if close:
+            srv.close()
+            self.live_views.pop(live_id, None)
+            d["closed"] = True
+        return d
+
+    def _live(self, live_id: str) -> dict:
+        if live_id not in self.live_views:
+            raise ToolError(f"unknown live_id {live_id!r}; known: {list(self.live_views)}")
+        return self.live_views[live_id]
+
     # -- experiments ----------------------------------------------------------
     @_guard
     def run_experiment(self, model_id: str, scenarios: list[dict], replications: int = 3, duration: Any = None,
@@ -763,6 +833,7 @@ TOOL_METHODS = [
     "clone_model", "swap_component", "compare_swap", "export_model",
     "describe_model", "add_component", "remove_component", "add_resource", "connect", "set_parameter", "validate_model",
     "run", "get_results", "get_metric", "list_metrics", "analyze_bottlenecks", "critical_path", "explain", "diagram", "animate",
+    "live", "live_status", "stop_live",
     "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "import_measurements", "propose_specs",
     "validate_against_measurements", "describe_measurements", "calibrate", "calibration_history", "record_prediction", "check_prediction", "list_predictions",
     "save_session", "load_session", "list_units", "status",

@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 288 tests).
+and each is traced to a test (`uv run pytest`, 299 tests).
 
 ## Install
 
@@ -440,6 +440,32 @@ live counters or a scrubber, and the file holds one `animateTransform` per item,
 makes a large file; at most 3000 items are animated, and past that the replay stops where the
 last animated item appears and the command says so (pick a `--window`). Items still in flight
 at the end stay on screen. Use the HTML page for exploring, the SVG for embedding.
+
+**Watching a run live.** `proxim live MODEL --duration "8 h" --speed 60` runs the model paced
+to the wall clock (`--speed` is simulated seconds per wall second: 1 is real time, 60 a
+simulated minute per second, 0 as fast as the machine goes) and serves the diagram at a local
+URL (default port 8765, `--port 0` for a free one) with the same tokens as the replay, moving
+as the engine logs each event rather than from an embedded log. The run starts when the first
+browser opens the page, so the beginning is not missed (`--no-wait` starts it at once; a
+viewer who arrives late starts from the items in flight at that moment). The page shows the
+simulated clock, progress against the planned duration, event and completion counts, and
+has Pause view (the picture freezes and catches up on resume; the run itself keeps going) and
+Stop run (the run ends at its next event and its results cover what ran). When the run ends
+the page shows a summary, links to `results.json`, `report.md` and the coloured `diagram.svg`,
+and a button that colours the diagram by the run. The command prints the report when the run
+ends and keeps serving the page until Ctrl-C (`--exit-when-done` to quit at once; `--save`
+writes the results JSON). `--swap` works as for `run`, which is the point of pacing: watch
+your real code (software in the loop) working inside the simulated system at a chosen
+speed, with its wall-clock service times divided by the pacing factor. From Python,
+`proxim.live.serve(model, duration=..., speed=...)` returns the server (`url`, `wait()`,
+`stop()`, `close()`); the MCP tools are `live` (returns the URL for the person to open and a
+`live_id`), `live_status` (progress, and the `result_id` once the run has finished) and
+`stop_live`.
+
+```bash
+uv run proxim live examples/ci_pipeline.yaml --duration "8 h" --speed 120 --open     # 8 simulated hours in 4 minutes
+uv run proxim live examples/home_projects.yaml --duration "2 h" --speed 1 --swap poller='python my_poller.py'
+```
 
 [examples/diagrams/](examples/diagrams/) holds the loop model and the CI model drawn from a
 run, the packing line's structure, the CI model as Mermaid and as a SMIL animation, and all

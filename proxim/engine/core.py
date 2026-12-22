@@ -38,6 +38,8 @@ class EventLog:
         self.max_rows = max_rows
         self._rows: list[dict[str, Any]] = []
         self.dropped = 0
+        # live observers (VIS-7): each is called with every row that passes the level filter, stored or not
+        self.listeners: list[Callable[[dict[str, Any]], None]] = []
 
     def enabled(self, level: str) -> bool:
         return self.LEVELS[level] >= self.threshold
@@ -45,13 +47,15 @@ class EventLog:
     def add(self, time: float, level: str, component: str | None, kind: str, item: Any = None, **extra) -> None:
         if not self.enabled(level):
             return
-        if self.max_rows is not None and len(self._rows) >= self.max_rows:
-            self.dropped += 1
-            return
         row = {"time": time, "level": level, "component": component, "kind": kind}
         if item is not None:
             row["item"] = item
         row.update(extra)
+        for fn in self.listeners:
+            fn(row)
+        if self.max_rows is not None and len(self._rows) >= self.max_rows:
+            self.dropped += 1
+            return
         self._rows.append(row)
 
     def rows(self) -> list[dict[str, Any]]:

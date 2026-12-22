@@ -242,6 +242,65 @@ DIAGRAM_FORMATS = ("svg", "dot", "png", "html", "mermaid", "d2", "excalidraw", "
 EXT_FORMATS = {"mmd": "mermaid", "mermaid": "mermaid", "xml": "drawio", "json": "excalidraw"}
 
 
+def cmd_live(a) -> int:
+    """Run a model, paced to the wall clock, and serve a live view of it in the browser (VIS-7)."""
+    from .live import LiveServer
+    import time as _time
+    import webbrowser
+    m = _load_model(a)
+    if a.speed is not None and a.speed < 0:
+        raise ProximError("--speed cannot be negative (0 means unpaced)")
+    if not a.duration and not a.items:
+        raise ProximError("a live run needs --duration or --items to stop at")
+    try:
+        srv = LiveServer(m, duration=a.duration, seed=a.seed, warmup=a.warmup, items=a.items, speed=a.speed,
+                         host=a.host, port=a.port, title=a.title, start="now" if a.no_wait else "viewer")
+        url = srv.start()
+    except OSError as e:
+        raise ProximError(f"cannot listen on {a.host}:{a.port}: {e} (pick another --port, or 0 for a free one)") from None
+    pace = "unpaced" if not a.speed else ("real time" if a.speed == 1 else f"{format_quantity(a.speed, 'time')} of simulated time per second")
+    print(f"live view of {m.name} at {url}  ({pace}" + (f", {a.duration} planned" if a.duration else "") + ")", file=sys.stderr)
+    if a.no_wait:
+        print("the run has started", file=sys.stderr)
+    else:
+        print("the run starts when the first browser opens the page (--no-wait to start now)", file=sys.stderr)
+    if a.open:
+        try:
+            webbrowser.open(url)
+        except Exception:  # noqa: BLE001 - no browser is not an error here
+            print("note: could not open a browser; open the URL yourself", file=sys.stderr)
+    r = None
+    try:
+        while r is None and srv.state not in ("done", "failed"):
+            r = srv.wait(0.5)
+    except KeyboardInterrupt:
+        print("\nstopping the run", file=sys.stderr)
+        srv.stop()
+        r = srv.wait(10)
+    if srv.state == "failed" or r is None:
+        srv.close()
+        raise ProximError(f"the live run failed: {srv.error or 'no results'}")
+    print(f"run finished: {r.stop_reason} at t = {format_quantity(r.end_time, 'time')}, {r.event_count} events, "
+          f"{srv.status()['viewers_ever']} viewer(s)", file=sys.stderr)
+    if a.save:
+        Path(a.save).write_text(r.to_json(include_model=True), encoding="utf-8")
+        print(f"wrote {a.save}", file=sys.stderr)
+    if a.format == "json":
+        print(analysis.report(r, fmt="json"))
+    else:
+        print(analysis.report(r, title=a.title))
+    if not a.exit_when_done:
+        print(f"still serving the page, results.json, report.md and the coloured diagram.svg at {url}; "
+              f"press Ctrl-C to quit (--exit-when-done to quit at once)", file=sys.stderr)
+        try:
+            while True:
+                _time.sleep(0.5)
+        except KeyboardInterrupt:
+            pass
+    srv.close()
+    return 0
+
+
 def cmd_report(a) -> int:
     r = Results.from_dict(json.loads(Path(a.results).read_text(encoding="utf-8")))
     print(analysis.report(r, fmt=a.format if a.format == "json" else "markdown", title=a.title))
@@ -656,6 +715,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-columns", type=int, default=8, help="fold the picture into rows after this many columns")
     p.add_argument("--title", default=None)
     p.set_defaults(fn=cmd_diagram)
+
+    p = sub.add_parser("live", help="run a model paced to the wall clock and watch it live in the browser (VIS-7)")
+    p.add_argument("model")
+    run_args(p)
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
+    p.add_argument("--override", action="append", help="path=value (repeatable)")
+    p.add_argument("--speed", type=float, default=1.0,
+                   help="simulated seconds per wall second: 1 = real time (default), 60 = a simulated minute per second, 0 = as fast as possible")
+    p.add_argument("--port", type=int, default=8765, help="port to serve on (0 picks a free one)")
+    p.add_argument("--host", default="127.0.0.1", help="address to bind (default: this machine only)")
+    p.add_argument("--open", action="store_true", help="open the page in your browser")
+    p.add_argument("--no-wait", action="store_true", help="start the run at once instead of when the first viewer connects")
+    p.add_argument("--exit-when-done", action="store_true", help="quit when the run ends instead of serving its results until Ctrl-C")
+    p.add_argument("--save", default=None, help="write the finished run's results JSON here")
+    p.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    p.add_argument("--title", default=None)
+    p.set_defaults(fn=cmd_live)
 
     p = sub.add_parser("report", help="report from saved results JSON")
     p.add_argument("results")

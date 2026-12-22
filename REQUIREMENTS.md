@@ -313,7 +313,14 @@ up; an animation shows the flow and the pile-ups happening.
   `--override` like `run`) and from MCP (`diagram`, `animate`), and accept a
   results JSON saved by `proxim run --save`.
 - VIS-7 May: PNG through cairosvg (`proxim[png]`); a wrapped layout for very
-  long chains; live view of a paced run.
+  long chains; a live view of a paced run: the diagram served on a local port
+  with items moving as the engine logs events (server-sent events), paced by
+  `speed` simulated seconds per wall second, starting when the first viewer
+  connects (or at once), joinable late from the items then in flight, stoppable
+  from the page, showing the summary and the coloured diagram when the run
+  ends; from the CLI (`proxim live`, with `--swap` so real code can be watched
+  inside the simulated system), Python (`proxim.live`) and MCP (`live`,
+  `live_status`, `stop_live`).
 - VIS-8 Should export the same picture as text for tools people already use
   or can embed: Mermaid (`flowchart LR`, for Markdown, GitHub, Notion, Obsidian),
   D2, Excalidraw JSON and draw.io XML, carrying the same names, parameter
@@ -364,6 +371,9 @@ up; an animation shows the flow and the pile-ups happening.
   stub-vs-real comparison, recalibration from recorded real calls (SIL-1..7).
 - v1.2 (2026-12-22) Diagrams colored by a run, callouts, item and distribution
   icons, DOT export, HTML animation of the event log (VIS-1..6).
+- v1.3 (2026-12-22) Text exports (Mermaid, D2, Excalidraw, draw.io), SMIL SVG
+  animation, D2 rendering through an installed engine (VIS-8); live view of a
+  paced run (VIS-7).
 - Later: NeXosim backend, hardware-in-the-loop (SIL-8), GUI.
 
 ## 8. Open questions
@@ -534,7 +544,7 @@ reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round
 | VIS-4 item kind icons | Done: Okabe-Ito colours, six shapes, legend. |
 | VIS-5 animation | Done: `animation_html` replays create/send/receive/complete/fail/drop rows from a trace-level log; Source `create` rows now carry `item_kind` (golden digest updated deliberately). Not yet watched in a browser by the author: the script passes `node --check` and the DOM logic is exercised only by structure tests. |
 | VIS-6 CLI and MCP | Done: `proxim diagram` (svg/dot/png/html, `--results`, `--animate`, `--window`), MCP `diagram` and `animate`. |
-| VIS-7 PNG, wrapping, live view | PNG done through the `png` extra; long chains fold into rows (`--max-columns`); live view not started. |
+| VIS-7 PNG, wrapping, live view | Done (2026-12-22): PNG through the `png` extra; long chains fold into rows (`--max-columns`); live view in `proxim/live.py` (`LiveServer`: run thread with `Model.run(on_event, on_engine)` hooks, heartbeat thread, `ThreadingHTTPServer` with `/`, `/events`, `/status`, `/stop`, `/results.json`, `/report.md`, `/diagram.svg`), the page in `diagram.live_html` sharing the replay's token script; `proxim live`, MCP `live`/`live_status`/`stop_live`; `tests/test_live.py`. A paced engine gets a silent half-second pulse process so stop requests are seen between sparse events. Not yet watched in a real browser by the author. |
 | VIS-8 text exports, SMIL SVG | Done (after a cold-drive round, below): `proxim/diagram_export.py` builds Mermaid, D2, Excalidraw and draw.io from the same `build_graph`/`layout`; `animated_svg` replays `animation_events` as per-item `animateTransform` tracks (positions computed in Python). Mermaid output checked against the Mermaid 11 parser; Excalidraw/draw.io checked as JSON/XML and by element bindings; D2 checked by syntax only (no renderer available in this environment). Keywords of either language are suffixed in identifiers. |
 
 ### Changes from the cold-drive agent round on diagrams (2026-12-22)

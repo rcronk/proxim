@@ -306,7 +306,9 @@ class Model:
     def run(self, duration: Any = None, seed: int = 0, warmup: Any = 0.0, items: int | None = None,
             wall_time: float | None = None, predicate=None, log_level: str = "info",
             realtime_factor: float | None = None, max_events: int | None = None,
-            log_max_rows: int | None = 1_000_000) -> Results:
+            log_max_rows: int | None = 1_000_000, on_event=None, on_engine=None) -> Results:
+        """Run once and collect Results. `on_event(row)` sees every event-log row as it is logged and
+        `on_engine(engine)` is called with the engine before the first event: the hooks a live view uses (VIS-7)."""
         problems = self.validate()
         errors = [p for p in problems if p.severity == "error"]
         if errors:
@@ -323,6 +325,10 @@ class Model:
         t0 = _time.perf_counter()
         engine = Engine(seed=seed, warmup=warm, realtime_factor=realtime_factor, log_level=log_level,
                         max_events=max_events, log_max_rows=log_max_rows)
+        if on_event is not None:
+            engine.event_log.listeners.append(on_event)
+        if on_engine is not None:
+            on_engine(engine)
         ctx = SimContext(engine, self.name)
         for name, spec in self.resources.items():
             if spec["kind"] == "processor_sharing":

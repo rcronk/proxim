@@ -957,6 +957,87 @@ def _component_of(target: str | None, names: set[str]) -> str | None:
     return head if head in names else None
 
 
+
+class EventStream:
+    """Turns event-log rows into the compact events an animation replays, one row at a time, so a live view
+    (VIS-7) can convert rows as the run logs them. The replay (`animation_events`) uses the same conversion."""
+
+    def __init__(self, graph: Graph):
+        self.names = set(graph.nodes)
+        # kinds of items made inside the run (pipeline steps, batches, poller runs) come from their maker
+        self.maker_kind: dict[str, str] = {}
+        for n in graph.nodes.values():
+            k = n.comp.raw_values.get("kind") if n.comp is not None else None
+            if n.type == "Pipeline":
+                k = "step"
+            if isinstance(k, str) and n.type != "Source":
+                self.maker_kind[n.name] = k
+        self.absorbing = {name for name, n in graph.nodes.items() if n.type in ABSORBING_TYPES}
+        self.pipelines = {name for name, n in graph.nodes.items() if n.type == "Pipeline"}
+        self.seen: set = set()
+        self.origin: dict[Any, str | None] = {}     # item id -> the component whose row first mentioned it
+
+    def convert(self, row: dict, live: bool = False) -> dict | None:
+        """The animation event for a log row, or None when the row plays no part. With `live`, a receive at an
+        absorbing component ends the item at once, since a live view cannot know whether a later row will mention
+        the item again (a replay marks only the item's last row); the one exception is a job arriving at a Pipeline,
+        which the pipeline sends on when its steps are done, so only the pipeline's own steps end there."""
+        k = row.get("kind")
+        if k not in ANIM_KINDS:
+            return None
+        ev = {"t": row["time"], "k": k, "c": row.get("component"), "i": row.get("item")}
+        if k == "send":
+            ev["to"] = _component_of(row.get("to"), self.names)
+        if k == "create":
+            ev["kind"] = row.get("item_kind")
+        i = ev["i"]
+        if i is not None and i not in self.seen:
+            self.seen.add(i)
+            self.origin[i] = ev["c"]
+            if k == "send" and ev["c"] in self.maker_kind:
+                ev["kind"] = self.maker_kind[ev["c"]]
+        if live and k == "receive" and ev["c"] in self.absorbing:
+            if ev["c"] not in self.pipelines or self.origin.get(i) == ev["c"]:
+                ev["end"] = 1
+        return ev
+
+
+class ItemStates:
+    """Where every item in flight is (node, waiting or in service, kind), kept up to date from animation events,
+    so a windowed replay or a viewer who joins a live run late can start with the right tokens in place."""
+
+    def __init__(self, graph: Graph):
+        self.types = {name: n.type for name, n in graph.nodes.items()}
+        self.items: dict[Any, dict] = {}
+        self.kinds: dict[Any, str] = {}
+
+    def apply(self, e: dict) -> None:
+        i = e["i"]
+        if i is None:
+            return
+        if e.get("kind"):
+            self.kinds[i] = e["kind"]
+        k = e["k"]
+        if k == "create":
+            self.items[i] = {"node": e["c"], "state": "busy"}
+        elif k == "send":
+            self.items[i] = {"node": e["to"], "state": "wait"}
+        elif k == "receive":
+            if e.get("end"):
+                self.items.pop(i, None)
+            else:
+                ty = self.types.get(e["c"], "")
+                self.items[i] = {"node": e["c"], "state": "wait" if ty in ("Batch", "Join") else "busy"}
+        elif k in ("complete", "drop"):
+            self.items.pop(i, None)
+
+    def snapshot(self) -> list[dict]:
+        return [{"i": i, **st, "kind": self.kinds.get(i)} for i, st in self.items.items()]
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+
 def animation_events(model: Model, results: Results, max_rows: int = 40_000, window: tuple[float, float] | None = None,
                      graph: Graph | None = None) -> dict[str, Any]:
     """The event rows an animation replays, plus the state at the window start and coverage facts."""
@@ -975,32 +1056,8 @@ def animation_events(model: Model, results: Results, max_rows: int = 40_000, win
         raise AnimationError("the run's event log has no receive/send rows: the animation needs a run made with "
                              "trace-level logging (proxim diagram --duration runs one; a saved results JSON must come "
                              "from `proxim run --log-level trace --save`)")
-    # kinds of items made inside the run (pipeline steps, batches, poller runs) come from their maker
-    maker_kind = {}
-    for n in g.nodes.values():
-        k = n.comp.raw_values.get("kind") if n.comp is not None else None
-        if n.type == "Pipeline":
-            k = "step"
-        if isinstance(k, str) and n.type != "Source":
-            maker_kind[n.name] = k
-    all_events = []
-    for row in rows:
-        k = row.get("kind")
-        if k not in ANIM_KINDS:
-            continue
-        ev = {"t": row["time"], "k": k, "c": row.get("component"), "i": row.get("item")}
-        if k == "send":
-            ev["to"] = _component_of(row.get("to"), names)
-        if k == "create":
-            ev["kind"] = row.get("item_kind")
-        all_events.append(ev)
-    seen_ids: set = set()
-    for ev in all_events:
-        if ev["i"] is None or ev["i"] in seen_ids:
-            continue
-        seen_ids.add(ev["i"])
-        if ev["k"] == "send" and ev["c"] in maker_kind:
-            ev["kind"] = maker_kind[ev["c"]]
+    conv = EventStream(g)
+    all_events = [ev for ev in (conv.convert(row) for row in rows) if ev is not None]
     last: dict[Any, int] = {}
     for i, e in enumerate(all_events):
         if e["i"] is not None:
@@ -1011,8 +1068,6 @@ def animation_events(model: Model, results: Results, max_rows: int = 40_000, win
     run_t0 = all_events[0]["t"] if all_events else 0.0
     run_t1 = all_events[-1]["t"] if all_events else 0.0
     # the state at the window start, so a windowed replay opens with the right items in place
-    initial: dict[Any, dict] = {}
-    kinds_of: dict[Any, str] = {}
     before, inside = [], []
     for e in all_events:
         if window and e["t"] < window[0]:
@@ -1021,26 +1076,10 @@ def animation_events(model: Model, results: Results, max_rows: int = 40_000, win
             break
         else:
             inside.append(e)
+    state = ItemStates(g)
     for e in before:
-        i = e["i"]
-        if i is None:
-            continue
-        if e.get("kind"):
-            kinds_of[i] = e["kind"]
-        if e["k"] == "create":
-            initial[i] = {"node": e["c"], "state": "busy"}
-        elif e["k"] == "send":
-            initial[i] = {"node": e["to"], "state": "wait"}
-        elif e["k"] == "receive":
-            if e.get("end"):
-                initial.pop(i, None)
-            else:
-                ty = g.nodes[e["c"]].type if e["c"] in g.nodes else ""
-                initial[i] = {"node": e["c"], "state": "wait" if ty in ("Batch", "Join") else "busy"}
-        elif e["k"] in ("complete", "drop"):
-            initial.pop(i, None)
-    for i, st in initial.items():
-        st["kind"] = kinds_of.get(i)
+        state.apply(e)
+    initial = state.snapshot()
     events = inside[:max_rows]
     truncated = len(inside) > max_rows
     t0 = window[0] if window else (events[0]["t"] if events else run_t0)
@@ -1049,7 +1088,7 @@ def animation_events(model: Model, results: Results, max_rows: int = 40_000, win
         lo, hi = window if window else (run_t0, run_t1)
         raise AnimationError(f"no events between {format_quantity(lo, 'time')} and {format_quantity(hi, 'time')}; the run's "
                              f"events span {format_quantity(run_t0, 'time')} to {format_quantity(run_t1, 'time')}")
-    return {"events": events, "initial": [{"i": i, **st} for i, st in initial.items()], "t0": t0, "t1": t1,
+    return {"events": events, "initial": initial, "t0": t0, "t1": t1,
             "run_t0": run_t0, "run_t1": run_t1, "truncated": truncated, "rows_in_window": len(inside),
             "coverage": (t1 - t0) / (run_t1 - run_t0) if run_t1 > run_t0 else 1.0}
 
@@ -1082,9 +1121,26 @@ def animation_html(model: Model, results: Results, title: str | None = None, max
             .replace("__DATA__", payload).replace("__NOTE__", _esc(note)))
 
 
-_ANIM_TEMPLATE = r"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>__TITLE__</title>
-<style>
+def live_html(model: Model, title: str | None = None, graph: Graph | None = None, speed: float | None = None,
+              duration: float | None = None) -> str:
+    """The page a live view serves (VIS-7): the structural diagram with the same token layer as the replay, fed by
+    a server-sent event stream at /events instead of an embedded log. `speed` is simulated seconds per wall second
+    (None: unpaced) and `duration` the planned simulated length, both shown in the header."""
+    g = graph
+    if g is None:
+        g = build_graph(model, None, title)
+        layout(g)
+    svg = render_svg(model, None, title, graph=g, for_animation=True)
+    nodes = {n.name: {"x": n.x, "y": n.y, "w": n.w, "h": n.h, "type": n.type,
+                      "cap": (n.stats.get("capacity") if isinstance(n.stats.get("capacity"), (int, float)) else None)}
+             for n in g.nodes.values()}
+    kinds = {k: list(g.kind_style(k)) for k in g.kinds}
+    payload = json.dumps({"nodes": nodes, "kinds": kinds, "speed": speed, "duration": duration}, default=str)
+    return (_LIVE_TEMPLATE.replace("__TITLE__", _esc(title or g.title)).replace("__SVG__", svg)
+            .replace("__DATA__", payload).replace("__TOKENS__", _TOKEN_JS))
+
+
+_ANIM_CSS = r"""
  body{font-family:Inter,Helvetica,Arial,sans-serif;margin:0;background:#fff;color:#1f2d3d}
  #bar{display:flex;gap:14px;align-items:center;padding:10px 24px;border-bottom:1px solid #dde3e9;position:sticky;top:0;background:#fff;flex-wrap:wrap}
  #bar button{font:inherit;padding:4px 12px;border:1px solid #1f2d3d;border-radius:6px;background:#fff;cursor:pointer}
@@ -1094,39 +1150,22 @@ _ANIM_TEMPLATE = r"""<!DOCTYPE html>
  .token{pointer-events:none;transition:none}
  #help,#note{color:#6b7a89;font-size:12px}
  #note{color:#b36b00}
-</style></head>
-<body>
-<div id="bar">
- <button id="play">Play</button>
- <span id="clock">t = 0</span>
- <label>speed <input id="speed" type="range" min="0" max="1" step="0.005" value="0.5"> <span id="speedv"></span></label>
- <label>time <input id="scrub" type="range" min="0" max="1000" step="1" value="0"></label>
- <span id="help">tokens are items (shape and colour = kind); they wait to the left of a component and sit inside it while in service; the red number in a node's corner is waiting · in service</span>
- <span id="note">__NOTE__</span>
-</div>
-<div id="wrap">__SVG__</div>
-<script>
-const D = __DATA__;
+"""
+
+# the token layer shared by the replay page and the live page: expects `D.nodes` and `D.kinds`, and an <svg>
+# drawn with for_animation=True (an .anim-q counter and a g[data-node] rect per component)
+_TOKEN_JS = r"""
 const svg = document.querySelector('svg');
 const NS = 'http://www.w3.org/2000/svg';
 const layer = document.createElementNS(NS, 'g'); layer.setAttribute('id', 'tokens'); svg.appendChild(layer);
-const nodes = D.nodes, events = D.events;
+const nodes = D.nodes;
 const qText = {}; svg.querySelectorAll('.anim-q').forEach(e => qText[e.dataset.q] = e);
 const nodeRect = {}; svg.querySelectorAll('g[data-node]').forEach(gq => nodeRect[gq.dataset.node] = gq.querySelector('rect'));
 let items = {};            // id -> {kind, el, node, state, x, y, tx, ty}
 const kindOf = {};         // id -> kind, kept when a token leaves and comes back (unbatched members)
-let idx = 0, t = D.t0, playing = false, last = null;
-const span = Math.max(1e-9, D.t1 - D.t0);
-const speedEl = document.getElementById('speed'), speedV = document.getElementById('speedv');
-const scrub = document.getElementById('scrub'), clock = document.getElementById('clock'), play = document.getElementById('play');
-// slowest: the whole span in 20 minutes of real time; fastest: in 3 seconds
-const sMin = span / 1200, sMax = span / 3;
-function speed(){ return sMin * Math.pow(sMax / sMin, parseFloat(speedEl.value)); }   // simulated seconds per real second
 function fmt(s){ const a = Math.abs(s);
   if (a >= 86400) return (s/86400).toFixed(2)+' d'; if (a >= 3600) return (s/3600).toFixed(2)+' h'; if (a >= 60) return (s/60).toFixed(1)+' min';
   if (a >= 1) return s.toFixed(1)+' s'; if (a >= 1e-3) return (s*1e3).toFixed(2)+' ms'; return (s*1e6).toFixed(1)+' µs'; }
-function showSpeed(){ speedV.textContent = fmt(speed()) + ' per second'; }
-speedEl.oninput = showSpeed; showSpeed();
 function shape(kind){
   const st = D.kinds[kind] || ['#777777', 'circle']; const col = st[0], sh = st[1]; const r = 5; let el;
   if (sh === 'circle'){ el = document.createElementNS(NS, 'circle'); el.setAttribute('r', r); }
@@ -1161,8 +1200,8 @@ function ensure(ev){ let it = items[ev.i]; if (!it){ const kind = ev.kind || kin
 function remove(id){ const it = items[id]; if (it){ layer.removeChild(it.el); delete items[id]; } }
 function flash(node){ const r = nodeRect[node]; if (!r) return; r.setAttribute('stroke', '#0072B2'); r.setAttribute('stroke-width', '3');
   setTimeout(() => { r.setAttribute('stroke', '#1f2d3d'); r.setAttribute('stroke-width', '1.2'); }, 250); }
-function apply(ev){
-  if (ev.i === null || ev.i === undefined){ if (ev.k === 'tick' && playing) flash(ev.c); return; }
+function apply(ev, visible){
+  if (ev.i === null || ev.i === undefined){ if (ev.k === 'tick' && visible) flash(ev.c); return; }
   const it = ensure(ev);
   if (ev.k === 'create'){ it.node = ev.c; it.state = 'busy'; if (ev.kind && it.kind !== ev.kind){ it.kind = ev.kind; kindOf[ev.i] = ev.kind; const el = shape(ev.kind); layer.replaceChild(el, it.el); it.el = el; } }
   else if (ev.k === 'send'){ it.node = ev.to; it.state = 'wait'; }
@@ -1171,11 +1210,40 @@ function apply(ev){
   else if (ev.k === 'fail'){ it.el.setAttribute('stroke', '#c0392b'); it.el.setAttribute('stroke-width', '2'); }
   else if (ev.k === 'complete' || ev.k === 'drop'){ remove(ev.i); }
 }
-function reset(){ for (const id in items) layer.removeChild(items[id].el); items = {}; idx = 0;
-  for (const st of D.initial){ const it = ensure({i: st.i, kind: st.kind}); it.node = st.node; it.state = st.state; } }
+function clearItems(){ for (const id in items) layer.removeChild(items[id].el); items = {}; }
+function placeInitial(list){ for (const st of list){ const it = ensure({i: st.i, kind: st.kind}); it.node = st.node; it.state = st.state; } }
+"""
+
+_ANIM_TEMPLATE = r"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>__TITLE__</title>
+<style>__CSS__</style></head>
+<body>
+<div id="bar">
+ <button id="play">Play</button>
+ <span id="clock">t = 0</span>
+ <label>speed <input id="speed" type="range" min="0" max="1" step="0.005" value="0.5"> <span id="speedv"></span></label>
+ <label>time <input id="scrub" type="range" min="0" max="1000" step="1" value="0"></label>
+ <span id="help">tokens are items (shape and colour = kind); they wait to the left of a component and sit inside it while in service; the red number in a node's corner is waiting · in service</span>
+ <span id="note">__NOTE__</span>
+</div>
+<div id="wrap">__SVG__</div>
+<script>
+const D = __DATA__;
+__TOKENS__
+const events = D.events;
+let idx = 0, t = D.t0, playing = false, last = null;
+const span = Math.max(1e-9, D.t1 - D.t0);
+const speedEl = document.getElementById('speed'), speedV = document.getElementById('speedv');
+const scrub = document.getElementById('scrub'), clock = document.getElementById('clock'), play = document.getElementById('play');
+// slowest: the whole span in 20 minutes of real time; fastest: in 3 seconds
+const sMin = span / 1200, sMax = span / 3;
+function speed(){ return sMin * Math.pow(sMax / sMin, parseFloat(speedEl.value)); }   // simulated seconds per real second
+function showSpeed(){ speedV.textContent = fmt(speed()) + ' per second'; }
+speedEl.oninput = showSpeed; showSpeed();
+function reset(){ clearItems(); idx = 0; placeInitial(D.initial); }
 function seek(target, jump){ if (target < t){ reset(); t = D.t0; }
-  while (idx < events.length && events[idx].t <= target){ apply(events[idx]); idx++; }
-  t = target; targets(); draw(jump); clock.textContent = 't = ' + fmt(t) + (D.run_t0 ? '' : '');
+  while (idx < events.length && events[idx].t <= target){ apply(events[idx], playing); idx++; }
+  t = target; targets(); draw(jump); clock.textContent = 't = ' + fmt(t);
   scrub.value = Math.round(1000 * (t - D.t0) / span); }
 function frame(now){ if (!playing) return; if (last !== null){ const dt = (now - last) / 1000; seek(Math.min(D.t1, t + dt * speed()), false);
   if (t >= D.t1){ playing = false; play.textContent = 'Replay'; } } last = now; requestAnimationFrame(frame); }
@@ -1184,4 +1252,69 @@ scrub.oninput = () => { playing = false; play.textContent = 'Play'; seek(D.t0 + 
 reset(); seek(D.t0, true);
 </script>
 </body></html>
-"""
+""".replace("__CSS__", _ANIM_CSS).replace("__TOKENS__", _TOKEN_JS)
+
+_LIVE_TEMPLATE = r"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>__TITLE__ (live)</title>
+<style>__CSS__
+ #live{font-weight:700;color:#fff;background:#c0392b;border-radius:4px;padding:2px 7px;font-size:12px;letter-spacing:.04em}
+ #live.done{background:#2e7d32} #live.wait{background:#b36b00} #live.lost{background:#6b7a89}
+ #prog{width:220px;height:8px;background:#eef2f6;border-radius:4px;overflow:hidden;display:inline-block;vertical-align:middle}
+ #prog i{display:block;height:100%;width:0;background:#0072B2}
+ #counts{font-variant-numeric:tabular-nums;color:#52606d;font-size:13px}
+ #summary{padding:10px 24px;font-size:13px;color:#1f2d3d;border-bottom:1px solid #dde3e9;display:none;white-space:pre-wrap}
+ #summary a{margin-right:12px}
+</style></head>
+<body>
+<div id="bar">
+ <span id="live" class="wait">WAITING</span>
+ <span id="clock">t = 0</span>
+ <span id="prog"><i id="progi"></i></span>
+ <span id="counts"></span>
+ <button id="pause">Pause view</button>
+ <button id="stop">Stop run</button>
+ <button id="colour" style="display:none">Colour by the run</button>
+ <span id="help">tokens are items (shape and colour = kind); they wait to the left of a component and sit inside it while in service; the red number in a node's corner is waiting · in service</span>
+ <span id="note"></span>
+</div>
+<div id="summary"></div>
+<div id="wrap">__SVG__</div>
+<script>
+const D = __DATA__;
+__TOKENS__
+const clock = document.getElementById('clock'), badge = document.getElementById('live'), counts = document.getElementById('counts');
+const progI = document.getElementById('progi'), note = document.getElementById('note'), summary = document.getElementById('summary');
+const pauseBtn = document.getElementById('pause'), stopBtn = document.getElementById('stop'), colourBtn = document.getElementById('colour');
+let t = 0, tBase = 0, tWall = null, paused = false, buffer = [], done = false, nEvents = 0, nDone = 0, dirty = false;
+function setBadge(text, cls){ badge.textContent = text; badge.className = cls; }
+function showTime(){ clock.textContent = 't = ' + fmt(t);
+  if (D.duration){ progI.style.width = Math.min(100, 100 * t / D.duration).toFixed(1) + '%'; } }
+function showCounts(){ counts.textContent = nEvents + ' events · ' + nDone + ' completed' +
+  (D.speed ? ' · ' + (D.speed === 1 ? 'real time' : fmt(D.speed) + ' per second') : ' · unpaced'); }
+function take(ev){
+  if (ev.k === 'init'){ clearItems(); placeInitial(ev.initial); t = ev.t; setBadge('LIVE', ''); dirty = true; return; }
+  if (ev.k === 'time'){ if (ev.t >= t) t = ev.t; tBase = ev.t; tWall = performance.now(); nEvents = ev.events; nDone = ev.completed; if (ev.state === 'waiting') setBadge('WAITING', 'wait'); else if (!done) setBadge('LIVE', ''); dirty = true; return; }
+  if (ev.k === 'done'){ done = true; t = ev.t; nEvents = ev.events; nDone = ev.completed; setBadge('DONE', 'done'); stopBtn.disabled = true;
+    summary.style.display = 'block'; summary.textContent = ev.summary || ''; summary.insertAdjacentHTML('beforeend', '\n<a href="results.json">results.json</a> <a href="diagram.svg">diagram.svg</a> <a href="report.md">report.md</a>');
+    colourBtn.style.display = ''; dirty = true; return; }
+  if (ev.k === 'lost'){ setBadge('CONNECTION LOST', 'lost'); note.textContent = ev.text || ''; return; }
+  apply(ev, true); if (ev.t > t) t = ev.t; nEvents++; dirty = true;
+}
+function frame(){
+  if (!paused){ while (buffer.length) take(buffer.shift()); }
+  // between clock updates a paced run's clock keeps moving: estimate it from the wall clock
+  if (D.speed && !done && !paused && tWall !== null){ const est = tBase + (performance.now() - tWall) / 1000 * D.speed; if (est > t) t = est; }
+  if (dirty){ targets(); dirty = false; }
+  draw(false); showTime(); showCounts(); requestAnimationFrame(frame);
+}
+const es = new EventSource('events');
+es.onmessage = e => { const ev = JSON.parse(e.data); if (paused) buffer.push(ev); else take(ev); };
+es.onerror = () => { if (!done){ setBadge('CONNECTION LOST', 'lost'); note.textContent = 'the server is gone; what you see is the last state received'; } es.close(); };
+pauseBtn.onclick = () => { paused = !paused; pauseBtn.textContent = paused ? 'Resume view (' + buffer.length + ' queued)' : 'Pause view'; };
+setInterval(() => { if (paused) pauseBtn.textContent = 'Resume view (' + buffer.length + ' queued)'; }, 500);
+stopBtn.onclick = () => { fetch('stop', {method: 'POST'}).catch(() => {}); stopBtn.disabled = true; stopBtn.textContent = 'Stopping…'; };
+colourBtn.onclick = () => { fetch('diagram.svg').then(r => r.text()).then(txt => { const wrap = document.getElementById('wrap'); wrap.innerHTML = txt; colourBtn.style.display = 'none'; }).catch(() => {}); };
+showCounts(); requestAnimationFrame(frame);
+</script>
+</body></html>
+""".replace("__CSS__", _ANIM_CSS)
