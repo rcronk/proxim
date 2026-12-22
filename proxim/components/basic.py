@@ -151,16 +151,30 @@ class Sink(Component):
         cap = int(self.param("max_items") or 0)
         while True:
             item = yield self.receive("in")
-            item.exit(self.now)
-            item.completed_at = self.now
-            self.completed += 1
-            self.by_kind[item.kind] = self.by_kind.get(item.kind, 0) + 1
-            self.latency.add(self.now - item.created)
-            self.log("complete", item)
-            self._account_stages(item)
-            if keep and len(self.items) < cap:
-                self.items.append(item.to_dict())
-            self.ctx.item_completed(item)
+            self._complete(item, keep, cap)
+
+    def _complete(self, item: Item, keep: bool, cap: int, count: bool = True) -> None:
+        item.exit(self.now)
+        item.completed_at = self.now
+        self.completed += 1
+        self.by_kind[item.kind] = self.by_kind.get(item.kind, 0) + 1
+        self.latency.add(self.now - item.created)
+        self.log("complete", item)
+        self._account_stages(item)
+        if keep and len(self.items) < cap:
+            self.items.append(item.to_dict())
+        self.ctx.item_completed(item, count=count)
+        # A batch reaching a sink completes its members too: each gets the batch's stages
+        # (closed entries) and its latency is measured from its own creation. Members do not
+        # count toward an `items=` stop criterion, which counts what arrives at sinks.
+        # Children already finished elsewhere (joined split parts) are left alone.
+        pending = [c for c in item.children if c.completed_at is None]
+        if pending:
+            carried = [h for h in item.history if h[2] is not None]
+            for child in pending:
+                last = child.history[-1][0] if child.history else None
+                child.history.extend([list(h) for h in carried if not (h[0] == last and h[1] == h[2])])
+                self._complete(child, keep, cap, count=False)
 
     def _account_stages(self, item: Item) -> None:
         """Attribute this item's latency to the stages it passed through (streaming, no item kept)."""

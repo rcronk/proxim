@@ -190,6 +190,7 @@ class Join(Component):
             if parent is None:
                 raise ModelError(f"{self.full_name}: item {child.id} has no parent to join")
             child.exit(self.now)
+            child.completed_at = self.now
             self.ctx.item_absorbed(child)
             parent.meta["_joined"] = parent.meta.get("_joined", 0) + 1
             if parent.meta["_joined"] >= parent.meta.get("_split_count", 0):

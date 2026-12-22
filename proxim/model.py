@@ -89,11 +89,12 @@ class SimContext:
         self._wip(item.kind).increment(self.engine.now)
         return c
 
-    def item_completed(self, item: Item) -> None:
+    def item_completed(self, item: Item, count: bool = True) -> None:
         self._wip(item.kind).decrement(self.engine.now)
         self.completed[item.kind] = self.completed.get(item.kind, 0) + 1
         self.latency.setdefault(item.kind, SampleMonitor()).add(self.engine.now - item.created)
-        self.engine.item_completed()
+        if count:
+            self.engine.item_completed()
 
     def item_absorbed(self, item: Item) -> None:
         self._wip(item.kind).decrement(self.engine.now)

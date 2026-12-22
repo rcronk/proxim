@@ -138,3 +138,31 @@ def test_propose_output_summarizes_sample_lists(tmp_path, capsys):
     assert main(["propose", str(run), "--prefix", "t"]) == 0
     out = capsys.readouterr().out
     assert "samples" in out and out.count("\n") < 60 and "97.0" not in out
+
+
+def test_sink_completes_batch_members():
+    """A batch arriving at a Sink completes its members: their latency (from their own creation)
+    and stage shares are recorded under the member kind, the batch itself under the batch kind."""
+    m = Model.from_dict({
+        "name": "batch-sink",
+        "components": [
+            {"name": "src", "type": "Source", "params": {"interarrival": "10 s", "kind": "order", "count": 40}},
+            {"name": "pal", "type": "Batch", "params": {"size": 4, "kind": "pallet"}},
+            {"name": "move", "type": "Delay", "params": {"delay": "60 s"}},
+            {"name": "out", "type": "Sink"},
+        ],
+        "connections": [{"from": "src", "to": "pal"}, {"from": "pal", "to": "move"}, {"from": "move", "to": "out"}],
+    })
+    r = m.run(duration="1 h", seed=1)
+    assert r.items["pallet"]["completed"] == 10
+    assert r.items["order"]["completed"] == 40
+    # oldest member of a batch waits 30 s for the batch to fill, then 60 s to move
+    lat = r.items["order"]["latency"]
+    assert abs(lat["max"] - 90) < 1e-6 and abs(lat["min"] - 60) < 1e-6
+    assert abs(r.items["pallet"]["latency"]["mean"] - 60) < 1e-6
+    lb = latency_breakdown(r)
+    shares = {s["stage"]: s["share"] for s in lb["order"]["stages"]}
+    assert abs(shares["move"] - 60 / 75) < 1e-6 and abs(shares["pal"] - 15 / 75) < 1e-6
+    # the member completions do not count toward an items= stop criterion twice
+    r2 = m.run(items=5, seed=1)
+    assert r2.items["pallet"]["completed"] == 5

@@ -98,6 +98,14 @@ GitHub Actions job list (step durations, runner-assignment waits and the push ar
 process, each with measurement provenance). A model file names its own spec directories
 with `library: [./library]`, resolved relative to the file.
 
+A saturated system, where queueing rather than timers sets the latency:
+[examples/disk_queue_depth.py](examples/disk_queue_depth.py) models this machine's disk
+as a closed loop of N outstanding 4 KiB random reads over a `Server` whose service time is
+the measured depth-1 latency. Its parallelism is calibrated on depths 4 to 16 and a
+saturating slowdown under overload (`load_factor`) on depth 32; the model then predicts
+IOPS and latency at depths 2, 64 and 128, which it never saw, within 6% and 3%. The sweep
+is in [examples/data/disk_sweep.csv](examples/data/disk_sweep.csv).
+
 ## Concepts
 
 | Term | Meaning |
@@ -117,7 +125,7 @@ with `library: [./library]`, resolved relative to the file.
 | Type | Ports | What it does |
 |---|---|---|
 | Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` for daily clock times. |
-| Sink | in | Absorbs items, records end-to-end latency; can keep items for inspection. |
+| Sink | in | Absorbs items, records end-to-end latency; a batch arriving here completes its members too, each measured from its own creation; can keep items for inspection. |
 | Server | in, out, failed | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart); `failure` probability or expression, failed items leave by `failed` (or `out` when unconnected). |
 | ProcessorSharingServer | in, out | A bus, link or shared CPU: `rate` divided among items in service, work from `item.work` or `item.size`. |
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |

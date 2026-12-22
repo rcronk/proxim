@@ -346,6 +346,19 @@ fixed with a test in `tests/test_agent_feedback.py`.
 | Distribution and scenario syntax undocumented | README section with one example per distribution, unit strings and `null` in scenarios. |
 | `Server` could not slow down under load | `load_factor` expression over `state.queue/busy/in_system`; the disk example needs it past saturation. |
 | Step failures in CI | `Pipeline` steps take `failure`; `propose` writes step and job failure rates from recorded conclusions. |
+| A batch reaching a Sink lost its members' latency | The Sink completes the members as well, each from its own creation, with the batch's stages carried into the breakdown; members do not count toward an `items=` stop. |
+
+### A saturated system (2026-12-22, local disk at queue depths 1 to 128)
+
+Both home-projects models are latency bound (timers, mostly idle servers), so they never
+exercised the queueing core. A closed-loop O_DIRECT read benchmark on this machine's disk
+did: throughput saturates near 27k IOPS at depth 8 to 16 and falls to 22.5k by depth 128.
+
+| Finding | Change |
+|---|---|
+| A plain multi-server model fits up to saturation but overpredicts IOPS by 20 to 26% past it | `Server.load_factor` expression over `state.queue/busy/in_system` inflates service under load. |
+| A linear inflation overshot (IOPS 36% low at depth 128) | A saturating form `1 + a*(1-exp(-excess/capacity))` with `a` calibrated on depth 32 alone predicts depths 64 and 128 within 6% IOPS and 3% latency. |
+| Calibrate-then-predict as a script | `examples/disk_queue_depth.py`: capacity from depths 4 to 16, slowdown from depth 32, held-out depths 2, 64, 128. |
 
 ## 9. Decision log (2026-12-21)
 
