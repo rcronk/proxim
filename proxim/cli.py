@@ -222,7 +222,7 @@ def cmd_compare(a) -> int:
     mm = _parse_metric_map(a.map) or metric_map_for(r, run)
     if not mm:
         raise ProximError("no simulated metric matched a measured component; name them with --map, e.g. "
-                          "--map components.brain_poll.wait.p50=brain-pickup:wait:p50")
+                          "--map components.brain_poll.batch_age.p50=brain-pickup:duration:p50")
     cmp = compare_to_measurements(r, run, mm)
     if a.format == "json":
         _emit(cmp, "json")

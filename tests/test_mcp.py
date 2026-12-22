@@ -139,3 +139,24 @@ def test_server_lists_all_required_tools():
     run_tool = next(t for t in tools if t.name == "run")
     schema = getattr(run_tool, "input_schema", None) or getattr(run_tool, "inputSchema", None)
     assert {"model_id", "duration", "seed", "warmup"} <= set(schema["properties"])
+
+
+def test_propose_specs_accepts_burst_window(session, tmp_path):
+    import numpy as np
+    rows = ["component,kind,start,end"]
+    t0, prev = 1_700_000_000.0, None
+    rng = np.random.default_rng(1)
+    for k in range(200):
+        base = t0 + k * 600.0 + float(rng.uniform(0, 30))
+        for j in range(2):
+            t = base + j * 2.0
+            if prev is not None:
+                rows.append(f"events,arrival,{prev},{t}")
+            prev = t
+    p = tmp_path / "ev.csv"
+    p.write_text("\n".join(rows) + "\n")
+    run_id = session.import_measurements("csv", str(p))["measurement_id"]
+    plain = session.propose_specs(run_id, prefix="t")
+    burst = session.propose_specs(run_id, prefix="t", burst_window=60.0)
+    assert "burst" not in plain["specs"][0]["params"]
+    assert burst["specs"][0]["params"]["burst"]["dist"] == "empirical"

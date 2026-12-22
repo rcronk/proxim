@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 215 tests).
+and each is traced to a test (`uv run pytest`, 216 tests).
 
 ## Install
 
@@ -300,9 +300,9 @@ predicted and measured value with its relative error, and `proxim calibrate MODE
 --space path=low:high` searches those bounds for the values that reproduce the
 measurements. Metrics are matched by component name (a measured component `s` with
 durations maps onto `components.s.service.*`, with waits onto `components.s.wait.*`); when
-the names differ, name the mapping yourself: `--map components.brain_poll.wait.p50=brain-pickup:wait:p50`,
+the names differ, name the mapping yourself: `--map components.brain_poll.batch_age.p50=brain-pickup:duration:p50`,
 that is `<metric path>=<measured component>:<duration|wait>:<stat>`. The Python form is the
-same tuple: `{"components.brain_poll.wait.p50": ("brain-pickup", "wait", "p50")}`.
+same tuple: `{"components.brain_poll.batch_age.p50": ("brain-pickup", "duration", "p50")}`.
 `proxim experiment` prints paired differences against the first scenario (mean difference,
 confidence interval, p-value), and the JSON form carries them under `comparisons`.
 
