@@ -363,7 +363,11 @@ class Session:
     @_guard
     def diagram(self, model_id: str, result_id: str | None = None, format: str = "svg", title: str | None = None,
                 out: str | None = None) -> dict:
-        """Draw the model as a layered left-to-right diagram: SVG (default) or Graphviz DOT (PNG is CLI-only). Shared
+        """Draw the model as a layered left-to-right diagram: SVG (default), Graphviz DOT, or a text format another
+        tool renders or edits: `mermaid` (flowchart LR, for Markdown/GitHub/Notion), `d2` (D2 does its own layout),
+        `excalidraw` (JSON scene with our positions, editable at excalidraw.com) or `drawio` (diagrams.net XML with our
+        positions; edges carry flowAnimation). All carry the same names, parameter lines, utilization colours and
+        numbered notes as the SVG (PNG is CLI-only). Shared
         resources are drawn under the graph with dotted links to their holders; a Pipeline shows its step DAG. With a
         result_id the components are colored by utilization, the busiest get a red #1/#2/#3 badge, edges are weighted
         by flow and labelled with queue lengths, and numbered notes carry warnings, stability flags, the busiest
@@ -371,12 +375,17 @@ class Session:
         have their own icon and colour; small sketches show each parameter's distribution shape. Use it to check
         that the model is the system you meant, and to show where it backs up. `out` writes the file and returns its
         path instead of the text (an SVG is tens of KB)."""
-        from . import diagram as _dg
+        from . import diagram as _dg, diagram_export as _dx
         m = self._model(model_id)
         r = self._results(result_id) if result_id else None
-        if format not in ("svg", "dot"):
-            raise ToolError("format must be svg or dot (use animate for html)")
-        text = _dg.to_dot(m, r) if format == "dot" else _dg.render_svg(m, r, title=title)
+        if format not in ("svg", "dot") + _dx.FORMATS:
+            raise ToolError(f"format must be one of svg, dot, {', '.join(_dx.FORMATS)} (use animate for a replay)")
+        if format == "dot":
+            text = _dg.to_dot(m, r)
+        elif format in _dx.FORMATS:
+            text = getattr(_dx, "to_" + format)(m, r, title=title)
+        else:
+            text = _dg.render_svg(m, r, title=title)
         if out:
             Path(out).write_text(text, encoding="utf-8")
             return {"model_id": model_id, "result_id": result_id, "format": format, "path": str(Path(out).resolve()),
@@ -386,14 +395,18 @@ class Session:
     @_guard
     def animate(self, model_id: str, duration: Any = None, seed: int = 0, warmup: Any = 0, items: int | None = None,
                 max_events: int = 40_000, out: str | None = None, title: str | None = None,
-                window: list | None = None) -> dict:
-        """Run the model with trace logging and return a self-contained HTML page that replays the run on the
-        diagram: items are tokens (shape and colour by kind) that wait to the left of a component and sit inside it
-        while in service, nodes darken with load, with play/pause, speed and a time scrubber. `out` writes the file
-        (recommended: the page embeds the event rows, hundreds of KB) and returns its path; `window` [start, end]
-        in seconds or unit strings replays one interval, opening with the items already in flight; max_events caps
-        the rows embedded (the first N in the window) and the response says how much of the run that covers."""
-        from . import diagram as _dg
+                window: list | None = None, format: str = "html", seconds: float = 30.0) -> dict:
+        """Run the model with trace logging and return a replay of the run on the diagram: items are tokens (shape
+        and colour by kind) that wait to the left of a component and sit inside it while in service. format `html`
+        (default) is a self-contained page with play/pause, speed, a time scrubber and live queue counts; format
+        `svg` is an SVG animated by SMIL with no script, playing once over `seconds` real seconds with a progress
+        bar, for places that embed SVG but not HTML (no counters or scrubber). `out` writes the file (recommended:
+        both embed every item's path, hundreds of KB) and returns its path; `window` [start, end] in seconds or
+        unit strings replays one interval, opening with the items already in flight; max_events caps the rows used
+        (the first N in the window) and the response says how much of the run that covers."""
+        from . import diagram as _dg, diagram_export as _dx
+        if format not in ("html", "svg"):
+            raise ToolError("format must be html or svg")
         m = self._model(model_id)
         cfg = self._config(duration, warmup, items, max_events)
         r = m.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, max_events=cfg.max_events,
@@ -407,10 +420,13 @@ class Session:
             win = (float(to_base(window[0], "time")), float(to_base(window[1], "time")))
         stats: dict = {}
         try:
-            html_text = _dg.animation_html(m, r, title=title, max_rows=max_events, window=win, stats=stats)
+            if format == "svg":
+                html_text = _dx.animated_svg(m, r, title=title, seconds=seconds, max_rows=max_events, window=win, stats=stats)
+            else:
+                html_text = _dg.animation_html(m, r, title=title, max_rows=max_events, window=win, stats=stats)
         except _dg.AnimationError as e:
             raise ToolError(str(e)) from None
-        res = {"model_id": model_id, "result_id": rid, "events": r.event_count, "rows_animated": stats["rows_animated"],
+        res = {"model_id": model_id, "result_id": rid, "format": format, "events": r.event_count, "rows_animated": stats["rows_animated"],
                "rows_in_window": stats["rows_in_window"], "interval": [stats["t0"], stats["t1"]],
                "coverage_of_run": round(stats["coverage"], 4), "truncated": stats["truncated"], "bytes": len(html_text)}
         if stats["truncated"]:

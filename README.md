@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 277 tests).
+and each is traced to a test (`uv run pytest`, 284 tests).
 
 ## Install
 
@@ -393,6 +393,8 @@ uv run proxim diagram examples/ci_pipeline.yaml --out ci.svg                    
 uv run proxim diagram examples/ci_pipeline.yaml --duration "24 h" --out ci.svg     # colored by a run
 uv run proxim diagram examples/ci_pipeline.yaml --duration "24 h" --out ci.png     # needs `pip install proxim[png]`
 uv run proxim diagram examples/ci_pipeline.yaml --format dot | dot -Tpdf > ci.pdf  # Graphviz
+uv run proxim diagram examples/ci_pipeline.yaml --duration "24 h" --out ci.mmd        # Mermaid, also .d2 .excalidraw .drawio
+uv run proxim diagram examples/ci_pipeline.yaml --duration "8 h" --animate --out ci.svg --seconds 30   # SMIL animation, no script
 uv run proxim diagram examples/ci_pipeline.yaml --duration "8 h" --animate --out ci.html
 ```
 
@@ -405,8 +407,27 @@ the whole run in three seconds) and scrub through time. `--window "1 h:3 h"` rep
 interval, opening with the items already in flight at its start, and `--max-events` caps
 the rows embedded (the first N in the window; the command says how much of the run that
 covers). A saved results JSON drives the animation only if it was saved from a run with
-`--log-level trace`. The MCP tools are `diagram` (svg or dot, optionally written to a file)
-and `animate` (runs the model with trace logging and writes the page).
+`--log-level trace`. The MCP tools are `diagram` (svg, dot or a text format, optionally
+written to a file) and `animate` (runs the model with trace logging and writes the page, or
+with `format: svg` the SMIL animation).
+
+**Text formats for other tools.** The same picture, with the same names, parameter lines,
+utilization colours, bottleneck outline, resources, dotted feedback edges and numbered
+notes, can be written as text that other tools render or edit: `--format mermaid` (or
+`--out x.mmd`) for anything that renders Markdown (GitHub, Notion, Obsidian, docs sites);
+`d2` for D2, which does its own layout and can animate the flowing edges; `excalidraw`
+for a hand-drawn-style scene you can open and edit at excalidraw.com; `drawio` for
+diagrams.net, whose edges carry its flow animation. Excalidraw and draw.io take proxim's
+layout positions, so the picture matches the SVG; Mermaid and D2 lay out themselves.
+
+**An animation with no script.** `--animate --out ci.svg` writes an SVG whose items move
+by SMIL animation, so it plays wherever SVG embeds (most browsers, Markdown viewers that
+pass SVG through, some wikis), without HTML or JavaScript: every item appears where it is
+created, waits to the left of each component, sits inside it while served and vanishes
+when done, with a progress bar along the top. `--seconds` sets the replay length (default
+30 s); `--window` and `--max-events` work as for the HTML page. It cannot show live counters
+or a scrubber, and the file holds one `animateTransform` per item, so a long run makes a
+large file; use the HTML page for exploring, the SVG for embedding.
 
 [examples/diagrams/](examples/diagrams/) holds the loop model and the CI model drawn from a
 run, and the packing line's structure.

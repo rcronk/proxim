@@ -314,6 +314,16 @@ up; an animation shows the flow and the pile-ups happening.
   results JSON saved by `proxim run --save`.
 - VIS-7 May: PNG through cairosvg (`proxim[png]`); a wrapped layout for very
   long chains; live view of a paced run.
+- VIS-8 Should export the same picture as text for tools people already use
+  or can embed: Mermaid (`flowchart LR`, for Markdown, GitHub, Notion, Obsidian),
+  D2, Excalidraw JSON and draw.io XML, carrying the same names, parameter
+  lines, utilization colours, bottleneck marks, resources, feedback edges and
+  numbered notes as the SVG; Excalidraw and draw.io take our layout positions,
+  D2 lays out itself. The animation Should also be exportable as an SVG
+  animated by SMIL (no script) so it plays wherever SVG embeds: items appear,
+  wait, sit in service and vanish over a chosen replay length with a progress
+  bar; counters and the scrubber stay HTML-only. Reachable from the CLI by
+  `--format` or output extension and from MCP `diagram`/`animate(format=)`.
 
 ## 6. Non-functional requirements
 
@@ -522,6 +532,7 @@ reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round
 | VIS-5 animation | Done: `animation_html` replays create/send/receive/complete/fail/drop rows from a trace-level log; Source `create` rows now carry `item_kind` (golden digest updated deliberately). Not yet watched in a browser by the author: the script passes `node --check` and the DOM logic is exercised only by structure tests. |
 | VIS-6 CLI and MCP | Done: `proxim diagram` (svg/dot/png/html, `--results`, `--animate`, `--window`), MCP `diagram` and `animate`. |
 | VIS-7 PNG, wrapping, live view | PNG done through the `png` extra; long chains fold into rows (`--max-columns`); live view not started. |
+| VIS-8 text exports, SMIL SVG | Done: `proxim/diagram_export.py` builds Mermaid, D2, Excalidraw and draw.io from the same `build_graph`/`layout`; `animated_svg` replays `animation_events` as per-item `animateTransform` tracks (positions computed in Python). Mermaid output checked against the Mermaid 11 parser; Excalidraw/draw.io checked as JSON/XML and by element bindings; D2 checked by syntax only (no renderer available in this environment). Keywords of either language are suffixed in identifiers. |
 
 ### Changes from the cold-drive agent round on diagrams (2026-12-22)
 
