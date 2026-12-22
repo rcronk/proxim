@@ -77,6 +77,7 @@ class Edge:
     capacity: int | None = None
     on_full: str = "block"
     back: bool = False
+    lane: float | None = None      # y of the lane above its row, for a forward edge that would cross other nodes
 
 
 @dataclass
@@ -510,6 +511,7 @@ def layout(g: Graph, max_columns: int = 8) -> None:
                 yy += node.h + ROW_GAP
         g.row_bottom[row] = y + band_h
         y += band_h + BAND_GAP
+    _lift_crossing_edges(g, nrows)
     g.width = max((n.x + n.w for n in g.nodes.values()), default=200) + MARGIN + (60 if any(e.back for e in g.edges) else 0)
     bottom = max((n.y + n.h for n in g.nodes.values()), default=100)
     # resources in a row under the graph, each under the components that hold it
@@ -528,6 +530,72 @@ def layout(g: Graph, max_columns: int = 8) -> None:
         bottom = ry + 40
         g.width = max(g.width, max(rb.x + rb.w for rb in g.resources) + MARGIN)
     g.body_h = bottom + 30 + 16 * sum(1 for e in g.edges if e.back)
+
+
+LANE_GAP = 14
+
+
+def _ports_y(e: Edge, g: Graph) -> tuple[float, float]:
+    a, b = g.nodes[e.src], g.nodes[e.dst]
+
+    def mid(names: list[str]) -> float:
+        return sum(g.nodes[n].y + g.nodes[n].h / 2 for n in names) / len(names)
+
+    # ports go down the side in the order of what they connect to, so edges leaving for an upper node start
+    # above those leaving for a lower one and do not cross (feedback ports last: their edges leave downwards)
+    def order(ports: dict[str, list[Edge]], other) -> list[str]:
+        return sorted(ports, key=lambda p: (all(x.back for x in ports[p]), mid([other(x) for x in ports[p]]), p))
+
+    out_ports: dict[str, list[Edge]] = {}
+    in_ports: dict[str, list[Edge]] = {}
+    for x in g.edges:
+        if x.src == e.src:
+            out_ports.setdefault(x.sport, []).append(x)
+        if x.dst == e.dst:
+            in_ports.setdefault(x.dport, []).append(x)
+    outs = order(out_ports, lambda x: x.dst)
+    ins = order(in_ports, lambda x: x.src)
+    return (a.y + a.h * (outs.index(e.sport) + 1) / (len(outs) + 1),
+            b.y + b.h * (ins.index(e.dport) + 1) / (len(ins) + 1))
+
+
+def _lift_crossing_edges(g: Graph, nrows: int) -> None:
+    """A forward edge that passes over columns in its own row would be drawn through the nodes there (their text,
+    their counters). Each such edge gets a lane above the row; the row and those below move down to make room."""
+    for e in g.edges:
+        e.lane = None
+    for row in range(nrows):
+        members = [n for n in g.nodes.values() if n.row == row]
+        crossing = []
+        for e in g.edges:
+            a, b = g.nodes[e.src], g.nodes[e.dst]
+            if e.back or a.row != row or b.row != row or b.col - a.col < 2:
+                continue
+            oy, iy = _ports_y(e, g)
+            x1, x2 = a.x + a.w, b.x
+            for n in members:
+                if not (a.col < n.col < b.col):
+                    continue
+                # the curve runs between the two port heights; a node is in the way if it reaches into that band
+                # anywhere along its width (the curve is monotonic in y, so the chord's span bounds it)
+                lo, hi = min(oy, iy) - 6, max(oy, iy) + 6
+                if n.y < hi and n.y + n.h > lo and x1 < n.x + n.w and x2 > n.x:
+                    crossing.append(e)
+                    break
+        if not crossing:
+            continue
+        shift = LANE_GAP * len(crossing) + 6
+        for n in g.nodes.values():
+            if n.row >= row:
+                n.y += shift
+        for r in g.row_bottom:
+            if r >= row:
+                g.row_bottom[r] += shift
+        top = min(n.y for n in members)
+        # the longest edge takes the outermost lane, so lanes nest instead of crossing
+        crossing.sort(key=lambda e: g.nodes[e.dst].col - g.nodes[e.src].col)
+        for i, e in enumerate(crossing):
+            e.lane = top - 10 - LANE_GAP * i
 
 
 def _dag_columns(steps: list[dict]) -> list[list[dict]]:
@@ -656,11 +724,14 @@ def _kind_icon(shape: str, color: str, cx: float, cy: float, r: float = 5) -> st
 
 def _edge_path(e: Edge, g: Graph, back_index: int = 0) -> tuple[str, float, float]:
     a, b = g.nodes[e.src], g.nodes[e.dst]
-    outs = sorted({x.sport for x in g.edges if x.src == e.src})
-    ins = sorted({x.dport for x in g.edges if x.dst == e.dst})
-    oy = a.y + a.h * (outs.index(e.sport) + 1) / (len(outs) + 1)
-    iy = b.y + b.h * (ins.index(e.dport) + 1) / (len(ins) + 1)
+    oy, iy = _ports_y(e, g)
     x1, x2 = a.x + a.w, b.x
+    if not e.back and e.lane is not None:
+        # over the nodes in between: up into the lane above the row, along it, and down into the target
+        c = 28.0
+        path = (f"M{x1:.1f} {oy:.1f} C{x1+c:.1f} {oy:.1f} {x1+c:.1f} {e.lane:.1f} {x1+2*c:.1f} {e.lane:.1f} "
+                f"L{x2-2*c:.1f} {e.lane:.1f} C{x2-c:.1f} {e.lane:.1f} {x2-c:.1f} {iy:.1f} {x2:.1f} {iy:.1f}")
+        return path, (x1 + x2) / 2, e.lane
     if not e.back and x2 > x1:
         dx = max(40.0, (x2 - x1) / 2)
         path = f"M{x1:.1f} {oy:.1f} C{x1+dx:.1f} {oy:.1f} {x2-dx:.1f} {iy:.1f} {x2:.1f} {iy:.1f}"
@@ -760,7 +831,7 @@ def render_svg(model: Model, results: Results | dict | None = None, title: str |
         parts.append(f'<g data-node="{_esc(n.name)}"><rect x="{n.x}" y="{n.y}" width="{n.w}" height="{n.h}" rx="7" fill="{fill}" '
                      f'stroke="{stroke}" stroke-width="{swidth}"/>')
         parts.append(_type_glyph(n.type, n.x + 8, n.y + 7))
-        tx = n.x + 30 + (20 if n.type == "ExternalCall" else 0)
+        tx = n.x + 30 + (20 if n.type == "ExternalCall" else 6 if n.type == "Poller" else 0)   # wider glyphs
         short = n.name.split(".")[-1]
         parts.append(f'<text x="{tx}" y="{n.y + 19}" font-weight="600" fill="#1f2d3d">{_esc(short if len(short) <= 24 else short[:23] + "…")}</text>')
         parts.append(f'<text x="{n.x + n.w - 8}" y="{n.y + n.h - 6}" text-anchor="end" fill="#6b7a89" font-size="10">{_esc(n.type)}</text>')
@@ -1178,7 +1249,8 @@ function shape(kind){
   return el;
 }
 function slot(node, i, inService){ const n = nodes[node]; if (!n) return null;
-  if (inService) return [n.x + n.w - 14 - (i % 6) * 10, n.y + 10 + Math.floor(i / 6) * 10];
+  // in-service tokens sit left of the corner counter ("12 · 34"), not on it
+  if (inService) return [n.x + n.w - 60 - (i % 6) * 10, n.y + 14 + Math.floor(i / 6) * 10];
   return [n.x - 10 - (i % 4) * 11, n.y + n.h / 2 - 12 + Math.floor(i / 4) * 11]; }
 function targets(){
   const waiting = {}, busy = {};

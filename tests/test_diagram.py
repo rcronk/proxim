@@ -546,3 +546,45 @@ def test_vis8_render_d2_with_the_real_engine(tmp_path):
     svg, engine = render_d2(to_d2(m, r, layout="elk"))
     root = ET.fromstring(svg)
     assert root.tag.endswith("svg") and "runners" in svg and "#c0392b" in svg
+
+
+# --- first look in a real browser (2026-12-22) -----------------------------------
+def test_vis1_edge_over_other_columns_takes_a_lane_above_the_row():
+    """pipeline -> done passes over dispatch and route; drawn as one curve it ran through their text."""
+    import re
+    from proxim.diagram import build_graph, layout, render_svg, _edge_path
+    m = Model.load(EXAMPLES / "ci_pipeline.yaml")
+    g = build_graph(m, None)
+    layout(g)
+    skip = [e for e in g.edges if not e.back and g.nodes[e.dst].col - g.nodes[e.src].col > 1]
+    assert skip, "the example should have an edge that passes over a column"
+    for e in skip:
+        between = [n for n in g.nodes.values() if g.nodes[e.src].col < n.col < g.nodes[e.dst].col]
+        assert e.lane is not None and all(e.lane < n.y for n in between)
+        path, lx, ly = _edge_path(e, g)
+        assert ly == e.lane and f"{e.lane:.1f}" in path
+    assert all(e.lane is None for e in g.edges if e.back or g.nodes[e.dst].col - g.nodes[e.src].col == 1)
+    assert min(n.y for n in g.nodes.values()) > 60                    # the lane has room under the title
+    lanes = [e.lane for e in skip]
+    assert len(set(lanes)) == len(lanes)                              # one lane each
+    layout(g)                                                         # laying out twice does not drift
+    assert [e.lane for e in skip] == lanes
+    assert "<svg" in render_svg(m, None)
+
+
+def test_vis5_in_service_tokens_do_not_cover_the_counter():
+    from proxim.diagram import _TOKEN_JS
+    assert "n.x + n.w - 60 - (i % 6) * 10" in _TOKEN_JS and "n.x + n.w - 14" not in _TOKEN_JS
+
+
+def test_vis1_ports_are_ordered_by_where_they_lead():
+    """brain_run's `failed` port (to the lower node) sat above `out` (to the upper node) and the two edges crossed."""
+    from proxim.diagram import build_graph, layout, _ports_y
+    g = build_graph(Model.load(EXAMPLES / "home_projects.yaml"), None)
+    layout(g)
+    for src in {e.src for e in g.edges}:
+        outs = [e for e in g.edges if e.src == src and not e.back and g.nodes[e.dst].row == g.nodes[src].row]
+        for a in outs:
+            for b in outs:
+                if a.sport != b.sport and g.nodes[a.dst].y + g.nodes[a.dst].h < g.nodes[b.dst].y:
+                    assert _ports_y(a, g)[0] < _ports_y(b, g)[0], (src, a.sport, b.sport)

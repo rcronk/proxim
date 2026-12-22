@@ -13,7 +13,7 @@ import re
 from typing import Any
 from xml.sax.saxutils import quoteattr
 
-from .diagram import (Graph, Node, ResourceBox, AnimationError, animation_events, build_graph, layout, render_svg,
+from .diagram import (_ports_y, Graph, Node, ResourceBox, AnimationError, animation_events, build_graph, layout, render_svg,
                       util_color, _label_lines, _dag_columns, MAX_LINE)
 from .model import Model
 from .results import Results
@@ -329,14 +329,15 @@ def to_excalidraw(model: Model, results: Results | dict | None = None, title: st
     fmax = max((x.flow or 0) for x in g.edges) if g.edges else 0
     for e in g.edges:
         a, b = g.nodes[e.src], g.nodes[e.dst]
-        outs = sorted({x.sport for x in g.edges if x.src == e.src})
-        ins = sorted({x.dport for x in g.edges if x.dst == e.dst})
-        oy = a.y + a.h * (outs.index(e.sport) + 1) / (len(outs) + 1)
-        iy = b.y + b.h * (ins.index(e.dport) + 1) / (len(ins) + 1)
+        oy, iy = _ports_y(e, g)
         x1, x2 = a.x + a.w, b.x
         pts = [[0, 0], [round(x2 - x1, 1), round(iy - oy, 1)]]
         label_xy = ((x1 + x2) / 2, (oy + iy) / 2 - 18)
-        if e.back or x2 <= x1:
+        if not e.back and e.lane is not None:       # over the nodes in between, as in the SVG
+            up = round(e.lane - oy, 1)
+            pts = [[0, 0], [28, up], [round(x2 - x1 - 28, 1), up], [round(x2 - x1, 1), round(iy - oy, 1)]]
+            label_xy = ((x1 + x2) / 2, e.lane - 18)
+        elif e.back or x2 <= x1:
             low = max(a.y + a.h, b.y + b.h) + 40 - oy
             pts = [[0, 0], [40, 0], [40, round(low, 1)], [round(x2 - 40 - x1, 1), round(low, 1)],
                    [round(x2 - 40 - x1, 1), round(iy - oy, 1)], [round(x2 - x1, 1), round(iy - oy, 1)]]

@@ -543,7 +543,7 @@ reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round
 | VIS-2 run overlay | Done: utilization colours, #1..#3 badges, flow-weighted edges, queue labels, util/wait/in/dropped per box. |
 | VIS-3 callouts, distribution sketches | Done: numbered notes from `analysis.warnings`, `stability`, `bottlenecks`, sinks' latency, real code, specs, profiles, outages, pollers' batch age when nothing is busy. |
 | VIS-4 item kind icons | Done: Okabe-Ito colours, six shapes, legend. |
-| VIS-5 animation | Done: `animation_html` replays create/send/receive/complete/fail/drop rows from a trace-level log; Source `create` rows now carry `item_kind` (golden digest updated deliberately). Not yet watched in a browser by the author: the script passes `node --check` and the DOM logic is exercised only by structure tests. |
+| VIS-5 animation | Done: `animation_html` replays create/send/receive/complete/fail/drop rows from a trace-level log; Source `create` rows now carry `item_kind` (golden digest updated deliberately). Watched in headless Chrome on 2026-12-22 (see "First look in a real browser"). |
 | VIS-6 CLI and MCP | Done: `proxim diagram` (svg/dot/png/html, `--results`, `--animate`, `--window`), MCP `diagram` and `animate`. |
 | VIS-7 PNG, wrapping, live view | Done (2026-12-22): PNG through the `png` extra; long chains fold into rows (`--max-columns`); live view in `proxim/live.py` (`LiveServer`: run thread with `Model.run(on_event, on_engine)` hooks, heartbeat thread, `ThreadingHTTPServer` with `/`, `/events`, `/status`, `/stop`, `/results.json`, `/report.md`, `/diagram.svg`), the page in `diagram.live_html` sharing the replay's token script; `proxim live`, MCP `live`/`live_status`/`stop_live`; `tests/test_live.py`. A paced engine gets a silent half-second pulse process so stop requests are seen between sparse events. Not yet watched in a real browser by the author. |
 | VIS-8 text exports, SMIL SVG | Done (after a cold-drive round, below): `proxim/diagram_export.py` builds Mermaid, D2, Excalidraw and draw.io from the same `build_graph`/`layout`; `animated_svg` replays `animation_events` as per-item `animateTransform` tracks (positions computed in Python). Mermaid output checked against the Mermaid 11 parser; Excalidraw/draw.io checked as JSON/XML and by element bindings; D2 checked by syntax only (no renderer available in this environment). Keywords of either language are suffixed in identifiers. |
@@ -660,8 +660,28 @@ each fixed with a test unless marked:
 | `LiveServer` had no context manager; `help(serve)` showed `**kw` | `with serve(...) as srv:`; explicit signature. |
 | `stop_live(close=True)` lacked `closed` for a finished run | Not reproduced: a test now pins `closed` for a finished run. |
 
-Still open: no trace captured from a real device has been imported, and the live page has
-not been watched in a real browser.
+Still open: no trace captured from a real device has been imported.
+
+### First look in a real browser (2026-12-22)
+
+Until now the pictures had been checked as text and in jsdom. Headless Chrome (the Windows
+install, driven from WSL: `chrome.exe --headless=new --screenshot`) rendered the static SVGs,
+the HTML replay and the live page served by `proxim live`. The replay and the live page run
+without script errors: the clock advances, tokens move, counters update, and the live run
+starts when the browser connects and ends with its summary. (Headless Chrome fires
+`requestAnimationFrame` once under `--virtual-time-budget`, so the replay was driven with a
+timer in place of it; the page's own code was otherwise unchanged.) Seeing the pictures showed
+four drawing flaws that no text check had, each fixed with a test:
+
+| Seen | Change |
+|---|---|
+| A forward edge that passes over columns (CI `pipeline -> done`) was drawn straight through the boxes between, over their text | Such an edge takes a lane above its row (`Edge.lane`); the row moves down to make room; the Excalidraw export follows the same lane. |
+| In-service tokens sat on top of the waiting/in-service counter in a node's corner | Tokens sit to the left of the counter. |
+| Two edges out of one node crossed (`brain_run`: `failed` above `out`, leading to the lower and upper node) | Ports are ordered down the side by the height of what they connect to, not by name. |
+| The Poller icon ran into the component name | The name starts further right for that icon. |
+
+Not yet done in a browser: clicking Pause view, Stop run and "Colour by the run", and the
+SMIL SVG in motion.
 
 ### Software-in-the-loop (2026-12-22, use case stated in full)
 
