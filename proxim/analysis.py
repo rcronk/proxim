@@ -1,0 +1,291 @@
+"""Analysis and reporting (ANA-1..ANA-6)."""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import numpy as np
+
+from .experiments import RunConfig, Scenario, run_experiment
+from .model import Model
+from .results import Results
+from .units import format_quantity
+
+SATURATED = 0.95
+NEAR_SATURATION = 0.85
+
+
+def _as_results(r: Results | dict) -> Results:
+    return r if isinstance(r, Results) else Results.from_dict(r)
+
+
+def bottlenecks(results: Results | dict) -> list[dict[str, Any]]:
+    """Rank components and resources by utilization, with queueing evidence."""
+    r = _as_results(results)
+    rows = []
+    for name, c in r.components.items():
+        util = c.get("utilization")
+        if util is None:
+            continue
+        q = c.get("queue_length", {})
+        w = c.get("wait", {})
+        rows.append({"component": name, "type": c.get("type"), "utilization": float(util),
+                     "queue_length": q.get("mean", 0.0), "queue_max": q.get("max", 0),
+                     "wait_mean": w.get("mean"), "wait_p95": w.get("p95"), "dropped": c.get("dropped", 0),
+                     "throughput": c.get("throughput"), "saturated": float(util) >= SATURATED})
+    for name, res in r.resources.items():
+        util = res.get("utilization")
+        q = res.get("queue", res.get("waiting", {}))
+        w = res.get("wait", {})
+        rows.append({"component": f"resources.{name}", "type": f"resource:{res.get('kind')}", "utilization": float(util or 0),
+                     "queue_length": q.get("mean", 0.0), "queue_max": q.get("max", 0), "wait_mean": w.get("mean"),
+                     "wait_p95": w.get("p95"), "dropped": 0, "throughput": None, "saturated": float(util or 0) >= SATURATED})
+    rows.sort(key=lambda x: (-x["utilization"], -(x["queue_length"] or 0)))
+    for i, row in enumerate(rows, start=1):
+        row["rank"] = i
+    return rows
+
+
+_KNOBS = {
+    "Server": {"service_time": "scale", "capacity": "increment", "speed": "scale_up"},
+    "ProcessorSharingServer": {"rate": "scale_up", "max_users": "increment"},
+    "Delay": {"delay": "scale"},
+    "Queue": {"capacity": "increment"},
+    "resource:counted": {"capacity": "increment"},
+    "resource:exclusive": {},
+    "resource:processor_sharing": {"rate": "scale_up"},
+}
+
+
+def knobs_for(model: Model) -> list[dict[str, Any]]:
+    """Discover the parameters that make a component faster or bigger."""
+    out = []
+    for p in model.parameters():
+        kinds = _KNOBS.get(p["type"], {})
+        kind = kinds.get(p["param"])
+        if kind is None:
+            continue
+        value = p["value"] if p["value"] is not None else p.get("default")
+        if value is None:
+            continue
+        if kind == "increment" and not isinstance(value, (int, float)):
+            continue
+        out.append({"path": p["path"], "component": p["component"], "param": p["param"], "type": p["type"],
+                    "kind": kind, "value": value})
+    return out
+
+
+def override_for(knob: dict[str, Any], speedup: float = 0.2, capacity_delta: int = 1) -> dict[str, Any]:
+    kind = knob["kind"]
+    if kind == "scale":
+        return {knob["path"]: {"scale": 1.0 - speedup}}
+    if kind == "scale_up":
+        return {knob["path"]: {"scale": 1.0 / (1.0 - speedup)}}
+    if kind == "increment":
+        v = knob["value"]
+        new = v + capacity_delta
+        return {knob["path"]: int(new) if float(new).is_integer() else new}
+    raise ValueError(f"unknown knob kind {kind!r}")
+
+
+def sensitivity(model: Model, config: RunConfig | dict, objective: str, minimize: bool = True, replications: int = 3,
+                speedup: float = 0.2, capacity_delta: int = 1, knobs: list[dict] | None = None, parallel: bool = True,
+                base_seed: int = 0, workers: int | None = None) -> dict[str, Any]:
+    """How much the objective improves when each component is made `speedup` faster or `capacity_delta` bigger."""
+    knobs = knobs if knobs is not None else knobs_for(model)
+    scenarios = [Scenario("baseline")]
+    for k in knobs:
+        scenarios.append(Scenario(k["path"], override_for(k, speedup, capacity_delta), description=k["kind"]))
+    exp = run_experiment(model, scenarios, replications, config, base_seed=base_seed, parallel=parallel, workers=workers)
+    base = exp.scenarios["baseline"].ci(objective)
+    ranking = []
+    for k in knobs:
+        c = exp.compare("baseline", k["path"], objective)
+        sign = -1.0 if minimize else 1.0
+        improvement = sign * c["mean_diff"]
+        ranking.append({"path": k["path"], "component": k["component"], "param": k["param"], "kind": k["kind"],
+                        "change": exp.scenarios[k["path"]].scenario.overrides[k["path"]],
+                        "improvement": improvement, "relative_improvement": (improvement / base["mean"]) if base["mean"] else None,
+                        "ci_low": sign * c["ci_high"] if minimize else c["ci_low"],
+                        "ci_high": sign * c["ci_low"] if minimize else c["ci_high"],
+                        "p_value": c["p_value"], "significant": c["significant"], "objective_mean": c["mean_b"]})
+    ranking.sort(key=lambda x: -x["improvement"])
+    for i, row in enumerate(ranking, start=1):
+        row["rank"] = i
+    return {"objective": objective, "minimize": minimize, "baseline": base, "speedup": speedup,
+            "capacity_delta": capacity_delta, "replications": replications, "ranking": ranking,
+            "experiment": exp.to_dict()}
+
+
+def stability(results: Results | dict) -> list[dict[str, Any]]:
+    """Flag saturated components and queues or WIP that grow without bound (ANA-6)."""
+    r = _as_results(results)
+    issues = []
+    for name, c in r.components.items():
+        util = c.get("utilization")
+        if util is not None:
+            if util >= 0.98:
+                issues.append({"component": name, "kind": "saturated", "severity": "error",
+                               "message": f"utilization {util:.3f}: demand meets or exceeds capacity"})
+            elif util >= SATURATED:
+                issues.append({"component": name, "kind": "near_saturation", "severity": "warning",
+                               "message": f"utilization {util:.3f}: small demand increases will cause long queues"})
+        q = c.get("queue_length") or {}
+        if q.get("current", 0) > 10 and q.get("mean", 0) > 0 and q["current"] > 3 * q["mean"]:
+            issues.append({"component": name, "kind": "growing_queue", "severity": "error",
+                           "message": f"queue ended at {q['current']} vs mean {q['mean']:.1f}: likely unbounded growth"})
+        if c.get("dropped", 0) > 0:
+            issues.append({"component": name, "kind": "drops", "severity": "warning",
+                           "message": f"{c['dropped']} items dropped at a full queue"})
+    for kind, w in r.wip.items():
+        series = w.get("series") or []
+        if len(series) >= 10 and w.get("mean", 0) > 0:
+            t = np.asarray([p[0] for p in series], dtype=float)
+            v = np.asarray([p[1] for p in series], dtype=float)
+            if np.ptp(t) > 0:
+                slope = float(np.polyfit(t, v, 1)[0])
+                growth = slope * float(np.ptp(t))
+                if growth > 2 * w["mean"] and w.get("current", 0) > w["mean"]:
+                    issues.append({"component": f"wip.{kind}", "kind": "growing_wip", "severity": "error",
+                                   "message": f"work in progress for {kind!r} grows ~{growth:.1f} over the run"})
+    return issues
+
+
+def critical_path(results: Results | dict) -> dict[str, Any]:
+    r = _as_results(results)
+    return {name: c["critical_path"] for name, c in r.components.items() if "critical_path" in c}
+
+
+def _f(v: Any, dim: str | None = None) -> str:
+    if v is None:
+        return "-"
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, (int, np.integer)) and dim is None:
+        return str(int(v))
+    if isinstance(v, (float, np.floating)):
+        if dim:
+            return format_quantity(float(v), dim)
+        return f"{float(v):.4g}"
+    return str(v)
+
+
+def _table(headers: list[str], rows: list[list[str]]) -> str:
+    out = ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
+    out += ["| " + " | ".join(r) + " |" for r in rows]
+    return "\n".join(out)
+
+
+def report(results: Results | dict, fmt: str = "markdown", title: str | None = None) -> str:
+    """Human (Markdown) or machine (JSON) report of one run (ANA-5)."""
+    r = _as_results(results)
+    bn = bottlenecks(r)
+    st = stability(r)
+    cp = critical_path(r)
+    if fmt == "json":
+        d = r.to_dict(compact=True)
+        d.update({"bottlenecks": bn, "stability": st, "critical_path": cp})
+        return json.dumps(d, indent=2, default=str)
+    lines = [f"# {title or r.model}", ""]
+    lines += ["## Run", "",
+              _table(["duration", "warm-up", "measured", "seed", "stopped", "events", "wall time"],
+                     [[_f(r.duration, "time"), _f(r.warmup, "time"), _f(r.measured_time, "time"), str(r.seed),
+                       r.stop_reason, str(r.event_count), f"{r.wall_seconds:.2f} s"]]), ""]
+    lines += ["## Items", ""]
+    rows = []
+    for kind, it in r.items.items():
+        lat = it["latency"]
+        rows.append([kind, str(it["completed"]), f"{it['throughput']:.4g}/s", _f(lat.get("mean"), "time"),
+                     _f(lat.get("p50"), "time"), _f(lat.get("p95"), "time"), _f(lat.get("p99"), "time"),
+                     _f(r.wip.get(kind, {}).get("mean"))])
+    lines += [_table(["kind", "completed", "throughput", "latency mean", "p50", "p95", "p99", "WIP mean"], rows), ""]
+    lines += ["## Components", ""]
+    rows = []
+    for name, c in r.components.items():
+        q = c.get("queue_length", {})
+        w = c.get("wait", {})
+        rows.append([name, c.get("type", ""), _f(c.get("utilization")), _f(q.get("mean")), _f(q.get("max")),
+                     _f(w.get("mean"), "time"), _f(w.get("p95"), "time"), str(c.get("in_count", "")),
+                     str(c.get("out_count", "")), str(c.get("dropped", 0))])
+    lines += [_table(["component", "type", "utilization", "queue mean", "queue max", "wait mean", "wait p95", "in", "out",
+                      "dropped"], rows), ""]
+    if r.resources:
+        lines += ["## Resources", ""]
+        rows = [[name, res.get("kind", ""), _f(res.get("capacity", res.get("rate"))), _f(res.get("utilization")),
+                 _f((res.get("queue") or res.get("waiting") or {}).get("mean")), _f((res.get("wait") or {}).get("mean"), "time")]
+                for name, res in r.resources.items()]
+        lines += [_table(["resource", "kind", "capacity/rate", "utilization", "waiting mean", "wait mean"], rows), ""]
+    lines += ["## Bottlenecks", ""]
+    if bn:
+        lines += [_table(["rank", "component", "utilization", "queue mean", "wait p95", "saturated"],
+                         [[str(b["rank"]), b["component"], _f(b["utilization"]), _f(b["queue_length"]),
+                           _f(b["wait_p95"], "time"), str(b["saturated"])] for b in bn[:10]]), ""]
+    else:
+        lines += ["No components with utilization statistics.", ""]
+    lines += ["## Stability", ""]
+    if st:
+        lines += [f"- **{i['severity']}** `{i['component']}` ({i['kind']}): {i['message']}" for i in st] + [""]
+    else:
+        lines += ["No stability problems detected.", ""]
+    if cp:
+        lines += ["## Critical path", ""]
+        for name, c in cp.items():
+            lines.append(f"**{name}**: most common path `{' -> '.join(c['most_common'])}`")
+            lines.append("")
+            lines += [_table(["step", "on critical path", "mean duration", "mean wait"],
+                             [[s, f"{v['on_path_fraction']:.0%}", _f(v["mean_duration"], "time"), _f(v["mean_wait"], "time")]
+                              for s, v in c["steps"].items()]), ""]
+    return "\n".join(lines)
+
+
+def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str:
+    lines = [f"# {title}", "", f"Replications per scenario: {next(iter(exp.scenarios.values())).n}", ""]
+    for metric in metrics:
+        lines += [f"## {metric}", ""]
+        rows = [[row["scenario"], _f(row["mean"]), _f(row["ci_low"]), _f(row["ci_high"]), str(row["n"])]
+                for row in exp.table(metric)]
+        lines += [_table(["scenario", "mean", "CI low", "CI high", "n"], rows), ""]
+    return "\n".join(lines)
+
+
+def charts(results: Results | dict, out_dir: str) -> list[str]:
+    """Write PNG charts (WIP over time, utilization bars). Needs matplotlib; returns written paths."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:  # pragma: no cover
+        return []
+    from pathlib import Path
+    r = _as_results(results)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    written = []
+    if r.wip:
+        fig, ax = plt.subplots(figsize=(8, 3.5))
+        for kind, w in r.wip.items():
+            s = w.get("series") or []
+            if s:
+                ax.step([p[0] for p in s], [p[1] for p in s], where="post", label=kind)
+        ax.set_xlabel("time (s)")
+        ax.set_ylabel("work in progress")
+        ax.legend()
+        fig.tight_layout()
+        p = out / "wip.png"
+        fig.savefig(p, dpi=120)
+        plt.close(fig)
+        written.append(str(p))
+    bn = bottlenecks(r)
+    if bn:
+        fig, ax = plt.subplots(figsize=(8, 0.4 * len(bn) + 1.5))
+        names = [b["component"] for b in bn][::-1]
+        utils = [b["utilization"] for b in bn][::-1]
+        ax.barh(names, utils)
+        ax.set_xlim(0, 1)
+        ax.set_xlabel("utilization")
+        fig.tight_layout()
+        p = out / "utilization.png"
+        fig.savefig(p, dpi=120)
+        plt.close(fig)
+        written.append(str(p))
+    return written

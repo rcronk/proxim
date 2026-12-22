@@ -1,0 +1,89 @@
+"""ANA-1..ANA-6: bottleneck ranking, sensitivity, stability, critical path, reports."""
+import pytest
+
+from proxim.model import Model
+from proxim.components.basic import Source, Sink, Server
+from proxim.components.routing import FanOut
+from proxim.components.pipeline import Pipeline
+from proxim.experiments import RunConfig
+from proxim.analysis import bottlenecks, sensitivity, stability, critical_path, report, knobs_for
+
+
+def two_stage(fast=0.3, slow=0.85):
+    m = Model("two")
+    m.add(Source("a", interarrival={"dist": "exponential", "mean": 1.0}, kind="req"))
+    m.add(Server("fast", service_time={"dist": "exponential", "mean": fast}))
+    m.add(Server("slow", service_time={"dist": "exponential", "mean": slow}))
+    m.add(Sink("z"))
+    m.connect("a", "fast"); m.connect("fast", "slow"); m.connect("slow", "z")
+    return m
+
+
+def test_bottlenecks_ranked_by_utilization():
+    r = two_stage().run(duration=20_000, seed=1, warmup=1000)
+    ranked = bottlenecks(r)
+    assert ranked[0]["component"] == "slow" and ranked[1]["component"] == "fast"
+    assert ranked[0]["utilization"] == pytest.approx(0.85, abs=0.03)
+    assert ranked[0]["rank"] == 1 and "queue_length" in ranked[0] and "wait_p95" in ranked[0]
+    assert ranked[0]["saturated"] is False
+
+
+def test_knobs_are_discovered_from_model():
+    m = two_stage()
+    m.add_resource("pool", kind="counted", capacity=2)
+    k = knobs_for(m)
+    paths = {x["path"] for x in k}
+    assert {"fast.service_time", "fast.capacity", "slow.service_time", "slow.capacity", "resources.pool.capacity"} <= paths
+    st = next(x for x in k if x["path"] == "slow.service_time")
+    assert st["kind"] == "scale"
+
+
+def test_sensitivity_identifies_the_bottleneck():
+    res = sensitivity(two_stage(), RunConfig(duration=10_000, warmup=500), objective="items.req.latency.mean",
+                      replications=3, speedup=0.2, parallel=False)
+    assert res["objective"] == "items.req.latency.mean"
+    top = res["ranking"][0]
+    assert top["path"] in ("slow.service_time", "slow.capacity")
+    assert top["improvement"] > 0
+    assert "baseline" in res and res["baseline"]["mean"] > 0
+    assert all("ci_low" in x and "ci_high" in x for x in res["ranking"])
+    faster_slow = next(x for x in res["ranking"] if x["path"] == "slow.service_time")
+    faster_fast = next(x for x in res["ranking"] if x["path"] == "fast.service_time")
+    assert faster_slow["improvement"] > faster_fast["improvement"]
+
+
+def test_stability_flags_overloaded_system():
+    r = two_stage(slow=1.3).run(duration=5000, seed=1)
+    issues = stability(r)
+    assert any(i["component"] == "slow" and i["kind"] in ("saturated", "growing_queue") for i in issues)
+    ok = stability(two_stage().run(duration=5000, seed=1))
+    assert not any(i["severity"] == "error" for i in ok)
+
+
+def test_critical_path_summary_from_pipeline():
+    m = Model("ci")
+    steps = [{"name": "a", "duration": 1.0}, {"name": "b", "deps": ["a"], "duration": 5.0},
+             {"name": "c", "deps": ["a"], "duration": 2.0}, {"name": "d", "deps": ["b", "c"], "duration": 1.0}]
+    m.add(Source("s", interarrival=100.0, kind="job", count=4))
+    m.add(Pipeline("p", steps=steps))
+    m.add(Server("w", capacity=10))
+    m.add(Sink("z"))
+    m.connect("s", "p.in"); m.connect("p.steps", "w"); m.connect("w", "p.done"); m.connect("p.out", "z")
+    r = m.run(duration=1000, seed=1)
+    cp = critical_path(r)
+    assert cp["p"]["most_common"] == ["a", "b", "d"]
+    assert cp["p"]["steps"]["b"]["on_path_fraction"] == 1.0
+
+
+def test_markdown_and_json_reports():
+    r = two_stage().run(duration=5000, seed=1, warmup=100)
+    md = report(r, title="Two stage")
+    assert md.startswith("# Two stage")
+    for section in ("## Run", "## Items", "## Components", "## Bottlenecks"):
+        assert section in md
+    assert "slow" in md and "utilization" in md.lower()
+    js = report(r, fmt="json")
+    import json
+    d = json.loads(js)
+    assert d["bottlenecks"][0]["component"] == "slow"
+    assert "stability" in d

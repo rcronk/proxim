@@ -5,6 +5,15 @@ import json
 from typing import Any
 
 
+def prune(obj: Any, keys: set[str]) -> Any:
+    """Deep-copy obj without the given keys."""
+    if isinstance(obj, dict):
+        return {k: prune(v, keys) for k, v in obj.items() if k not in keys}
+    if isinstance(obj, list):
+        return [prune(v, keys) for v in obj]
+    return obj
+
+
 def downsample(series: list, max_points: int = 2000) -> list:
     if len(series) <= max_points:
         return series
@@ -34,7 +43,8 @@ class Results:
         self.throughput = throughput
         self.event_log = event_log
 
-    def to_dict(self, include_model: bool = False) -> dict[str, Any]:
+    def to_dict(self, include_model: bool = False, compact: bool = False) -> dict[str, Any]:
+        """Plain-dict form. compact=True drops bulky per-item data (series, kept items, job records)."""
         d = {
             "model": self.model, "duration": self.duration, "warmup": self.warmup, "seed": self.seed,
             "stop_reason": self.stop_reason, "event_count": self.event_count, "wall_seconds": self.wall_seconds,
@@ -43,6 +53,9 @@ class Results:
         }
         if include_model:
             d["model_dict"] = self.model_dict
+        if compact:
+            d["components"] = prune(d["components"], {"items", "jobs", "series"})
+            d["wip"] = prune(d["wip"], {"series"})
         return d
 
     def to_json(self, indent: int | None = 2, include_model: bool = False) -> str:
