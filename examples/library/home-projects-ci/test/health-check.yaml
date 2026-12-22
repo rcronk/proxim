@@ -13,7 +13,8 @@ params:
       0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
       0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
       0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+  failure: 0.0227
 tags: [github_actions, measured, step]
 provenance: {source: measurement, measurement_id: 23fef6ea320b, date: '2026-12-22',
   author: rcronk, notes: 'fit uniform to 132 samples (ks=0.9090909090909091, p=6.975820833985484e-138);
-    poor parametric fit; empirical distribution used'}
+    poor parametric fit; empirical distribution used; failed 2.3% of recorded runs'}

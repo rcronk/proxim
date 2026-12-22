@@ -60,7 +60,11 @@ def import_csv(src: str | Path, component_col: str | None = None, start_col: str
             d = parse_time(row.get(dur)) if dur else None
             w = parse_time(row.get(wait)) if wait else None
             sz = float(row[size]) if size and row.get(size) not in (None, "") else None
-            run.add(component, duration=d, start=s, end=e, wait=w, size=sz, kind=row.get(kind) if kind else None)
+            k = row.get(kind) if kind else None
+            if k is not None and str(k).strip().lower() == "wait" and w is None and d is not None:
+                # a row of kind "wait" measures time spent waiting, not service
+                w, d = d, None
+            run.add(component, duration=d, start=s, end=e, wait=w, size=sz, kind=k)
         except (ValueError, ImportError_) as ex:
             raise ImportError_(f"csv: row {i}: {ex}") from None
     if not run.records:

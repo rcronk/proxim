@@ -111,10 +111,11 @@ def test_latency_breakdown_attributes_time_to_stages():
     assert "Latency breakdown" in report(r)
 
 
-def test_latency_breakdown_without_kept_items_is_empty():
+def test_latency_breakdown_needs_no_kept_items():
     r = two_stage().run(duration=100, seed=1)
     from proxim.analysis import latency_breakdown
-    assert latency_breakdown(r) == {}
+    lb = latency_breakdown(r)
+    assert set(lb) == {"req"} and {s["stage"] for s in lb["req"]["stages"]} >= {"fast", "slow"}
 
 
 def test_latency_breakdown_separates_journeys_that_end_in_different_sinks():

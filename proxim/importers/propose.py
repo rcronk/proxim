@@ -69,6 +69,16 @@ def _fit_note(report: dict[str, Any], what: str) -> str:
     return f"fit {report['family']} to {report['n']} {what}"
 
 
+def _failure_rate(run: MeasurementRun, comp: str) -> float | None:
+    """Share of records whose `conclusion` attribute is a failure, or None when conclusions are absent or all good."""
+    concl = [r.get("attrs", {}).get("conclusion") for r in run.records if r["component"] == comp]
+    concl = [c for c in concl if c is not None]
+    if not concl:
+        return None
+    failed = sum(1 for c in concl if str(c).lower() in ("failure", "failed", "error", "timed_out", "cancelled", "canceled"))
+    return round(failed / len(concl), 4) if failed else None
+
+
 def _kinds(run: MeasurementRun, comp: str) -> set[str]:
     return {r.get("kind") for r in run.records if r["component"] == comp}
 
@@ -116,10 +126,14 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
             wd, wreport = fit_samples(waits)
             wreport["component"] = comp + " (wait)"
             fits.append(wreport)
-            specs.append(Spec(name=f"{name}-wait", type="Delay",
-                              description=f"Queue wait before {comp!r} measured from {run.source}",
+            wait_only = not samples
+            specs.append(Spec(name=name if wait_only else f"{name}-wait", type="Delay",
+                              description=(f"Measured wait {comp!r} from {run.source}" if wait_only
+                                           else f"Queue wait before {comp!r} measured from {run.source}"),
                               tags=[run.source, "measured", "wait"], params={"delay": wd},
-                              provenance=prov.model_copy(update={"notes": _fit_note(wreport, "queue waits")})))
+                              provenance=prov.model_copy(update={"notes": _fit_note(wreport, "waits")})))
+            if wait_only:
+                continue
         if "bandwidth" in extra and (not samples or extra.get("protocol")):
             spec = Spec(name=name, type="ProcessorSharingServer", description=f"Link measured by {run.source}",
                         tags=[run.source, "measured"], params={"rate": float(extra["bandwidth"]), "work_from": "size"},
@@ -138,16 +152,24 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
             notes += "; " + report["note"]
         prov = prov.model_copy(update={"notes": notes})
         is_step = "/" in comp and run.source in ("github_actions", "gitlab_ci")
+        fail_rate = _failure_rate(run, comp)
         if is_step:
+            params = {"duration": dist_spec}
+            if fail_rate:
+                params["failure"] = fail_rate
+                prov = prov.model_copy(update={"notes": prov.notes + f"; failed {fail_rate:.1%} of recorded runs"})
             specs.append(Spec(name=name, type="Step", description=f"Step {comp!r} measured from {run.source}",
-                              tags=[run.source, "measured", "step"], params={"duration": dist_spec}, provenance=prov))
+                              tags=[run.source, "measured", "step"], params=params, provenance=prov))
         elif "queue_depth" in extra:
             specs.append(Spec(name=name, type="Server", description=f"Storage device measured by {run.source}"
                               + (f" ({extra.get('rw')}, bs={extra.get('block_size')})" if extra.get("rw") else ""),
                               tags=[run.source, "measured", "storage"],
                               params={"capacity": int(extra["queue_depth"]), "service_time": dist_spec}, provenance=prov))
         else:
-            params: dict[str, Any] = {"service_time": dist_spec}
+            params = {"service_time": dist_spec}
+            if fail_rate:
+                params["failure"] = fail_rate
+                prov = prov.model_copy(update={"notes": prov.notes + f"; failed {fail_rate:.1%} of recorded runs"})
             specs.append(Spec(name=name, type="Server", description=f"{comp!r} measured from {run.source}",
                               tags=[run.source, "measured"], params=params, provenance=prov))
     _ = summary

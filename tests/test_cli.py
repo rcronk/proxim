@@ -47,6 +47,9 @@ def test_experiment_and_import_and_specs(tmp_path, capsys):
                  "--metric", "items.x.latency.mean", "--format", "json", "--no-parallel"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert set(out["scenarios"]) == {"s.capacity=1", "s.capacity=2"}
+    assert out["base"] == "s.capacity=1"
+    comp = out["comparisons"]["items.x.latency.mean"]
+    assert list(comp) == ["s.capacity=2"] and "p_value" in comp["s.capacity=2"]
     assert main(["import", "csv", str(FIX / "timing.csv"), "--out", str(tmp_path / "run.json")]) == 0
     assert (tmp_path / "run.json").exists()
     capsys.readouterr()

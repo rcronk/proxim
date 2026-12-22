@@ -571,6 +571,7 @@ class Component:
         self.ctx = ctx
         self.full_name = full_name
         self.rng = engine.rng(full_name)
+        self._param_rngs = {}
         unresolved = self.param_refs()
         if unresolved:
             raise ModelError(f"{full_name}: unresolved parameter reference(s) {unresolved}")
@@ -634,21 +635,33 @@ class Component:
             raise ModelError(f"{self.full_name}.{name} is not a constant; use sample()")
         return v
 
+    def rng_for(self, name: str):
+        """A random stream of this component dedicated to one parameter (common random numbers per parameter:
+        changing one parameter's value never disturbs another parameter's draws)."""
+        rngs = getattr(self, "_param_rngs", None)
+        if rngs is None or getattr(self, "engine", None) is None:
+            return self.rng
+        r = rngs.get(name)
+        if r is None:
+            r = rngs[name] = self.engine.rng(f"{self.full_name}.{name}")
+        return r
+
     def sample(self, name: str, item: Item | None = None) -> Any:
         v = self.values.get(name)
-        return self.evaluate(v, item)
+        return self.evaluate(v, item, rng=self.rng_for(name))
 
-    def evaluate(self, v: Any, item: Item | None = None) -> Any:
+    def evaluate(self, v: Any, item: Item | None = None, rng=None) -> Any:
         if v is None:
             return None
+        rng = rng if rng is not None else self.rng
         if isinstance(v, Constant):
             return v.value
         if isinstance(v, Distribution):
-            return v.sample(self.rng)
+            return v.sample(rng)
         if isinstance(v, Expression):
             try:
                 return v.evaluate({"item": item, "state": self.state, "params": self._params_ns, "now": self.now},
-                                  rng=self.rng)
+                                  rng=rng)
             except ExpressionError as e:
                 raise ModelError(f"{self.full_name}: {e}") from None
         if callable(v):

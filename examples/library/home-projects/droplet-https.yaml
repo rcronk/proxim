@@ -1,0 +1,17 @@
+name: home-projects/droplet-https
+type: Server
+description: One HTTPS request to the droplet's /api/health from the brain's network
+  (40 requests, curl time_total); stands in for the phone's hop, which was not measured.
+params:
+  service_time:
+    dist: empirical
+    samples: [0.331806, 0.292616, 0.424866, 0.232083, 0.220411, 0.233716, 0.225741,
+      0.213224, 0.24072, 0.221038, 0.232952, 0.231319, 0.234378, 0.223093, 0.212793,
+      0.202652, 0.239393, 0.239531, 0.213345, 0.205801, 0.213512, 0.21469, 0.235298,
+      0.233772, 0.23483, 0.203711, 0.240013, 0.23377, 0.207064, 0.223474, 0.229448,
+      0.220385, 0.230431, 0.211963, 0.229238, 0.220242, 0.223087, 0.219359, 0.222623,
+      0.27831]
+tags: [home-projects, network, measured]
+provenance: {source: measurement, measurement_id: 75ac6eaa8c15, date: '2026-12-22',
+  author: rcronk, notes: 'fit lognormal to 40 samples (ks=0.2978376710664774, p=0.00121570702198448);
+    poor parametric fit; empirical distribution used'}

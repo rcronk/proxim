@@ -16,6 +16,8 @@
 # moved (measured from the droplet's systemd journal: 38 builds, median 92 s).
 # 12 of 133 `tests` runs and 12 of 848 `invariants` runs failed in the window; a failed
 # `tests` run does not move `release`, so nothing deploys until a later push passes.
+# Step failure rates come from the recorded step conclusions (propose writes them into
+# the Step specs), so a failed run stops at the step that failed and skips the rest.
 #
 # Step durations are the measured samples themselves (empirical distributions) where
 # no parametric family fit; the GitHub API reports whole seconds, so most are.
@@ -93,10 +95,10 @@ components:
   - name: back
     type: FanOut
     params: {outputs: [tests, invariants], policy: by_attr, attr: pipeline}
-  - name: tests_verdict               # measured: 12 of 133 tests runs failed
-    type: Server
-    params: {capacity: 1000, service_time: 0 s, failure: 0.09}
-  - name: invariants_verdict          # measured: 12 of 848 invariants runs failed
+  # `tests` fails at the step that fails in the data: the suite (6.1% of runs) and the health check (2.3%),
+  # carried by the step specs. The fetched invariants jobs happened to contain no failures, so the
+  # job-level rate from the full run list (12 of 848) is applied after the pipeline instead.
+  - name: invariants_verdict
     type: Server
     params: {capacity: 1000, service_time: 0 s, failure: 0.014}
   - name: green_tap                   # `release` moved: record "CI green" and continue to the droplet
@@ -139,9 +141,8 @@ connections:
   - {from: runners, to: back}
   - {from: back.tests, to: tests.done}
   - {from: back.invariants, to: invariants.done}
-  - {from: tests.out, to: tests_verdict}
-  - {from: tests_verdict.out, to: green_tap}
-  - {from: tests_verdict.failed, to: red}
+  - {from: tests.out, to: green_tap}
+  - {from: tests.failed, to: red}
   - {from: green_tap.record, to: green}
   - {from: green_tap.deploy, to: deploy_timer}
   - {from: deploy_timer, to: droplet_build}

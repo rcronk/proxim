@@ -154,15 +154,33 @@ class ExperimentResults:
     def compare(self, a: str, b: str, metric: str, level: float = 0.95) -> dict[str, Any]:
         return compare(self.scenarios[a], self.scenarios[b], metric, level)
 
+    def comparisons(self, metric: str, base: str | None = None, level: float = 0.95) -> dict[str, dict[str, Any]]:
+        """Paired difference of every other scenario against `base` (default: the first scenario)."""
+        names = list(self.scenarios)
+        base = base or names[0]
+        out = {}
+        for n in names:
+            if n == base:
+                continue
+            try:
+                out[n] = self.compare(base, n, metric, level)
+            except (KeyError, ValueError):
+                continue
+        return out
+
+    def to_dict(self, metrics: list[str] | None = None) -> dict[str, Any]:
+        first = next(iter(self.scenarios.values()))
+        mets = metrics if metrics is not None else first.metrics()
+        comps = {m: self.comparisons(m) for m in mets} if len(self.scenarios) > 1 else {}
+        return {"model": self.model_name, "config": self.config.to_dict(), "base": next(iter(self.scenarios)),
+                "scenarios": {k: v.to_dict() for k, v in self.scenarios.items()},
+                "comparisons": {m: c for m, c in comps.items() if c}}
+
     def best(self, metric: str, minimize: bool = True) -> str:
         rows = [(r["scenario"], r["mean"]) for r in self.table(metric) if r["mean"] is not None]
         if not rows:
             raise KeyError(f"metric {metric!r} not found in any scenario")
         return (min if minimize else max)(rows, key=lambda x: x[1])[0]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {"model": self.model_name, "config": self.config.to_dict(),
-                "scenarios": {k: v.to_dict() for k, v in self.scenarios.items()}}
 
     @classmethod
     def from_dict(cls, d: dict) -> "ExperimentResults":

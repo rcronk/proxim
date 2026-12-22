@@ -12,7 +12,7 @@ from proxim.components.basic import Source, Sink, Server
 from proxim.components.routing import FanOut
 
 ROOT = Path(__file__).resolve().parent.parent
-GOLDEN_DIGEST = "cab02a0aa0602c9a2354b56594cd72c1024fcc3123455a9952f1949fcd6528d1"
+GOLDEN_DIGEST = "488eba21220cf2d5c499150e3c0d8c7160cd95f642f2f58260cf8759a8c5a6a1"
 
 
 def golden_model():
@@ -32,7 +32,7 @@ def test_golden_event_log_digest_is_stable():
     """NFR-3: a fixed model and seed produce a known digest of the trace-level event log, bit for bit."""
     r = golden_model().run(duration=500, seed=42, warmup=50, log_level="trace")
     digest = hashlib.sha256(r.event_log.to_jsonl().encode()).hexdigest()
-    assert r.event_count == 5394 and r.items["req"]["completed"] == 454
+    assert r.event_count == 5441 and r.items["req"]["completed"] == 460
     assert digest == GOLDEN_DIGEST, ("event log changed; if the change is intentional, update GOLDEN_DIGEST "
                                      "and record why in the commit message")
 

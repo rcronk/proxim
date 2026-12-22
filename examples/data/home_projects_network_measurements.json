@@ -1,0 +1,219 @@
+{
+ "id": "75ac6eaa8c15",
+ "source": "csv",
+ "collected_at": "2026-12-22T04:52:37+00:00",
+ "metadata": {
+  "file": "examples/data/home_projects_network.csv",
+  "columns": {
+   "component": "component",
+   "start": null,
+   "end": null,
+   "duration": "duration",
+   "wait": null,
+   "size": null
+  }
+ },
+ "records": [
+  {
+   "component": "droplet-https",
+   "duration": 0.331806,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.292616,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.424866,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.232083,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.220411,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.233716,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.225741,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.213224,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.24072,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.221038,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.232952,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.231319,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.234378,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.223093,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.212793,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.202652,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.239393,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.239531,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.213345,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.205801,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.213512,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.21469,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.235298,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.233772,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.23483,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.203711,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.240013,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.23377,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.207064,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.223474,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.229448,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.220385,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.230431,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.211963,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.229238,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.220242,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.223087,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.219359,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.222623,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-https",
+   "duration": 0.27831,
+   "kind": "service"
+  }
+ ],
+ "extras": {}
+}

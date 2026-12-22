@@ -10,10 +10,11 @@ from .base import Component, Item, Param, registry, resolve_attr
 
 
 class _JobState:
-    __slots__ = ("job", "remaining", "dispatched", "finished", "service", "started")
+    __slots__ = ("job", "remaining", "dispatched", "finished", "service", "started", "failed")
 
     def __init__(self, job: Item, steps):
         self.job = job
+        self.failed: str | None = None
         self.remaining = {s["name"]: len(s.get("deps", [])) for s in steps}
         self.dispatched: dict[str, float] = {}
         self.started: dict[str, float] = {}
@@ -31,10 +32,12 @@ class Pipeline(Component):
     """
     type_name = "Pipeline"
     inputs = ["in", "done"]
-    outputs = ["steps", "out"]
+    outputs = ["steps", "out", "failed"]
+    optional_outputs = ("failed",)  # failed jobs leave by `out` (marked) when nothing is connected here
     params = {
         "steps": Param(kind="list", required=True,
-                       description="[{name, deps: [...], duration: <time spec>, attrs: {...}, kind: 'step'}]"),
+                       description="[{name, deps: [...], duration: <time spec>, attrs: {...}, kind: 'step', "
+                                   "failure: <probability>}]; a failed step fails the job and skips the rest"),
         "max_jobs": Param("count", default=1000, description="kept job records for reporting"),
     }
 
@@ -64,8 +67,13 @@ class Pipeline(Component):
                     duration = sp.params.get("duration")
                 attrs = {**sp.params.get("attrs", {}), **attrs}
                 kind = s.get("kind", sp.params.get("kind", "step"))
+                if "failure" not in s and sp.params.get("failure") is not None:
+                    s = {**s, "failure": sp.params["failure"]}
+            failure = float(s.get("failure") or 0.0)
+            if not 0.0 <= failure <= 1.0:
+                raise ModelError(f"{name}: step {s['name']!r}: failure must be a probability")
             self.steps.append({"name": s["name"], "deps": list(s.get("deps", [])), "duration": duration,
-                               "attrs": attrs, "kind": kind, "spec": s.get("spec")})
+                               "attrs": attrs, "kind": kind, "spec": s.get("spec"), "failure": failure})
         for s in self.steps:
             for d in s["deps"]:
                 if d not in names:
@@ -73,6 +81,7 @@ class Pipeline(Component):
         self._order = self._toposort()
         self._duration = {s["name"]: (resolve_attr(s["duration"]) if s["duration"] is not None else None)
                           for s in self.steps}
+        self._failure = {s["name"]: s["failure"] for s in self.steps}
         self._attr_values = {s["name"]: {k: resolve_attr(v) for k, v in s["attrs"].items()} for s in self.steps}
         self._dependents = {s["name"]: [t["name"] for t in self.steps if s["name"] in t["deps"]] for s in self.steps}
         self._deps = {s["name"]: s["deps"] for s in self.steps}
@@ -97,6 +106,7 @@ class Pipeline(Component):
     def setup(self):
         self.jobs: dict[int, _JobState] = {}
         self.jobs_completed = 0
+        self.jobs_failed = 0
         self.job_latency = SampleMonitor()
         self.step_duration = {s["name"]: SampleMonitor() for s in self.steps}
         self.step_wait = {s["name"]: SampleMonitor() for s in self.steps}
@@ -107,6 +117,7 @@ class Pipeline(Component):
 
     def reset_extra(self, now):
         self.jobs_completed = 0
+        self.jobs_failed = 0
         self.job_latency.reset()
         for m in list(self.step_duration.values()) + list(self.step_wait.values()) + list(self.step_turnaround.values()):
             m.reset()
@@ -158,12 +169,24 @@ class Pipeline(Component):
             self.step_wait[name].add(max(0.0, turnaround - service))
             step.exit(now)
             self.ctx.item_absorbed(step)
+            if st.failed:
+                continue  # a sibling step already failed this job; drain the stragglers
+            p_fail = self._failure[name]
+            if p_fail > 0 and self.rng.random() < p_fail:
+                st.failed = name
+                self.log("step_failed", step, step=name, level="info")
+                if not self._in_flight(st):
+                    yield from self._finish(st)
+                continue
             for dep in self._dependents[name]:
                 st.remaining[dep] -= 1
                 if st.remaining[dep] == 0:
                     yield from self._dispatch(st, dep)
             if len(st.finished) == len(self.steps):
                 yield from self._finish(st)
+
+    def _in_flight(self, st: _JobState) -> bool:
+        return any(n in st.dispatched and n not in st.finished for n in st.remaining)
 
     def _critical_path(self, st: _JobState) -> list[str]:
         last = max(st.finished, key=lambda n: st.finished[n])
@@ -183,11 +206,16 @@ class Pipeline(Component):
         job = st.job
         del self.jobs[job.id]
         path = self._critical_path(st)
-        self.path_counts[tuple(path)] += 1
-        for n in path:
-            self.on_path[n] += 1
-        self.jobs_completed += 1
-        self.job_latency.add(self.now - job.created)
+        if st.failed:
+            self.jobs_failed += 1
+            job.attrs["failed_step"] = st.failed
+            job.meta["failures"] = job.meta.get("failures", 0) + 1
+        else:
+            self.path_counts[tuple(path)] += 1
+            for n in path:
+                self.on_path[n] += 1
+            self.jobs_completed += 1
+            self.job_latency.add(self.now - job.created)
         job.meta["steps"] = {n: {"dispatched": st.dispatched[n], "started": st.started[n], "finished": st.finished[n],
                                  "service": st.service[n]} for n in st.finished}
         job.attrs["critical_path"] = path
@@ -196,6 +224,11 @@ class Pipeline(Component):
                                  "steps": job.meta["steps"], "critical_path": path})
         self.ctx.release_item(job)
         # The job's open history entry (from receive) is closed by send(); no second entry.
+        if st.failed:
+            self.log("job_failed", job, step=st.failed, level="info")
+            port = "failed" if self.out_ports["failed"].target is not None else "out"
+            yield self.send(port, job)
+            return
         self.log("job_done", job)
         yield self.send("out", job)
 
@@ -214,7 +247,8 @@ class Pipeline(Component):
                               "on_path_count": self.on_path[name],
                               "mean_duration": self.step_duration[name].mean,
                               "mean_wait": self.step_wait[name].mean}
-        return {"jobs_completed": n, "jobs_active": len(self.jobs), "job_latency": self.job_latency.summary(),
+        return {"jobs_completed": n, "jobs_failed": self.jobs_failed, "jobs_active": len(self.jobs),
+                "job_latency": self.job_latency.summary(),
                 "steps": steps,
                 "critical_path": {"most_common": most_common,
                                   "paths": [{"path": list(p), "count": c} for p, c in self.path_counts.most_common(10)],

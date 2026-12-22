@@ -104,3 +104,67 @@ def test_propose_arrival_profile_from_instants(tmp_path):
     # a Source built from the spec honours the profile
     comp = s2.instantiate("a", kind="e")
     assert comp.values["profile"][7] > 0
+
+
+def test_pipeline_step_failure_fails_the_job_and_skips_the_rest():
+    from proxim.components.pipeline import Pipeline
+    m = Model("ci-fail")
+    m.add(Source("a", interarrival=10.0, kind="job", count=200))
+    m.add(Pipeline("p", steps=[{"name": "build", "duration": 1.0},
+                               {"name": "test", "duration": 1.0, "deps": ["build"], "failure": 0.25},
+                               {"name": "deploy", "duration": 1.0, "deps": ["test"]}]))
+    m.add(Server("pool", capacity=8))
+    m.add(Sink("green")); m.add(Sink("red", keep_items=True))
+    m.connect("a", "p.in"); m.connect("p.steps", "pool"); m.connect("pool", "p.done")
+    m.connect("p.out", "green"); m.connect("p.failed", "red")
+    r = m.run(duration=5000, seed=1)
+    g, b = r.components["green"]["completed"], r.components["red"]["completed"]
+    assert g + b == 200 and b == pytest.approx(50, abs=20)
+    failed = r.components["red"]["items"][0]
+    assert failed["attrs"]["failed_step"] == "test"
+    assert "deploy" not in failed["meta"]["steps"]          # never dispatched
+    assert r.components["p"]["jobs_failed"] == b
+    assert r.components["p"]["steps"]["deploy"]["duration"]["count"] == g
+    # unconnected failed port: failed jobs leave by `out`, marked
+    m2 = Model("ci-fail2")
+    m2.add(Source("a", interarrival=10.0, kind="job", count=20))
+    m2.add(Pipeline("p", steps=[{"name": "t", "duration": 1.0, "failure": 1.0}]))
+    m2.add(Server("pool", capacity=8)); m2.add(Sink("z", keep_items=True))
+    m2.connect("a", "p.in"); m2.connect("p.steps", "pool"); m2.connect("pool", "p.done"); m2.connect("p.out", "z")
+    r2 = m2.run(duration=1000, seed=1)
+    assert r2.components["z"]["completed"] == 20 and all(i["attrs"].get("failed_step") == "t" for i in r2.components["z"]["items"])
+
+
+def test_propose_records_step_failure_rates_from_conclusions():
+    from proxim.importers.ci import import_github_actions
+    from proxim.importers.propose import propose_specs
+    jobs = []
+    for i in range(10):
+        t0 = f"2026-12-01T{10 + i:02d}:00:00Z"
+        conc = "failure" if i < 3 else "success"
+        jobs.append({"name": "build", "status": "completed", "conclusion": conc, "run_id": 300 + i,
+                     "created_at": t0, "started_at": t0, "completed_at": f"2026-12-01T{10 + i:02d}:01:00Z",
+                     "steps": [{"name": "Checkout", "conclusion": "success", "started_at": t0, "completed_at": f"2026-12-01T{10 + i:02d}:00:05Z"},
+                               {"name": "Test", "conclusion": conc, "started_at": t0, "completed_at": f"2026-12-01T{10 + i:02d}:00:40Z"}]})
+    run = import_github_actions(jobs)
+    specs, _ = propose_specs(run, prefix="r")
+    by = {s.name: s for s in specs}
+    assert by["r/build/test"].params["failure"] == pytest.approx(0.3)
+    assert "failure" not in by["r/build/checkout"].params
+    assert by["r/build"].params["failure"] == pytest.approx(0.3)   # job-level rate too
+
+
+def test_server_load_factor_inflates_service_time_with_items_in_system():
+    # closed loop of 8 requests on a 2-channel server: in_system is always 8, so every service is 1 + 0.1*(8-2)
+    m = Model("load")
+    m.add(Source("a", interarrival=0.0, kind="io", count=8, first_at_start=True))
+    m.add(Merge("loop", inputs=["new", "back"]))
+    m.add(Server("s", capacity=2, service_time=1.0, load_factor={"expr": "1 + 0.1 * max(0, state.in_system - 2)"}))
+    m.connect("a", "loop.new"); m.connect("loop", "s"); m.connect("s", "loop.back")
+    r = m.run(duration=200, warmup=20, seed=1)
+    assert r.components["s"]["service"]["mean"] == pytest.approx(1.6, rel=0.02)
+    # state is visible to service_time expressions too, and defaults to 1.0 when load_factor is absent
+    m2 = Model("plain")
+    m2.add(Source("a", interarrival=1.0, kind="x", count=10)); m2.add(Server("s", service_time=0.5)); m2.add(Sink("z"))
+    m2.connect("a", "s"); m2.connect("s", "z")
+    assert m2.run(duration=100, seed=1).components["s"]["service"]["mean"] == pytest.approx(0.5)

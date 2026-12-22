@@ -17,7 +17,8 @@ from .components.base import Component, Param, registry, resolve_value
 from .errors import ProximError, ModelError
 
 STEP_TYPE = "Step"
-_STEP_PARAMS = {"duration": Param("time"), "attrs": Param(kind="dict"), "kind": Param(kind="string")}
+_STEP_PARAMS = {"duration": Param("time"), "attrs": Param(kind="dict"), "kind": Param(kind="string"),
+                "failure": Param("dimensionless", description="probability that the step fails its job")}
 
 
 class SpecError(ProximError, ValueError):

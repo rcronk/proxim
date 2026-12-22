@@ -469,6 +469,9 @@ class Model:
             if param not in allowed_params:
                 raise ModelError(f"override {path!r}: unknown parameter {param!r}; known: {sorted(allowed_params)}")
             params = comp.setdefault("params", {})
+            if value is None:
+                params.pop(param, None)   # unset: back to the type's default
+                continue
             if isinstance(value, dict) and set(value) == {"scale"}:
                 existing = params.get(param, allowed_params[param])
                 if existing is None:

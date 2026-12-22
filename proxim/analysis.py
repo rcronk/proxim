@@ -133,8 +133,12 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
                                "message": f"utilization {util:.3f}: small demand increases will cause long queues"})
         q = c.get("queue_length") or {}
         if q.get("current", 0) > 10 and q.get("mean", 0) > 0 and q["current"] > 3 * q["mean"]:
-            issues.append({"component": name, "kind": "growing_queue", "severity": "error",
-                           "message": f"queue ended at {q['current']} vs mean {q['mean']:.1f}: likely unbounded growth"})
+            # A long queue at the end of the run is unbounded growth only when the server cannot drain it;
+            # at moderate utilization it is a transient burst, worth a look but not an error.
+            sev = "error" if util is None or util >= 0.95 else "warning"
+            issues.append({"component": name, "kind": "growing_queue", "severity": sev,
+                           "message": f"queue ended at {q['current']} vs mean {q['mean']:.1f}: "
+                                      + ("likely unbounded growth" if sev == "error" else "a burst, or growth; check with a longer run")})
         if c.get("dropped", 0) > 0:
             issues.append({"component": name, "kind": "drops", "severity": "warning",
                            "message": f"{c['dropped']} items dropped at a full queue"})
@@ -167,6 +171,13 @@ def latency_breakdown(results: Results | dict) -> dict[str, Any]:
     r = _as_results(results)
     per_kind: dict[tuple[str, str], dict[str, Any]] = {}
     for sink, c in r.components.items():
+        totals = c.get("stage_totals") or {}
+        for kind, t in totals.items():
+            if t.get("n"):
+                per_kind[(kind, sink)] = {"n": t["n"], "latency": t["latency_sum"], "order": list(t["order"]),
+                                          "stages": {k: dict(v) for k, v in t["stages"].items()}}
+        if totals:
+            continue  # streaming totals cover this sink; kept items would double count
         for it in c.get("items") or []:
             kind = it["kind"]
             agg = per_kind.setdefault((kind, sink), {"n": 0, "latency": 0.0, "stages": {}, "order": []})
@@ -301,12 +312,21 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
 
 
 def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str:
-    lines = [f"# {title}", "", f"Replications per scenario: {next(iter(exp.scenarios.values())).n}", ""]
+    base = next(iter(exp.scenarios))
+    lines = [f"# {title}", "", f"Replications per scenario: {next(iter(exp.scenarios.values())).n} "
+             f"(same seeds in every scenario, so differences are paired)", ""]
     for metric in metrics:
         lines += [f"## {metric}", ""]
         rows = [[row["scenario"], _f(row["mean"]), _f(row["ci_low"]), _f(row["ci_high"]), str(row["n"])]
                 for row in exp.table(metric)]
         lines += [_table(["scenario", "mean", "CI low", "CI high", "n"], rows), ""]
+        comps = exp.comparisons(metric) if len(exp.scenarios) > 1 else {}
+        if comps:
+            rows = [[name, _f(c["mean_diff"]), _f(c["ci_low"]), _f(c["ci_high"]),
+                     f"{c['relative_change']:+.1%}" if c.get("relative_change") is not None else "-",
+                     f"{c['p_value']:.3g}", "yes" if c["significant"] else "no"] for name, c in comps.items()]
+            lines += [f"Paired differences vs {base}:", "",
+                      _table(["scenario", "mean diff", "CI low", "CI high", "relative", "p-value", "significant"], rows), ""]
     return "\n".join(lines)
 
 

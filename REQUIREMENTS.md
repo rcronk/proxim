@@ -324,7 +324,28 @@ proposed spec via DST-3.
 | CMP-7 Server `failure` | Probability or expression; failed items leave by an optional `failed` port after spending their service time, carry `tries`, and can be routed to retry loops or sinks. |
 | CMP-8 default ports | An unqualified endpoint resolves to `in`/`out` when a component has several ports; optional output ports may stay unconnected. |
 | VAL-1/VAL-2 in practice | The loop model's poller overhead was calibrated (36 s) against a measured wait, and `examples/home_projects_compare.py` reports the model's error against the measurement run it was built from. |
-| Measured, previously estimated | Droplet build (38 journal samples, median 92 s), droplet sync run (1.7 s median), brain fetch (3 to 4 s). Still estimated: phone HTTPS hop, the two git pushes, task launch and WSL wake on the brain. |
+| Measured, previously estimated | Droplet build (38 journal samples, median 92 s), droplet sync run (1.7 s median), brain fetch (3 to 4 s), HTTPS hop to the droplet (40 requests). Still estimated: the two git pushes, task launch and WSL wake on the brain. |
+
+### Changes from the first agent-driven run (2026-12-22)
+
+A fresh agent was given only the measurement files and the question; it reached the same
+recommendation in 30 minutes and listed where the tool got in its way. Each item below was
+fixed with a test in `tests/test_agent_feedback.py`.
+
+| Finding | Change |
+|---|---|
+| Latency breakdown appeared only with `keep_items` | Sinks accumulate per-stage totals as items complete; the breakdown is always present. |
+| A csv `kind=wait` row was treated as service; waits became `Server` specs | `kind=wait` rows are waits; a waits-only component becomes a `Delay` spec. |
+| `propose` printed hundreds of samples | Printed output summarizes sample lists (`--full` to print them). |
+| Poller `availability` reported 2.0 after warm-up | Warm-up reset no longer double counts the up level. |
+| Sensitivity on one parameter re-randomized the component's other draws | Every parameter has its own random stream (NFR-2 golden digest updated deliberately). |
+| No way to unset a parameter in a scenario | `path=null` removes the override and falls back to the type default. |
+| Measured brain pickup is per run, model exposed only per item | Poller reports `batch_age` (oldest item's wait per run) and `batch_size`. |
+| `experiment` printed means only; paired differences were Python-only | Report and JSON carry paired differences vs the first scenario with CI and p-value. |
+| Validation loop was Python-only; metric map format undocumented | `proxim compare` and `proxim calibrate` with `--map <path>=<component>:<field>:<stat>`; format documented. |
+| Distribution and scenario syntax undocumented | README section with one example per distribution, unit strings and `null` in scenarios. |
+| `Server` could not slow down under load | `load_factor` expression over `state.queue/busy/in_system`; the disk example needs it past saturation. |
+| Step failures in CI | `Pipeline` steps take `failure`; `propose` writes step and job failure rates from recorded conclusions. |
 
 ## 9. Decision log (2026-12-21)
 

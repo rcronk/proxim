@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from . import analysis
+from .analysis import _f
 from .components.base import registry
 from .errors import ProximError
 from .experiments import RunConfig, Scenario, ResultsStore, run_experiment, sweep
@@ -99,8 +100,11 @@ def cmd_experiment(a) -> int:
         eid = ResultsStore(a.store).save_experiment(exp, m)
         print(f"saved experiment {eid} to {a.store}", file=sys.stderr)
     if a.format == "json":
-        _emit({"scenarios": {k: {"overrides": v.scenario.overrides, "seeds": v.seeds} for k, v in exp.scenarios.items()},
-               "table": {met: exp.table(met) for met in metrics}}, "json")
+        comps = {met: exp.comparisons(met) for met in metrics} if len(exp.scenarios) > 1 else {}
+        _emit({"base": next(iter(exp.scenarios)),
+               "scenarios": {k: {"overrides": v.scenario.overrides, "seeds": v.seeds} for k, v in exp.scenarios.items()},
+               "table": {met: exp.table(met) for met in metrics},
+               "comparisons": {met: c for met, c in comps.items() if c}}, "json")
     else:
         print(analysis.experiment_report(exp, metrics, title=f"Experiment: {m.name}"))
     return 0
@@ -172,7 +176,108 @@ def cmd_propose(a) -> int:
         for s in specs:
             p = lib.add(s, overwrite=True)
             print(f"saved {s.name} -> {p}", file=sys.stderr)
-    _emit({"specs": [s.to_dict() for s in specs], "fits": fits}, "json" if a.format == "json" else "yaml")
+    shown = [s.to_dict() for s in specs]
+    if not a.full:
+        shown = [_summarize_samples(d) for d in shown]
+        for f in fits:
+            f.pop("alternatives", None)
+    _emit({"specs": shown, "fits": fits}, "json" if a.format == "json" else "yaml")
+    if not a.full:
+        print("(empirical sample lists are summarized; pass --full to print them, --save to write them)", file=sys.stderr)
+    return 0
+
+
+def _summarize_samples(obj: Any) -> Any:
+    """Replace long empirical sample lists with a short summary for printing."""
+    if isinstance(obj, dict):
+        if obj.get("dist") == "empirical" and isinstance(obj.get("samples"), list) and len(obj["samples"]) > 8:
+            xs = sorted(obj["samples"])
+            return {"dist": "empirical", "samples": f"<{len(xs)} values, min {xs[0]:.4g}, median {xs[len(xs) // 2]:.4g}, "
+                                                    f"max {xs[-1]:.4g}>"}
+        return {k: _summarize_samples(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_summarize_samples(v) for v in obj]
+    return obj
+
+
+def _parse_metric_map(items: list[str] | None) -> dict | None:
+    """--map components.x.service.mean=comp:duration:mean  ->  {path: (comp, field, stat)}"""
+    if not items:
+        return None
+    out = {}
+    for it in items:
+        if "=" not in it or it.count(":") < 2:
+            raise ProximError(f"map {it!r} must look like <metric path>=<measured component>:<duration|wait>:<stat>")
+        path, rhs = it.split("=", 1)
+        comp, field, stat = rhs.rsplit(":", 2)
+        out[path.strip()] = (comp.strip(), field.strip(), stat.strip())
+    return out
+
+
+def cmd_compare(a) -> int:
+    from .validation import compare_to_measurements, metric_map_for
+    m = Model.load(a.model)
+    run = MeasurementRun.load(a.run)
+    r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level="off", log_max_rows=0)
+    mm = _parse_metric_map(a.map) or metric_map_for(r, run)
+    if not mm:
+        raise ProximError("no simulated metric matched a measured component; name them with --map, e.g. "
+                          "--map components.brain_poll.wait.p50=brain-pickup:wait:p50")
+    cmp = compare_to_measurements(r, run, mm)
+    if a.format == "json":
+        _emit(cmp, "json")
+        return 0
+    rows = []
+    for path, row in cmp["metrics"].items():
+        p_, mv = row.get("predicted"), row.get("measured")
+        rel = row.get("relative_error")
+        rows.append([path, _f(p_), _f(mv), f"{rel:+.1%}" if rel is not None else "-", str(row.get("n_measured", ""))])
+    print(f"# Compare: {m.name} vs measurement {run.id}\n")
+    print(analysis._table(["metric", "predicted", "measured", "rel error", "n"], rows))
+    print(f"\nscore (mean abs relative error): {cmp['score']:.3f}" if cmp.get("score") is not None else "")
+    return 0
+
+
+def _parse_space(items: list[str]) -> dict:
+    """--space path=low:high (float, or int when both are integers) | path=a,b,c (choice)"""
+    out = {}
+    for it in items or []:
+        if "=" not in it:
+            raise ProximError(f"space {it!r} must look like path=low:high or path=a,b,c")
+        path, rhs = it.split("=", 1)
+        if ":" in rhs:
+            lo, hi = rhs.split(":", 1)
+            lo_v, hi_v = _val(lo), _val(hi)
+            kind = "int" if isinstance(lo_v, int) and isinstance(hi_v, int) else "float"
+            out[path.strip()] = {"type": kind, "low": lo_v, "high": hi_v}
+        else:
+            out[path.strip()] = {"type": "choice", "values": [_val(v) for v in rhs.split(",")]}
+    if not out:
+        raise ProximError("calibrate needs at least one --space path=low:high")
+    return out
+
+
+def cmd_calibrate(a) -> int:
+    from .validation import calibrate
+    m = Model.load(a.model)
+    run = MeasurementRun.load(a.run)
+    cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
+    res = calibrate(m, run, _parse_space(a.space), cfg, trials=a.trials, replications=a.replications, method=a.method,
+                    seed=a.seed, metrics=a.metric, metric_map=_parse_metric_map(a.map), parallel=not a.no_parallel)
+    if a.format == "json":
+        res.pop("trials", None) if not a.full else None
+        _emit(res, "json")
+        return 0
+    best = res.get("best") or {}
+    print(f"# Calibrate: {m.name} against measurement {run.id}\n")
+    print(f"best overrides: {json.dumps(best.get('overrides'))}")
+    cmp = res.get("comparison") or {}
+    rows = [[path, _f(row.get("predicted")), _f(row.get("measured")),
+             f"{row['relative_error']:+.1%}" if row.get("relative_error") is not None else "-"]
+            for path, row in (cmp.get("metrics") or {}).items()]
+    if rows:
+        print("\n" + analysis._table(["metric", "predicted", "measured", "rel error"], rows))
+        print(f"\nscore after calibration (mean abs relative error): {cmp.get('score'):.3f}")
     return 0
 
 
@@ -288,9 +393,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prefix", required=True)
     p.add_argument("--author", default=None)
     p.add_argument("--tz-offset", type=float, default=0.0, help="hours to add to UTC for the hourly arrival profile")
-    p.add_argument("--save", action="store_true", help="save specs into the user library")
+    p.add_argument("--save", action="store_true", help="save specs into the user library (PROXIM_LIBRARY or ~/.proxim/library)")
+    p.add_argument("--full", action="store_true", help="print empirical sample lists and fit alternatives in full")
     p.add_argument("--format", choices=["yaml", "json"], default="yaml")
     p.set_defaults(fn=cmd_propose)
+
+    p = sub.add_parser("compare", help="compare one run against a measurement run (VAL-1)")
+    p.add_argument("model")
+    p.add_argument("run", help="measurement run JSON from `proxim import`")
+    run_args(p)
+    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat> (repeatable); "
+                                                 "default: match component names")
+    p.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    p.set_defaults(fn=cmd_compare)
+
+    p = sub.add_parser("calibrate", help="adjust parameters within bounds to reproduce a measurement run (VAL-2)")
+    p.add_argument("model")
+    p.add_argument("run", help="measurement run JSON from `proxim import`")
+    run_args(p)
+    p.add_argument("--space", action="append", required=True, help="path=low:high or path=a,b,c (repeatable)")
+    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat> (repeatable)")
+    p.add_argument("--metric", action="append", help="restrict the auto-matched metrics to these paths")
+    p.add_argument("--trials", type=int, default=20)
+    p.add_argument("--replications", type=int, default=1)
+    p.add_argument("--method", choices=["random", "grid", "bayesian"], default="random")
+    p.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    p.add_argument("--full", action="store_true", help="include every trial in JSON output")
+    p.add_argument("--no-parallel", action="store_true")
+    p.set_defaults(fn=cmd_calibrate)
 
     p = sub.add_parser("specs", help="browse the spec library")
     p.add_argument("action", choices=["list", "show", "search"])

@@ -98,7 +98,7 @@ class Source(Component):
                     while True:
                         yield self.timeout(self.sample("interarrival") / peak)
                         hour = int((self.now % 86400.0) // 3600.0)
-                        if self.rng.random() * peak < weights[hour]:
+                        if self.rng_for("profile").random() * peak < weights[hour]:
                             break
             item = self.make_item()
             self.generated += 1
@@ -141,6 +141,7 @@ class Sink(Component):
         self.by_kind: dict[str, int] = {}
         self.latency = SampleMonitor()
         self.items: list[dict] = []
+        self.stage_totals: dict[str, dict] = {}   # kind -> {n, latency_sum, order, stages{name: {wait, in, n}}}
 
     def reset_extra(self, now):
         self.setup()
@@ -156,12 +157,36 @@ class Sink(Component):
             self.by_kind[item.kind] = self.by_kind.get(item.kind, 0) + 1
             self.latency.add(self.now - item.created)
             self.log("complete", item)
+            self._account_stages(item)
             if keep and len(self.items) < cap:
                 self.items.append(item.to_dict())
             self.ctx.item_completed(item)
 
+    def _account_stages(self, item: Item) -> None:
+        """Attribute this item's latency to the stages it passed through (streaming, no item kept)."""
+        agg = self.stage_totals.get(item.kind)
+        if agg is None:
+            agg = self.stage_totals[item.kind] = {"n": 0, "latency_sum": 0.0, "order": [], "stages": {}}
+        end = self.now
+        agg["n"] += 1
+        agg["latency_sum"] += end - item.created
+        prev_exit = item.created
+        stages = agg["stages"]
+        for comp, enter, exit_ in item.history:
+            st = stages.get(comp)
+            if st is None:
+                st = stages[comp] = {"wait": 0.0, "in": 0.0, "n": 0}
+                agg["order"].append(comp)
+            x = exit_ if exit_ is not None else end
+            st["wait"] += max(0.0, enter - prev_exit)
+            st["in"] += max(0.0, x - enter)
+            st["n"] += 1
+            prev_exit = x
+
     def extra_stats(self, now):
-        d = {"completed": self.completed, "by_kind": dict(self.by_kind), "latency": self.latency.summary()}
+        d = {"completed": self.completed, "by_kind": dict(self.by_kind), "latency": self.latency.summary(),
+             "stage_totals": {k: {"n": v["n"], "latency_sum": v["latency_sum"], "order": list(v["order"]),
+                                  "stages": {n: dict(st) for n, st in v["stages"].items()}} for k, v in self.stage_totals.items()}}
         if self.param("keep_items"):
             d["items"] = list(self.items)
         return d
@@ -179,6 +204,9 @@ class Server(Component):
                                                                    "failed items leave by `failed`, or by `out` if it is unconnected"),
         "capacity": Param("count", default=1, description="parallel servers (ignored when `resource` is set)"),
         "service_time": Param("time", description="service time; defaults to item.work / speed"),
+        "load_factor": Param("dimensionless", default=1.0,
+                             description="multiplies each service time; an expression may read state.queue, state.busy "
+                                         "and state.in_system to model slowdown under load"),
         "speed": Param("dimensionless", default=1.0, description="divides item work to get service time"),
         "resource": Param(kind="name", description="shared resource to acquire instead of own capacity"),
         "preempt": Param(kind="bool", default=False, description="preempt lower-priority holders of the resource"),
@@ -212,12 +240,23 @@ class Server(Component):
         if not self._shared:
             self._res.reset(now)
 
+    def _update_state(self) -> None:
+        q = self.in_ports["in"].queue
+        # Evaluated as an item starts service, so that item counts as busy and in the system.
+        self.state.queue = len(q) if q is not None else 0
+        self.state.busy = self.busy.current + 1
+        self.state.in_system = self.state.queue + self.state.busy
+
     def service_time(self, item: Item) -> float:
+        self._update_state()
         st = self.sample("service_time", item)
         if st is None:
             if item.work is None:
                 raise ModelError(f"{self.full_name}: no service_time and item {item.id} has no work")
             st = item.work / (self.sample("speed", item) or 1.0)
+        factor = self.sample("load_factor", item)
+        if factor is not None and factor != 1.0:
+            st = float(st) * float(factor)
         return max(0.0, float(st))
 
     def on_preempted(self, item):
@@ -261,7 +300,7 @@ class Server(Component):
         self.service.add(served)
         item.meta["service_time"] = item.meta.get("service_time", 0.0) + served
         p_fail = self.sample("failure", item) or 0.0
-        if p_fail > 0 and self.rng.random() < p_fail:
+        if p_fail > 0 and self.rng_for("failure").random() < p_fail:
             self.failed += 1
             item.meta["failures"] = item.meta.get("failures", 0) + 1
             item.attrs["tries"] = item.attrs.get("tries", 0) + 1
@@ -465,13 +504,15 @@ class Poller(Component):
         self.up = True
         self.up_monitor = LevelMonitor(self.now)
         self.up_monitor.increment(self.now)
+        self.batch_size = SampleMonitor()
+        self.batch_age = SampleMonitor()
 
     def reset_extra(self, now):
         self.ticks = self.ticks_with_items = self.ticks_skipped_down = 0
         self.released = self.batches = 0
-        self.up_monitor.reset(now)
-        if self.up:
-            self.up_monitor.increment(now)
+        self.up_monitor.reset(now)  # keeps the current level
+        self.batch_size.reset()
+        self.batch_age.reset()
 
     def process(self):
         if self.values.get("uptime") is not None and self.values.get("downtime") is not None:
@@ -512,12 +553,17 @@ class Poller(Component):
         b = self.ctx.new_item(kind=self.param("kind"), created=self.now, priority=min(i.priority for i in items),
                               size=sum(i.size for i in items))
         b.children = list(items)
+        oldest = self.now
         for i in items:
             i.exit(self.now)
             i.parent = b
+            queued_at = i.history[-2][2] if len(i.history) >= 2 and i.history[-2][2] is not None else i.created
+            oldest = min(oldest, queued_at)
         b.enter(self.full_name, self.now)
         self.batches += 1
         self.released += len(items)
+        self.batch_size.add(len(items))
+        self.batch_age.add(self.now - oldest)   # how long the oldest item waited for this run
         yield self.send("out", b)
 
     def _availability(self):
@@ -534,7 +580,8 @@ class Poller(Component):
     def extra_stats(self, now):
         return {"ticks": self.ticks, "ticks_with_items": self.ticks_with_items,
                 "ticks_skipped_down": self.ticks_skipped_down, "released": self.released, "batches": self.batches,
-                "availability": self.up_monitor.time_weighted_mean(now)}
+                "batch_size": self.batch_size.summary(), "batch_age": self.batch_age.summary(),
+                "availability": min(1.0, self.up_monitor.time_weighted_mean(now))}
 
 
 @registry.register

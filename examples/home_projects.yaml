@@ -11,7 +11,7 @@
 # repository's git history: inbox commit times, event timestamps, and the history of
 # state/apply-status.json over 2026-11-20 .. 2026-12-20) or a datasheet value read
 # from the timer and schedule definitions. The only estimates left are the two git
-# pushes and the phone's HTTPS hop, and they are marked as such below.
+# pushes, marked as such below; the HTTPS hop was measured from the brain's network.
 #
 #   proxim import csv examples/data/home_projects_timings.csv --out examples/data/home_projects_measurements.json
 #   PROXIM_LIBRARY=examples/library proxim propose examples/data/home_projects_measurements.json --prefix home-projects --save
@@ -33,9 +33,9 @@ components:
   - name: phone_capture               # measured: gaps between the droplet's event commits (~25 a day)
     spec: home-projects/events
     params: {kind: event}
-  - name: phone_to_droplet            # estimate: HTTPS over LTE/Wi-Fi to the droplet
-    type: Delay
-    params: {delay: {dist: lognormal, mean: 0.6 s, std: 0.3 s}}
+  - name: phone_to_droplet            # measured: HTTPS request to the droplet (from the brain's network, standing in for the phone)
+    spec: home-projects/droplet-https
+    params: {capacity: 100}
   - name: droplet_commit              # measured: event timestamp -> commit time on the droplet
     spec: home-projects/droplet-commit
     params: {capacity: 100}           # the measured delay already includes any contention, so no extra queueing here

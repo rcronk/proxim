@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 194 tests).
+and each is traced to a test (`uv run pytest`, 206 tests).
 
 ## Install
 
@@ -73,7 +73,8 @@ A latency-bound distributed system rather than a throughput-bound one, parameter
 from a real system's logs: [examples/home_projects.yaml](examples/home_projects.yaml)
 (phone, cloud droplet, polling PC and the timers between them). Its report ends with a
 **latency breakdown** that attributes end-to-end latency to each stage, which is what
-finds the bottleneck when every component is nearly idle:
+finds the bottleneck when every component is nearly idle. Every Sink accumulates it as
+items complete, so it needs no `keep_items`:
 
 ```bash
 uv run proxim run examples/home_projects.yaml --duration "14 d" --warmup "1 d"
@@ -122,11 +123,11 @@ with `library: [./library]`, resolved relative to the file.
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
 | Batch / Unbatch | in, out | Collect N items (or a timeout) into one batch item and release them again. |
-| Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off. |
+| Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off; reports `batch_size` and `batch_age` (how long the oldest item waited for its run). |
 | FanOut | in, N outs | round_robin, random, weighted, least_loaded, broadcast, by_attr, rules (expressions). |
 | Merge | N ins, out | Forwards several inputs to one output. |
 | Split / Join | in, out | Fork an item into children and reassemble when all return. |
-| Pipeline | in, done / steps, out | A DAG of steps per job; emits ready steps as items, collects completions, records critical path. |
+| Pipeline | in, done / steps, out, failed | A DAG of steps per job; emits ready steps as items, collects completions, records critical path; a step's `failure` probability fails the job (remaining steps skipped, job leaves by `failed`). |
 | ExternalCall | in, out | Calls a real function; its wall-clock time becomes simulated time (real components inside a paced simulation). |
 | Composite | mapped | Any internal topology with exposed ports; also definable as a reusable type. |
 
@@ -161,6 +162,35 @@ Every quantity carries units (`5 ms`, `100 MB/s`, `4 KiB`, `3 items/min`); misma
 rejected. Parameters may be constants, distributions, or expressions such as
 `{expr: "item.size / params.bandwidth + params.latency"}`, including conditional forms and
 sampling functions (`normal(...)`, `lognormal(...)`).
+
+### Distributions and expressions in YAML
+
+A time, data or count parameter takes a number (base units), a unit string (`"30 s"`,
+`"4 KiB"`), a distribution, or an expression:
+
+```yaml
+{dist: constant, value: 5 s}
+{dist: uniform, low: 0 s, high: 4 s}
+{dist: normal, mean: 2 min, std: 15 s, min: 1 min}        # truncated when min/max given
+{dist: lognormal, mean: 33 s, std: 12 s}                    # parameterized by mean and std
+{dist: exponential, mean: 55 min}
+{dist: gamma, shape: 2, scale: 0.3}       {dist: weibull, shape: 8.4, scale: 243}
+{dist: triangular, low: 8, mode: 11, high: 21}              {dist: erlang, k: 3, mean: 10}
+{dist: choice, values: [robert, kari], weights: [0.6, 0.4]}
+{dist: empirical, samples: [1.2, 0.9, 3.4]}                 # or bins + counts
+{dist: scaled, base: {dist: exponential, mean: 1}, factor: 0.8}
+{expr: "triangular(8, 11, 21) if random() < 0.25 else lognormal(33, 12)"}
+```
+
+Expressions see `item`, `state`, `params`, `now`, the math functions and the sampling
+functions `normal, lognormal, exponential, uniform, triangular, gamma, random, choice`.
+A `Server` exposes `state.queue`, `state.busy` and `state.in_system` while an item starts
+service, which is how `load_factor` models slowdown under load.
+
+Scenario and override values use the same syntax: `--scenario "fast:brain_poll.period=60 s"`,
+`{scale: 0.8}` to scale whatever is there (a number, a distribution or an expression), and
+`null` to unset a parameter and fall back to the type's default
+(`--scenario "nolock:brain_run.resource=null"`).
 
 ## Python API
 
@@ -241,6 +271,11 @@ The GitHub Actions importer normalizes step names across action versions
 runs as an arrival process (`triggers`), and `propose` turns a job's queue wait into a
 `Delay` spec (`<prefix>/<job>-wait`) and the arrival process into a `Source` spec.
 Spec names are slugs of the measured names; the original name stays in the description.
+`propose --save` writes into the library directory named by `PROXIM_LIBRARY` (default
+`~/.proxim/library`); set it to a project directory such as `examples/library` to ship
+measured specs with a model. Printed output summarizes empirical sample lists; `--full`
+prints them. A csv row whose `kind` column says `wait` is recorded as a wait, and a component
+with only waits becomes a `Delay` spec.
 When arrival records carry instants, `propose` also derives the 24-hour profile
 (`--tz-offset -5` for local hours) so the Source reproduces the day/night pattern.
 When no parametric family fits (the GitHub API reports whole seconds, so this is
@@ -248,12 +283,28 @@ common), the spec carries the measured samples as an empirical distribution.
 
 ## Validation loop
 
+From the command line, `proxim compare MODEL RUN.json` reports each matched metric's
+predicted and measured value with its relative error, and `proxim calibrate MODEL RUN.json
+--space path=low:high` searches those bounds for the values that reproduce the
+measurements. Metrics are matched by component name (a measured component `s` with
+durations maps onto `components.s.service.*`, with waits onto `components.s.wait.*`); when
+the names differ, name the mapping yourself: `--map components.brain_poll.wait.p50=brain-pickup:wait:p50`,
+that is `<metric path>=<measured component>:<duration|wait>:<stat>`. The Python form is the
+same tuple: `{"components.brain_poll.wait.p50": ("brain-pickup", "wait", "p50")}`.
+`proxim experiment` prints paired differences against the first scenario (mean difference,
+confidence interval, p-value), and the JSON form carries them under `comparisons`.
+
+
 `compare_to_measurements` reports per-metric error between a run and a measurement run.
 `calibrate` adjusts chosen parameters within bounds to minimize that error. `record_prediction`
 stores what the model predicts before you change the real system; `check_prediction` compares
 it with measurements taken afterwards. Predictions and experiments persist in SQLite.
 
 ## Design notes
+
+Every parameter of every component draws from its own random stream (seeded from the run
+seed, the component name and the parameter name), so changing one parameter in a scenario
+leaves every other draw identical: paired comparisons stay paired.
 
 - Deterministic: same model and seeds give identical results bit for bit (golden test).
   Each component draws from its own random stream, so changing one component never perturbs

@@ -3,6 +3,8 @@ type: Step
 description: Step 'test/Run the test suite' measured from github_actions
 params:
   duration: {dist: weibull, shape: 8.366718041675671, scale: 242.9406814585929}
+  failure: 0.0606
 tags: [github_actions, measured, step]
 provenance: {source: measurement, measurement_id: 23fef6ea320b, date: '2026-12-22',
-  author: rcronk, notes: 'fit weibull to 132 samples (ks=0.06831048928084371, p=0.545996732721624)'}
+  author: rcronk, notes: 'fit weibull to 132 samples (ks=0.06831048928084371, p=0.545996732721624);
+    failed 6.1% of recorded runs'}
