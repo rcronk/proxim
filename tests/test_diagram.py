@@ -224,7 +224,7 @@ def test_vis6_cli_diagram_formats(tmp_path, capsys):
     assert ">#1</text>" in (tmp_path / "from_json.svg").read_text()
     assert main(["diagram", model, "--animate"]) != 0
     assert "an animation needs a run" in capsys.readouterr().err
-    for ext, head in (("mmd", "%%{init"), ("d2", "direction: right"), ("excalidraw", "{"), ("drawio", "<mxfile")):
+    for ext, head in (("mmd", "---\ntitle:"), ("d2", "direction: right"), ("excalidraw", "{"), ("drawio", "<mxfile")):
         f = tmp_path / f"x.{ext}"
         assert main(["diagram", model, "--duration", "1 h", "--out", str(f)]) == 0
         assert f.read_text().startswith(head), ext
@@ -238,6 +238,25 @@ def test_vis6_cli_diagram_formats(tmp_path, capsys):
     assert "formats are svg, dot" in capsys.readouterr().err
     assert main(["diagram", model, "--duration", "1 h", "--animate", "--out", str(tmp_path / "x.d2")]) != 0
     assert ".html (interactive) or .svg" in capsys.readouterr().err
+    # checks happen before the run: no "ran ..." line on a bad window or replay length
+    assert main(["diagram", model, "--duration", "1 h", "--animate", "--window", "4 h:2 h", "--out", str(anim)]) != 0
+    err = capsys.readouterr().err
+    assert "must start before it ends" in err and "ran ci-pipeline" not in err
+    assert main(["diagram", model, "--duration", "1 h", "--animate", "--seconds", "0", "--out", str(anim)]) != 0
+    assert "positive number of seconds" in capsys.readouterr().err
+    assert main(["diagram", model, "--duration", "1 h", "--animate", "--seconds", "5 s", "--out", str(anim)]) == 0
+    assert "over 5 s of replay" in capsys.readouterr().err
+    # --animate alone means the HTML page; --out/--format disagreement is said
+    assert main(["diagram", model, "--duration", "1 h", "--animate"]) == 0
+    assert "<script>" in capsys.readouterr().out
+    assert main(["diagram", model, "--out", str(tmp_path / "c.mmd"), "--format", "d2"]) == 0
+    assert "--format wins" in capsys.readouterr().err
+    # a saved results JSON with a trace log animates
+    saved2 = tmp_path / "trace.json"
+    assert main(["run", model, "--duration", "1 h", "--save", str(saved2), "--log-level", "trace", "--format", "json"]) == 0
+    capsys.readouterr()
+    assert main(["diagram", str(saved2), "--animate", "--out", str(anim)]) == 0
+    assert anim.read_text().count("<animateTransform") > 10
 
 
 def test_vis6_mcp_diagram_and_animate(tmp_path):
@@ -261,22 +280,43 @@ def test_vis6_mcp_diagram_and_animate(tmp_path):
 def test_vis8_mermaid_carries_nodes_edges_colours_and_notes(ci, loop):
     m, r = ci
     text = to_mermaid(m, r)
-    assert text.startswith("%%{init") and "flowchart LR" in text
+    assert text.startswith("---\ntitle: \"ci-pipeline\"\n---") and "flowchart LR" in text
     for name in m.components:
         assert re.search(rf"^\s+{name}[\[(]", text, re.M), name
     assert text.count("-->") + text.count("-.->") == len(m.connections)
     assert "-.->" in text, "feedback edges are dotted"
     assert "classDef u3 fill:#e4572e" in text and re.search(r"class runners u[0-3]", text)
     assert "class runners top" in text, "the top bottleneck gets the red outline class"
-    assert "%% 1. " in text, "notes become comments"
+    assert 'notes_["Notes<br/>1. ' in text, "notes are a box of their own"
+    assert 'legend_["Legend<br/>job: ' in text and "red outline = busiest" in text
     assert "bottleneck #1" in text
+    assert "steps: checkout → restore_cache · lint → build" in text, "parallel steps are shown as such"
     static = to_mermaid(m)
     assert "class runners plain" in static and "util " not in static
     m2, r2 = loop
     t2 = to_mermaid(m2, r2)
     assert "subgraph" in t2 or "res_run_lock((" in t2
     assert "brain_run -.- res_run_lock" in t2, "resources link to their holders"
-    assert "#quot;" not in t2 or '"' not in t2.split("#quot;")[1][:1]
+    assert re.search(r"class res_run_lock u\d,res", t2), "resources are coloured by utilization too"
+
+
+def test_vis8_text_is_escaped_for_each_format():
+    import xml.etree.ElementTree as ET
+    from proxim.components.basic import Source, Server, Sink
+    m = Model('my "model" <test> & co')
+    m.add(Source("src", interarrival=2.0, kind="a<b&c", count=5))
+    m.add(Server("end", service_time=1.0))
+    m.add(Sink("steps"))
+    m.connect("src", "end")
+    m.connect("end", "steps")
+    mm = to_mermaid(m)
+    assert "a#lt;b#amp;c" in mm and "<b&c" not in mm
+    assert "n_end" in mm and "n_steps" in mm
+    root = ET.fromstring(to_drawio(m))
+    assert root.find("diagram").get("name") == 'my "model" <test> & co'
+    json.loads(to_excalidraw(m))
+    d2 = to_d2(m)
+    assert "n_end" in d2 and 'title: "my \\"model\\" <test> & co"' in d2
 
 
 def test_vis8_identifiers_avoid_keywords():
@@ -292,7 +332,7 @@ def test_vis8_d2_has_containers_edges_and_styles(ci, loop):
     assert text.count(" -> ") == len(m.connections)
     assert 'style.fill: "#' in text and "style.stroke-dash: 5" in text and "style.animated: true" in text
     assert "shape: oval" in text and "shape: page" in text
-    assert "notes: |md" in text
+    assert "notes_: |md" in text and "legend_: |md" in text
     m2, r2 = loop
     t2 = to_d2(m2, r2)
     assert "res_run_lock:" in t2 and "shape: hexagon" in t2 and "brain_run -- res_run_lock" in t2
@@ -329,6 +369,12 @@ def test_vis8_excalidraw_scene_is_valid_and_bound(ci):
     busiest = next(e for e in rects if e["strokeWidth"] == 3)
     assert busiest["backgroundColor"] in ("#9bd09b", "#f3d250", "#f6a04d", "#e4572e")
     assert any(e["strokeStyle"] == "dashed" for e in arrows), "feedback edges are dashed"
+    for a in arrows:                      # the box matches the points
+        xs = [p[0] for p in a["points"]]; ys = [p[1] for p in a["points"]]
+        assert abs(a["width"] - (max(xs) - min(xs))) < 0.2 and abs(a["height"] - (max(ys) - min(ys))) < 0.2
+    labels = [e for e in els if e["type"] == "text" and not e.get("containerId") and e["fontSize"] == 9]
+    assert all(e["width"] >= len(e["text"]) * 5 for e in labels), "label boxes fit their text"
+    assert any(e["text"].startswith("Legend") for e in els if e["type"] == "text")
     # positions come from the same layout as the SVG
     g = build_graph(m, r)
     layout(g)
@@ -353,7 +399,18 @@ def test_vis8_drawio_xml_is_valid_with_vertices_and_edges(ci, loop):
     assert any("dashed=1" in e.get("style") for e in edges) and any("flowAnimation=1" in e.get("style") for e in edges)
     runners = next(v for v in vertices if v.get("value", "").startswith("<b>runners"))
     assert "strokeWidth=3" in runners.get("style") and "fillColor=#" in runners.get("style")
-    assert "&lt;" not in ET.tostring(runners, encoding="unicode").replace("&amp;lt;", "") or True
+    # composites are containers whose children have relative geometry
+    from proxim.components.basic import Source, Server, Sink
+    from proxim.components.composite import Composite
+    inner = Composite("stage", components=[Server("a", service_time=1.0), Server("b", service_time=1.0)],
+                      connections=[{"from": "a", "to": "b"}], inputs={"in": "a.in"}, outputs={"out": "b.out"})
+    mm = Model("c")
+    mm.add(Source("src", interarrival=2.0, kind="x", count=5)); mm.add(inner); mm.add(Sink("snk"))
+    mm.connect("src", "stage"); mm.connect("stage", "snk")
+    rc = ET.fromstring(to_drawio(mm))
+    group = next(c for c in rc.iter("mxCell") if "container=1" in (c.get("style") or ""))
+    kids = [c for c in rc.iter("mxCell") if c.get("parent") == group.get("id")]
+    assert len(kids) == 2 and min(float(k.find("mxGeometry").get("x")) for k in kids) < 100
     m2, r2 = loop
     root2 = ET.fromstring(to_drawio(m2, r2))
     styles = [c.get("style") or "" for c in root2.findall(".//mxCell")]
@@ -378,6 +435,20 @@ def test_vis8_animated_svg_is_smil_without_script(ci):
     assert begins and max(begins) <= 10.0 + 1e-6
     assert '<animate attributeName="width"' in svg, "progress bar"
     assert "10 s replay" in svg
+    # slots are freed when items move on, so every position stays on the canvas
+    height = int(re.search(r'height="(\d+)"', svg).group(1))
+    ys = [float(v.split(",")[1]) for mobj in re.finditer(r'values="([^"]*)"', svg) for v in mobj.group(1).split(";") if "," in v]
+    assert max(ys) < height and min(ys) > 0
+    # the item cap stops the replay where the last animated item appears and says so
+    st3: dict = {}
+    svg3 = animated_svg(m, r, seconds=10, stats=st3, max_tokens=50)
+    assert st3["tokens"] == 50 and st3["tokens_total"] > 50 and st3["t1"] < stats["t1"]
+    assert st3["warnings"] and "first 50 of" in st3["warnings"][0]
+    assert "first 50 of" in svg3
+    with pytest.raises(Exception, match="positive number of seconds"):
+        animated_svg(m, r, seconds=-1)
+    with pytest.raises(Exception, match="start before it ends"):
+        animated_svg(m, r, window=(7200, 3600))
     # a window shrinks the replay to that interval and starts with items already in flight
     st2: dict = {}
     svg2 = animated_svg(m, r, seconds=5, window=(3600, 7200), stats=st2)
@@ -389,7 +460,7 @@ def test_vis8_mcp_diagram_text_formats_and_svg_animation(tmp_path):
     s = Session(store_path=tmp_path / "s.sqlite", limits=Limits(max_duration=1e6, max_replications=10))
     mid = s.import_model_file(str(EXAMPLES / "ci_pipeline.yaml"))["model_id"]
     rid = s.run(mid, duration="1 h")["result_id"]
-    for fmt, head in (("mermaid", "%%{init"), ("d2", "direction"), ("excalidraw", "{"), ("drawio", "<mxfile")):
+    for fmt, head in (("mermaid", "---\ntitle"), ("d2", "direction"), ("excalidraw", "{"), ("drawio", "<mxfile")):
         res = s.diagram(mid, rid, format=fmt)
         assert res["format"] == fmt and res["content"].startswith(head)
     with pytest.raises(Exception, match="format must be one of"):
@@ -399,3 +470,10 @@ def test_vis8_mcp_diagram_text_formats_and_svg_animation(tmp_path):
     assert res["format"] == "svg" and out.read_text().count("<animateTransform") > 10 and "<script" not in out.read_text()
     with pytest.raises(Exception, match="format must be html or svg"):
         s.animate(mid, duration="1 h", format="gif")
+    assert res["items_animated"] > 10 and res["seconds"] == 8
+    # max_events caps the replay, not the run
+    res2 = s.animate(mid, duration="3 h", format="svg", max_events=500)
+    assert res2["events"] > 500 and res2["truncated"] and res2["coverage_of_run"] < 0.9 and res2["warnings"]
+    with pytest.raises(Exception, match="positive number"):
+        s.animate(mid, duration="1 h", format="svg", seconds=0)
+    assert s.diagram(mid, format="mermaid")["omits"]

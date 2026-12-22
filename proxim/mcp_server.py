@@ -386,11 +386,15 @@ class Session:
             text = getattr(_dx, "to_" + format)(m, r, title=title)
         else:
             text = _dg.render_svg(m, r, title=title)
+        res = {"model_id": model_id, "result_id": result_id, "format": format}
+        if format in _dx.OMITS:
+            res["omits"] = _dx.OMITS[format]
         if out:
             Path(out).write_text(text, encoding="utf-8")
-            return {"model_id": model_id, "result_id": result_id, "format": format, "path": str(Path(out).resolve()),
-                    "bytes": len(text)}
-        return {"model_id": model_id, "result_id": result_id, "format": format, "content": text}
+            res.update({"path": str(Path(out).resolve()), "bytes": len(text)})
+        else:
+            res["content"] = text
+        return res
 
     @_guard
     def animate(self, model_id: str, duration: Any = None, seed: int = 0, warmup: Any = 0, items: int | None = None,
@@ -403,12 +407,20 @@ class Session:
         bar, for places that embed SVG but not HTML (no counters or scrubber). `out` writes the file (recommended:
         both embed every item's path, hundreds of KB) and returns its path; `window` [start, end] in seconds or
         unit strings replays one interval, opening with the items already in flight; max_events caps the rows used
-        (the first N in the window) and the response says how much of the run that covers."""
+        (the first N in the window) and the response says how much of the run that covers; the SVG animates at
+        most 3000 items and says when it stopped early."""
         from . import diagram as _dg, diagram_export as _dx
         if format not in ("html", "svg"):
             raise ToolError("format must be html or svg")
+        if format == "svg":
+            try:
+                seconds = _dx._check_seconds(seconds)
+            except _dg.AnimationError as e:
+                raise ToolError(str(e)) from None
+        if max_events < 1:
+            raise ToolError("max_events must be at least 1")
         m = self._model(model_id)
-        cfg = self._config(duration, warmup, items, max_events)
+        cfg = self._config(duration, warmup, items)          # max_events caps the replay, not the run
         r = m.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, max_events=cfg.max_events,
                   wall_time=cfg.wall_time, log_level="trace", log_max_rows=None)
         rid = self._id("r")
@@ -429,9 +441,15 @@ class Session:
         res = {"model_id": model_id, "result_id": rid, "format": format, "events": r.event_count, "rows_animated": stats["rows_animated"],
                "rows_in_window": stats["rows_in_window"], "interval": [stats["t0"], stats["t1"]],
                "coverage_of_run": round(stats["coverage"], 4), "truncated": stats["truncated"], "bytes": len(html_text)}
+        if format == "svg":
+            res["items_animated"] = stats["tokens"]
+            res["seconds"] = seconds
+        warnings = list(stats.get("warnings", []))
         if stats["truncated"]:
-            res["warnings"] = [f"only the first {stats['rows_animated']} events of the window are embedded "
-                               f"({stats['coverage']:.1%} of the run); pass a narrower window or a higher max_events"]
+            warnings.append(f"only the first {stats['rows_animated']} events of the window are embedded "
+                            f"({stats['coverage']:.1%} of the run); pass a narrower window or a higher max_events")
+        if warnings:
+            res["warnings"] = warnings
         if out:
             Path(out).write_text(html_text, encoding="utf-8")
             res["path"] = str(Path(out).resolve())

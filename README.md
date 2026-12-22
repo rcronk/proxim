@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 284 tests).
+and each is traced to a test (`uv run pytest`, 285 tests).
 
 ## Install
 
@@ -407,7 +407,7 @@ the whole run in three seconds) and scrub through time. `--window "1 h:3 h"` rep
 interval, opening with the items already in flight at its start, and `--max-events` caps
 the rows embedded (the first N in the window; the command says how much of the run that
 covers). A saved results JSON drives the animation only if it was saved from a run with
-`--log-level trace`. The MCP tools are `diagram` (svg, dot or a text format, optionally
+`--log-level trace` (the saved JSON then carries the event log). The MCP tools are `diagram` (svg, dot or a text format, optionally
 written to a file) and `animate` (runs the model with trace logging and writes the page, or
 with `format: svg` the SMIL animation).
 
@@ -418,16 +418,22 @@ notes, can be written as text that other tools render or edit: `--format mermaid
 `d2` for D2, which does its own layout and can animate the flowing edges; `excalidraw`
 for a hand-drawn-style scene you can open and edit at excalidraw.com; `drawio` for
 diagrams.net, whose edges carry its flow animation. Excalidraw and draw.io take proxim's
-layout positions, so the picture matches the SVG; Mermaid and D2 lay out themselves.
+layout positions, so the picture matches the SVG; Mermaid and D2 lay out themselves. Every
+format carries the title, a legend (item kinds and the utilization colours) and the numbered
+notes; the pipeline's step DAG becomes a line (levels joined by →, parallel steps by ·) and
+the distribution sketches and kind icons become words. Component names that are keywords in
+Mermaid or D2 (`end`, `steps`, `style`...) are prefixed `n_` in identifiers only.
 
 **An animation with no script.** `--animate --out ci.svg` writes an SVG whose items move
 by SMIL animation, so it plays wherever SVG embeds (most browsers, Markdown viewers that
 pass SVG through, some wikis), without HTML or JavaScript: every item appears where it is
 created, waits to the left of each component, sits inside it while served and vanishes
 when done, with a progress bar along the top. `--seconds` sets the replay length (default
-30 s); `--window` and `--max-events` work as for the HTML page. It cannot show live counters
-or a scrubber, and the file holds one `animateTransform` per item, so a long run makes a
-large file; use the HTML page for exploring, the SVG for embedding.
+30 s; units allowed); `--window` and `--max-events` work as for the HTML page. It cannot show
+live counters or a scrubber, and the file holds one `animateTransform` per item, so a long run
+makes a large file; at most 3000 items are animated, and past that the replay stops where the
+last animated item appears and the command says so (pick a `--window`). Items still in flight
+at the end stay on screen. Use the HTML page for exploring, the SVG for embedding.
 
 [examples/diagrams/](examples/diagrams/) holds the loop model and the CI model drawn from a
 run, and the packing line's structure.

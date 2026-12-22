@@ -20,7 +20,7 @@ from .model import Model
 from .optimize import optimize
 from .results import Results
 from .specs import default_library
-from .units import to_base
+from .units import format_quantity, to_base
 
 
 def _val(text: str) -> Any:
@@ -110,9 +110,54 @@ def cmd_run(a) -> int:
     return 0
 
 
+def _parse_window(text: str | None):
+    if not text:
+        return None
+    if ":" not in text:
+        raise ProximError("--window must be START:END, e.g. '1 h:3 h'")
+    lo, hi = text.split(":", 1)
+    try:
+        w = (float(to_base(lo, "time")), float(to_base(hi, "time")))
+    except Exception as e:
+        raise ProximError(f"--window: {e}") from None
+    if w[0] >= w[1]:
+        raise ProximError(f"--window must start before it ends (got {text!r})")
+    if w[0] < 0:
+        raise ProximError("--window cannot start before 0")
+    return w
+
+
 def cmd_diagram(a) -> int:
     """Draw a model: SVG, DOT, PNG, Mermaid, D2, Excalidraw or draw.io, or an animation (HTML or SMIL SVG)."""
     from . import diagram, diagram_export
+    out = a.out
+    ext = Path(out).suffix.lstrip(".").lower() if out else ""
+    ext_fmt = EXT_FORMATS.get(ext, ext) if ext else None
+    fmt = EXT_FORMATS.get(a.format, a.format) if a.format else None
+    if fmt and ext_fmt and ext_fmt in DIAGRAM_FORMATS and ext_fmt != fmt:
+        print(f"note: writing {fmt} into a .{ext} file (--format wins over the extension)", file=sys.stderr)
+    fmt = fmt or ext_fmt or ("html" if a.animate else "svg")
+    if fmt not in DIAGRAM_FORMATS:
+        raise ProximError(f"cannot write {fmt!r}: formats are {', '.join(DIAGRAM_FORMATS)} "
+                          f"(extensions .svg .dot .png .html .mmd .d2 .excalidraw .drawio; Graphviz makes PDF from --format dot)")
+    animate = a.animate or fmt == "html"
+    if animate and fmt not in ("html", "svg"):
+        raise ProximError(f"an animation is written as .html (interactive) or .svg (SMIL, no script), not {fmt}")
+    if not animate and (a.window or a.seconds is not None or a.max_events != 40_000):
+        print("note: --window, --seconds and --max-events only apply with --animate", file=sys.stderr)
+    window = _parse_window(a.window) if animate else None
+    if animate and a.max_events < 1:
+        raise ProximError("--max-events must be at least 1")
+    seconds = 30.0
+    if animate and fmt == "svg" and a.seconds is not None:
+        try:
+            seconds = float(to_base(a.seconds, "time"))
+        except Exception:
+            raise ProximError(f"--seconds must be a number of seconds (units allowed, e.g. '45 s'), not {a.seconds!r}") from None
+        try:
+            diagram_export._check_seconds(seconds)
+        except diagram.AnimationError as e:
+            raise ProximError(f"--seconds: {e}") from None
     if a.model.endswith(".json"):
         data = json.loads(Path(a.model).read_text(encoding="utf-8"))
         if not isinstance(data, dict) or "components" not in data or "model" not in data:
@@ -127,53 +172,39 @@ def cmd_diagram(a) -> int:
         if a.results:
             r = Results.from_dict(json.loads(Path(a.results).read_text(encoding="utf-8")))
         elif a.duration or a.items:
-            level = "trace" if a.animate else "off"
+            level = "trace" if animate else "off"
             r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level=level,
-                      log_max_rows=None if a.animate else 0)
+                      log_max_rows=None if animate else 0)
             print(f"ran {m.name}: duration {a.duration or '-'}, warmup {a.warmup or 0}, seed {a.seed}, "
                   f"{r.event_count} events", file=sys.stderr)
-    out = a.out
-    ext = Path(out).suffix.lstrip(".").lower() if out else ""
-    fmt = a.format or EXT_FORMATS.get(ext, ext) or "svg"
-    if fmt not in DIAGRAM_FORMATS:
-        raise ProximError(f"cannot write {fmt!r}: formats are {', '.join(DIAGRAM_FORMATS)} "
-                          f"(extensions .svg .dot .png .html .mmd .d2 .excalidraw .drawio; Graphviz makes PDF from --format dot)")
-    if a.animate or fmt == "html":
+    if animate:
         if r is None:
-            raise ProximError("an animation needs a run: give --duration (or --items), or a results JSON saved with --log-level trace")
-        window = None
-        if a.window:
-            if ":" not in a.window:
-                raise ProximError("--window must be START:END, e.g. '1 h:3 h'")
-            lo, hi = a.window.split(":", 1)
-            window = (float(to_base(lo, "time")), float(to_base(hi, "time")))
+            raise ProximError("an animation needs a run: give --duration (or --items), or a results JSON saved with "
+                              "`proxim run --log-level trace --save`")
         stats: dict = {}
         try:
             if fmt == "svg":
-                text = diagram_export.animated_svg(m, r, title=a.title, seconds=a.seconds, max_rows=a.max_events,
+                text = diagram_export.animated_svg(m, r, title=a.title, seconds=seconds, max_rows=a.max_events,
                                                    window=window, stats=stats)
-            elif fmt == "html":
-                text = diagram.animation_html(m, r, title=a.title, max_rows=a.max_events, window=window, stats=stats)
             else:
-                raise ProximError(f"an animation is written as .html (interactive) or .svg (SMIL, no script), not {fmt}")
+                text = diagram.animation_html(m, r, title=a.title, max_rows=a.max_events, window=window, stats=stats)
         except diagram.AnimationError as e:
             raise ProximError(str(e)) from None
         if stats.get("truncated"):
-            print(f"note: the page embeds the first {stats['rows_animated']} of {stats['rows_in_window']} events "
-                  f"({stats['coverage']:.1%} of the run, up to t = {stats['t1']:.6g} s); use --window to pick an interval "
-                  f"or raise --max-events", file=sys.stderr)
+            print(f"note: the file holds the first {stats['rows_animated']} of {stats['rows_in_window']} animation rows "
+                  f"(create/send/receive/complete/drop; {stats['coverage']:.1%} of the run, up to t = "
+                  f"{format_quantity(stats['t1'], 'time')}); use --window to pick an interval or raise --max-events",
+                  file=sys.stderr)
+        for w in stats.get("warnings", []):
+            print(f"note: {w}", file=sys.stderr)
         if fmt == "svg":
-            print(f"animated SVG: {stats['tokens']} items over {a.seconds:g} s of replay "
-                  f"(simulated {stats['t0']:.6g} s to {stats['t1']:.6g} s)", file=sys.stderr)
+            print(f"animated SVG: {stats['tokens']} items over {seconds:g} s of replay (simulated "
+                  f"{format_quantity(stats['t0'], 'time')} to {format_quantity(stats['t1'], 'time')})", file=sys.stderr)
     elif fmt == "dot":
         text = diagram.to_dot(m, r)
     elif fmt in diagram_export.FORMATS:
         text = getattr(diagram_export, "to_" + fmt)(m, r, title=a.title)
     elif fmt == "png":
-        text = None
-    else:
-        text = diagram.render_svg(m, r, title=a.title, max_columns=a.max_columns)
-    if fmt == "png":
         try:
             import cairosvg
         except ImportError:
@@ -183,16 +214,19 @@ def cmd_diagram(a) -> int:
         cairosvg.svg2png(bytestring=diagram.render_svg(m, r, title=a.title, max_columns=a.max_columns).encode(), write_to=out, output_width=a.width)
         print(f"wrote {out}", file=sys.stderr)
         return 0
+    else:
+        text = diagram.render_svg(m, r, title=a.title, max_columns=a.max_columns)
     if out:
         Path(out).write_text(text, encoding="utf-8")
-        print(f"wrote {out} ({len(text) // 1024} KB, {fmt})", file=sys.stderr)
+        size = f"{len(text) // 1024} KB" if len(text) >= 1024 else f"{len(text)} bytes"
+        print(f"wrote {out} ({size}, {fmt})", file=sys.stderr)
     else:
         print(text)
     return 0
 
 
 DIAGRAM_FORMATS = ("svg", "dot", "png", "html", "mermaid", "d2", "excalidraw", "drawio")
-EXT_FORMATS = {"mmd": "mermaid", "mermaid": "mermaid", "xml": "drawio"}
+EXT_FORMATS = {"mmd": "mermaid", "mermaid": "mermaid", "xml": "drawio", "json": "excalidraw"}
 
 
 def cmd_report(a) -> int:
@@ -594,11 +628,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--override", action="append", help="path=value (repeatable)")
     p.add_argument("--results", default=None, help="results JSON to color the diagram from (else --duration runs the model)")
     p.add_argument("--out", default=None, help="output file; the extension picks the format (.svg .dot .png .html .mmd .d2 .excalidraw .drawio)")
-    p.add_argument("--format", choices=list(DIAGRAM_FORMATS), default=None,
-                   help="svg/dot/png, html (animation), or text formats for other tools: mermaid, d2, excalidraw, drawio")
+    p.add_argument("--format", choices=list(DIAGRAM_FORMATS) + ["mmd"], default=None, metavar="FORMAT",
+                   help="svg, dot, png, html (animation), or text for other tools: mermaid (mmd), d2, excalidraw, drawio")
     p.add_argument("--animate", action="store_true",
                    help="replay the run's event log: an HTML page (default, interactive) or, with a .svg output, an SVG animated by SMIL with no script")
-    p.add_argument("--seconds", type=float, default=30.0, help="length of the SMIL SVG replay in real seconds")
+    p.add_argument("--seconds", default=None, help="length of the SMIL SVG replay in real seconds (default 30; units allowed)")
     p.add_argument("--window", default=None, metavar="START:END", help="animate only this simulated interval, e.g. '1 h:3 h'")
     p.add_argument("--max-events", type=int, default=40_000, help="event rows embedded in the animation (the first N in the window)")
     p.add_argument("--width", type=int, default=2000, help="PNG width in pixels")

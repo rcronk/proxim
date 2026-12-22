@@ -1,7 +1,10 @@
+---
+title: "ci-pipeline"
+---
 %%{init: {'flowchart': {'htmlLabels': true}}}%%
 flowchart LR
     commits(["commits  (Source)<br/>interarrival: exponential, mean 6 min<br/>size: lognormal 80 MB ±30 MB<br/>kinds: job"])
-    pipeline["pipeline  (Pipeline)<br/>steps: checkout → restore_cache → build → lint → test → upload → deploy<br/>kinds: step<br/>in 2108"]
+    pipeline["pipeline  (Pipeline)<br/>steps: checkout → restore_cache · lint → build<br/>  → test · upload → deploy<br/>kinds: step<br/>in 2108"]
     dispatch["dispatch  (Delay)<br/>spec ci/dispatch-delay<br/>delay: lognormal 15 s ±10 s<br/>in 1848"]
     route["route  (FanOut)<br/>policy: by_attr<br/>attr: runner<br/>default: runners<br/>in 1846"]
     runners["runners  (Server)<br/>spec ci/github-hosted-2core<br/>capacity: 4<br/>util 73% · wait p95 4.154 min · in 1584 · bottleneck #1"]
@@ -15,13 +18,16 @@ flowchart LR
     runners -.->|"from runners · → done · 1581 items"| pipeline
     deployer -.->|"from deployer · → done · 262 items"| pipeline
     pipeline -->|"262 items"| done
+    legend_["Legend<br/>job: circle #0072B2<br/>step: square #E69F00<br/>fill: green #lt;50% · yellow #lt;80% · orange #lt;95% · red ≥95% utilization; red outline = busiest"]
+    notes_["Notes<br/>1. runners: busiest component: utilization 73%, queue mean 1.0, wait p95 4.154 min<br/>2. pipeline: most common critical path: checkout → restore_cache → build → test → deploy<br/>3. done: 262 job: latency mean 21.91 min, p95 32.52 min"]
     classDef u0 fill:#9bd09b,stroke:#1f2d3d
     classDef u1 fill:#f3d250,stroke:#1f2d3d
     classDef u2 fill:#f6a04d,stroke:#1f2d3d
     classDef u3 fill:#e4572e,stroke:#1f2d3d,color:#fff
     classDef plain fill:#f3f6f9,stroke:#1f2d3d
     classDef top stroke:#c0392b,stroke-width:3px
-    classDef res fill:#fbf7ee,stroke:#8a6d3b,stroke-dasharray:4 3
+    classDef res stroke:#8a6d3b,stroke-dasharray:4 3
+    classDef aside fill:#ffffff,stroke:#b9c4cf,text-align:left
     class commits plain
     class pipeline plain
     class dispatch plain
@@ -30,7 +36,5 @@ flowchart LR
     class runners top
     class deployer u0
     class done plain
-
-%% 1. runners: busiest component: utilization 73%, queue mean 1.0, wait p95 4.154 min
-%% 2. pipeline: most common critical path: checkout → restore_cache → build → test → deploy
-%% 3. done: 262 job: latency mean 21.91 min, p95 32.52 min
+    class legend_ aside
+    class notes_ aside

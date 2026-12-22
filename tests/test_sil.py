@@ -451,7 +451,10 @@ def test_round_report_has_a_real_code_section_and_wall_clock_warning():
     r = line_model(command=worker("--mode", "sleep", "--sleep", 0.0)).run(duration=100, seed=1)
     text = analysis.report(r)
     assert "## Real code in the loop" in text and "| step |" in text and "6 wall" in text
-    assert any(w["kind"] == "wall_clock_timing" for w in analysis.warnings(r))
+    # the warning fires when wall-clock service times are under 10 ms; on a loaded machine process spawn
+    # alone can exceed that, so test the rule against what was measured rather than assume the machine is idle
+    measured = r.components["step"]["service"]["mean"]
+    assert any(w["kind"] == "wall_clock_timing" for w in analysis.warnings(r)) == (measured < 0.01)
     ok = line_model(command=worker("--mode", "double", "--duration", 2)).run(duration=100, seed=1)
     assert not any(w["kind"] == "wall_clock_timing" for w in analysis.warnings(ok))
     assert "6 reported" in analysis.report(ok)

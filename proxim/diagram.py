@@ -961,6 +961,14 @@ def animation_events(model: Model, results: Results, max_rows: int = 40_000, win
                      graph: Graph | None = None) -> dict[str, Any]:
     """The event rows an animation replays, plus the state at the window start and coverage facts."""
     rows = results.event_log.rows() if results.event_log is not None else []
+    if window is not None:
+        if window[0] >= window[1]:
+            raise AnimationError(f"the window must start before it ends (got {format_quantity(window[0], 'time')} "
+                                 f"to {format_quantity(window[1], 'time')})")
+        if window[0] < 0:
+            raise AnimationError("the window cannot start before t = 0")
+    if max_rows is not None and max_rows < 1:
+        raise AnimationError("the event cap must be at least 1")
     g = graph or build_graph(model, results)
     names = set(g.nodes)
     if not any(r.get("kind") == "receive" for r in rows):

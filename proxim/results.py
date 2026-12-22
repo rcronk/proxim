@@ -53,6 +53,8 @@ class Results:
         }
         if include_model:
             d["model_dict"] = self.model_dict
+            if self.event_log is not None and self.event_log.rows():
+                d["event_log"] = {"level": self.event_log.level, "rows": self.event_log.rows()}
         if compact:
             d["components"] = prune(d["components"], {"items", "jobs", "series"})
             d["wip"] = prune(d["wip"], {"series"})
@@ -96,7 +98,12 @@ class Results:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Results":
-        return cls(model=d["model"], model_dict=d.get("model_dict"), duration=d.get("duration"), warmup=d.get("warmup", 0),
+        log = None
+        if isinstance(d.get("event_log"), dict) and d["event_log"].get("rows"):
+            from .engine.core import EventLog
+            log = EventLog(level=d["event_log"].get("level", "trace"), max_rows=None)
+            log._rows = list(d["event_log"]["rows"])
+        return cls(event_log=log, model=d["model"], model_dict=d.get("model_dict"), duration=d.get("duration"), warmup=d.get("warmup", 0),
                    seed=d.get("seed", 0), stop_reason=d.get("stop_reason", ""), event_count=d.get("event_count", 0),
                    wall_seconds=d.get("wall_seconds", 0.0), end_time=d.get("end_time", 0.0),
                    measured_time=d.get("measured_time", 0.0), components=d.get("components", {}),

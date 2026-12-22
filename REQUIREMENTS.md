@@ -532,7 +532,7 @@ reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round
 | VIS-5 animation | Done: `animation_html` replays create/send/receive/complete/fail/drop rows from a trace-level log; Source `create` rows now carry `item_kind` (golden digest updated deliberately). Not yet watched in a browser by the author: the script passes `node --check` and the DOM logic is exercised only by structure tests. |
 | VIS-6 CLI and MCP | Done: `proxim diagram` (svg/dot/png/html, `--results`, `--animate`, `--window`), MCP `diagram` and `animate`. |
 | VIS-7 PNG, wrapping, live view | PNG done through the `png` extra; long chains fold into rows (`--max-columns`); live view not started. |
-| VIS-8 text exports, SMIL SVG | Done: `proxim/diagram_export.py` builds Mermaid, D2, Excalidraw and draw.io from the same `build_graph`/`layout`; `animated_svg` replays `animation_events` as per-item `animateTransform` tracks (positions computed in Python). Mermaid output checked against the Mermaid 11 parser; Excalidraw/draw.io checked as JSON/XML and by element bindings; D2 checked by syntax only (no renderer available in this environment). Keywords of either language are suffixed in identifiers. |
+| VIS-8 text exports, SMIL SVG | Done (after a cold-drive round, below): `proxim/diagram_export.py` builds Mermaid, D2, Excalidraw and draw.io from the same `build_graph`/`layout`; `animated_svg` replays `animation_events` as per-item `animateTransform` tracks (positions computed in Python). Mermaid output checked against the Mermaid 11 parser; Excalidraw/draw.io checked as JSON/XML and by element bindings; D2 checked by syntax only (no renderer available in this environment). Keywords of either language are suffixed in identifiers. |
 
 ### Changes from the cold-drive agent round on diagrams (2026-12-22)
 
@@ -563,6 +563,47 @@ animation data and script, and drove the MCP tools; it reported 28 points. Fixed
 
 Not changed: `4 KiB` prints as `4.096 KB` (decimal units throughout); PNG stays CLI-only; the
 exposed-port mapping of a Composite is not drawn.
+
+
+### Changes from the cold-drive agent round on the diagram exports (2026-12-22)
+
+A fresh agent drove the Mermaid/D2/Excalidraw/draw.io exports and the SMIL SVG from the
+docs alone. Everything it reported was fixed and tested:
+
+1. `proxim run --save` never carried the event log, so "animate from a saved results JSON"
+   could not work; the JSON now holds `event_log` (level and rows) when the log has rows,
+   and `Results.from_dict` rebuilds it.
+2. The SMIL SVG never freed a waiting/in-service slot, so tokens marched off the canvas
+   on long runs (80% of positions below the picture at 24 h); slots are now allocated
+   and freed per token.
+3. MCP `animate` passed `max_events` to the run as its event limit and then reported
+   full coverage; it now caps only the replay, and the response says what was cut.
+4. The 3000-item cap was silent; the replay now stops where the last animated item
+   appears, the picture says "first N of M items", and CLI/MCP warn.
+5. draw.io: the diagram name was not escaped (malformed XML for `<`/`&` in a title).
+6. Replay length: 0, negative, nan, inf were accepted; now rejected before the run, and
+   `--seconds` takes units like every other time flag.
+7. Mermaid labels are escaped with Mermaid's entity codes (`#lt;` ...) since htmlLabels
+   is on; D2 notes blocks are HTML-escaped.
+8. The text formats dropped things the SVG shows: pipelines now show their DAG as
+   levels (parallel steps joined by ·, not a false sequence), resources carry their
+   bottleneck rank and utilization colour in every format, each format has a legend
+   (kinds, utilization bands) and a Notes box (Mermaid had notes only as comments),
+   Mermaid gets a frontmatter title.
+9. Excalidraw: arrow boxes match their points, labels are sized to their text and
+   feedback labels sit on the loop.
+10. `--animate` with neither `--out` nor `--format` now means the HTML page, as documented.
+11. Windows are validated (start before end, not negative) and `--max-events 0` is
+    rejected, all before the simulation runs; the truncation note names the row kinds
+    it counts and uses time units.
+12. Format, window and replay-length errors come before the run, not after it.
+13. `--out x.mmd --format d2` says that the flag wins; sizes under 1 KB print in bytes;
+    `mmd` is a format alias; `.json` writes Excalidraw.
+14. Items still in flight at the end of the replay stay visible.
+15. draw.io composites are containers with children in relative coordinates, so moving
+    the group moves its parts; edges carry flowAnimation on bare models too.
+16. MCP responses add `items_animated`, `seconds`, `warnings`, and `omits` (what a text
+    format cannot carry from the SVG).
 
 ### Software-in-the-loop (2026-12-22, use case stated in full)
 
