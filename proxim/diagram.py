@@ -687,6 +687,8 @@ def to_dot(model: Model, results: Results | dict | None = None) -> str:
 # ---------------------------------------------------------------------------
 
 ANIM_KINDS = ("create", "receive", "send", "complete", "fail", "drop", "release", "tick", "down", "up")
+# components that take items in and do not send the same item on: the token ends there
+ABSORBING_TYPES = ("Pipeline", "Batch", "Join", "Unbatch", "Sink")
 
 
 def animation_html(model: Model, results: Results, title: str | None = None, max_rows: int = 40_000,
@@ -717,6 +719,14 @@ def animation_html(model: Model, results: Results, title: str | None = None, max
                          "(CLI: --log-level trace) so the animation has items to move")
     g = build_graph(model, results, title)
     layout(g)
+    # an item's last event, when it is a receive at an absorbing component, is where its token ends
+    last: dict[Any, int] = {}
+    for i, e in enumerate(events):
+        if e["i"] is not None:
+            last[e["i"]] = i
+    for i, e in enumerate(events):
+        if e["k"] == "receive" and last.get(e["i"]) == i and e["c"] in g.nodes and g.nodes[e["c"]].type in ABSORBING_TYPES:
+            e["end"] = 1
     svg = render_svg(model, results, title, graph=g, for_animation=True)
     nodes = {n.name: {"x": n.x, "y": n.y, "w": n.w, "h": n.h, "type": n.type,
                       "cap": (n.stats.get("capacity") if isinstance(n.stats.get("capacity"), (int, float)) else None)}
@@ -759,6 +769,7 @@ const qText = {}; svg.querySelectorAll('.anim-q').forEach(e => qText[e.dataset.q
 const nodeRect = {}; svg.querySelectorAll('g[data-node]').forEach(gq => nodeRect[gq.dataset.node] = gq.querySelector('rect'));
 const baseFill = {}; for (const k in nodeRect) baseFill[k] = nodeRect[k].getAttribute('fill');
 let items = {};            // id -> {kind, el, node, state}
+const kindOf = {};         // id -> kind, kept when a token leaves and comes back (unbatched members)
 let waiting = {}, busy = {};
 let idx = 0, t = D.t0, playing = false, last = null;
 const speedEl = document.getElementById('speed'), speedV = document.getElementById('speedv');
@@ -791,14 +802,15 @@ function relayout(){
     if (qText[node]) qText[node].textContent = (w || b) ? (w + ' · ' + b) : '';
     const r = nodeRect[node]; if (r){ const cap = nodes[node].cap || 1; const load = Math.min(1, b / cap);
       r.setAttribute('fill-opacity', (0.35 + 0.65 * load).toFixed(2)); } } }
-function ensure(ev){ let it = items[ev.i]; if (!it){ it = {kind: ev.kind || 'item', el: null, node: null, state: 'none'};
+function ensure(ev){ let it = items[ev.i]; if (!it){ it = {kind: ev.kind || kindOf[ev.i] || 'item', el: null, node: null, state: 'none'};
     it.el = shape(it.kind, 0, 0); layer.appendChild(it.el); items[ev.i] = it; } return it; }
 function apply(ev){
   if (ev.i === null || ev.i === undefined){ return; }
   const it = ensure(ev);
-  if (ev.k === 'create'){ if (ev.kind) { it.kind = ev.kind; const el = shape(it.kind, 0, 0); layer.replaceChild(el, it.el); it.el = el; } it.node = ev.c; it.state = 'busy'; }
+  if (ev.k === 'create'){ if (ev.kind) { it.kind = ev.kind; kindOf[ev.i] = ev.kind; const el = shape(it.kind, 0, 0); layer.replaceChild(el, it.el); it.el = el; } it.node = ev.c; it.state = 'busy'; }
   else if (ev.k === 'send'){ it.node = ev.to; it.state = 'wait'; }
-  else if (ev.k === 'receive'){ it.node = ev.c; it.state = 'busy'; }
+  else if (ev.k === 'receive'){ if (ev.end){ layer.removeChild(it.el); delete items[ev.i]; }
+    else { it.node = ev.c; const ty = (nodes[ev.c] || {}).type; it.state = (ty === 'Batch' || ty === 'Join') ? 'wait' : 'busy'; } }
   else if (ev.k === 'release'){ it.node = ev.c; it.state = 'busy'; }
   else if (ev.k === 'fail'){ it.el.setAttribute('stroke', '#c0392b'); it.el.setAttribute('stroke-width', '2'); }
   else if (ev.k === 'complete' || ev.k === 'drop'){ layer.removeChild(it.el); delete items[ev.i]; }
