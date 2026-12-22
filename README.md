@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 206 tests).
+and each is traced to a test (`uv run pytest`, 211 tests).
 
 ## Install
 
@@ -236,13 +236,13 @@ uv run proxim-mcp            # stdio; or: uv run proxim mcp -- --max-duration 1e
 
 Claude Code: `claude mcp add proxim -- uv --directory /path/to/proxim run proxim-mcp`.
 
-Tools (36): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
+Tools (37): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
 `import_model`, `export_model`, `describe_model`, `add_component`, `remove_component`,
 `add_resource`, `connect`, `set_parameter`, `validate_model`, `run`, `get_results`,
 `get_metric`, `list_metrics`, `analyze_bottlenecks`, `critical_path`, `explain`,
 `run_experiment`, `compare_scenarios`, `sweep`, `sensitivity`, `optimize`,
 `import_measurements`, `propose_specs`, `validate_against_measurements`, `calibrate`,
-`record_prediction`, `check_prediction`, `list_predictions`, `save_session`, `load_session`,
+`calibration_history`, `record_prediction`, `check_prediction`, `list_predictions`, `save_session`, `load_session`,
 `status`. Every call is bounded (simulated duration, events, replications, trials, wall time)
 so an agent cannot start an unbounded run. Results are referenced by id and sessions can be
 saved and reloaded.
@@ -301,6 +301,14 @@ that is `<metric path>=<measured component>:<duration|wait>:<stat>`. The Python 
 same tuple: `{"components.brain_poll.wait.p50": ("brain-pickup", "wait", "p50")}`.
 `proxim experiment` prints paired differences against the first scenario (mean difference,
 confidence interval, p-value), and the JSON form carries them under `comparisons`.
+
+Calibrations accumulate: `proxim calibrate ... --store calib.sqlite --label "week 12"`
+records, for every calibrated parameter, the resolved value after calibration and the spec
+the component was built from. `proxim history calib.sqlite [--spec NAME | --path PATH]`
+lists them oldest first and shows the drift per spec and parameter (first versus last
+calibrated mean), so a spec whose real behaviour has moved stands out before the model
+is trusted again (VAL-4). The MCP `calibrate` tool records every calibration the same way
+and `calibration_history` reads them back.
 
 
 `compare_to_measurements` reports per-metric error between a run and a measurement run.

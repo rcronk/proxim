@@ -23,7 +23,8 @@ from .optimize import optimize as _optimize
 from .results import Results
 from .specs import Spec, SpecError, default_library
 from .units import to_base, UnitError
-from .validation import compare_to_measurements, calibrate as _calibrate, record_prediction as _record, check_prediction as _check
+from .validation import (compare_to_measurements, calibrate as _calibrate, record_prediction as _record,
+                         check_prediction as _check, calibration_history as _history)
 
 
 class ToolError(ProximError, ValueError):
@@ -249,9 +250,11 @@ class Session:
 
     @_guard
     def analyze_bottlenecks(self, result_id: str) -> dict:
-        """Components and resources ranked by utilization with queue and wait evidence."""
+        """Components and resources ranked by utilization with queue and wait evidence, stability flags and
+        the latency breakdown per item kind (which stages the end-to-end latency is spent in)."""
         r = self._results(result_id)
-        return {"result_id": result_id, "bottlenecks": analysis.bottlenecks(r), "stability": analysis.stability(r)}
+        return {"result_id": result_id, "bottlenecks": analysis.bottlenecks(r), "stability": analysis.stability(r),
+                "latency_breakdown": analysis.latency_breakdown(r)}
 
     @_guard
     def critical_path(self, result_id: str) -> dict:
@@ -278,8 +281,10 @@ class Session:
         self.experiments[eid] = exp
         self.store.save_experiment(exp, m, label=eid)
         metrics = metrics or self._default_metrics(exp)
-        return {"experiment_id": eid, "model_id": model_id, "scenarios": list(exp.scenarios),
-                "table": {met: exp.table(met) for met in metrics}}
+        comps = {met: exp.comparisons(met) for met in metrics} if len(exp.scenarios) > 1 else {}
+        return {"experiment_id": eid, "model_id": model_id, "scenarios": list(exp.scenarios), "base": next(iter(exp.scenarios)),
+                "table": {met: exp.table(met) for met in metrics},
+                "comparisons": {met: c for met, c in comps.items() if c}}
 
     @staticmethod
     def _default_metrics(exp: ExperimentResults) -> list[str]:
@@ -388,19 +393,30 @@ class Session:
     @_guard
     def calibrate(self, model_id: str, measurement_id: str, space: dict, duration: Any = None, warmup: Any = 0,
                   items: int | None = None, trials: int = 20, replications: int = 1, method: str = "random",
-                  metrics: list[str] | None = None, parallel: bool = True, seed: int = 0) -> dict:
-        """Tune parameters within bounds so the model reproduces the measurements; returns a calibrated model_id."""
+                  metrics: list[str] | None = None, parallel: bool = True, seed: int = 0,
+                  metric_map: dict | None = None, label: str = "") -> dict:
+        """Tune parameters within bounds so the model reproduces the measurements; returns a calibrated model_id.
+        metric_map maps a simulated metric path to [measured component, "duration"|"wait", stat]; without it the
+        metrics are matched by component name. Every calibration is recorded for calibration_history."""
         m = self._model(model_id)
         if trials < 1 or trials > self.limits.max_trials:
             raise ToolError(f"trials must be between 1 and {self.limits.max_trials}")
         cfg = self._config(duration, warmup, items)
+        mm = {k: tuple(v) for k, v in metric_map.items()} if metric_map else None
         res = _calibrate(m, self._measurement(measurement_id), space, cfg, trials, replications, method, seed, parallel,
-                         metrics=metrics)
+                         metrics=metrics, metric_map=mm, store=self.store, label=label)
+        res.pop("trials", None)
         if res.get("model"):
             new_id = self._id("m")
             self.models[new_id] = Model.from_dict(res["model"])
             res["model_id"] = new_id
         return res
+
+    @_guard
+    def calibration_history(self, spec: str | None = None, path: str | None = None, component: str | None = None,
+                            model: str | None = None) -> dict:
+        """Calibrations recorded so far, oldest first, with drift per spec and parameter (first vs last mean)."""
+        return _history(self.store, spec=spec, path=path, component=component, model=model)
 
     @_guard
     def record_prediction(self, name: str, model_id: str, result_id: str, metrics: list[str], notes: str = "") -> dict:
@@ -461,7 +477,7 @@ TOOL_METHODS = [
     "describe_model", "add_component", "remove_component", "add_resource", "connect", "set_parameter", "validate_model",
     "run", "get_results", "get_metric", "list_metrics", "analyze_bottlenecks", "critical_path", "explain",
     "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "import_measurements", "propose_specs",
-    "validate_against_measurements", "calibrate", "record_prediction", "check_prediction", "list_predictions",
+    "validate_against_measurements", "calibrate", "calibration_history", "record_prediction", "check_prediction", "list_predictions",
     "save_session", "load_session", "status",
 ]
 

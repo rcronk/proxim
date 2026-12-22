@@ -262,8 +262,12 @@ def cmd_calibrate(a) -> int:
     m = Model.load(a.model)
     run = MeasurementRun.load(a.run)
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
+    store = ResultsStore(a.store) if a.store else None
     res = calibrate(m, run, _parse_space(a.space), cfg, trials=a.trials, replications=a.replications, method=a.method,
-                    seed=a.seed, metrics=a.metric, metric_map=_parse_metric_map(a.map), parallel=not a.no_parallel)
+                    seed=a.seed, metrics=a.metric, metric_map=_parse_metric_map(a.map), parallel=not a.no_parallel,
+                    store=store, label=a.label or "")
+    if store is not None and res.get("calibration_id"):
+        print(f"saved calibration {res['calibration_id']} to {a.store}", file=sys.stderr)
     if a.format == "json":
         res.pop("trials", None) if not a.full else None
         _emit(res, "json")
@@ -277,7 +281,32 @@ def cmd_calibrate(a) -> int:
             for path, row in (cmp.get("metrics") or {}).items()]
     if rows:
         print("\n" + analysis._table(["metric", "predicted", "measured", "rel error"], rows))
-        print(f"\nscore after calibration (mean abs relative error): {cmp.get('score'):.3f}")
+        score = cmp.get("score")
+        print(f"\nscore after calibration (mean abs relative error): {score:.3f}" if score is not None
+              else "\nscore after calibration: none of the mapped metrics had a measured value")
+    return 0
+
+
+def cmd_history(a) -> int:
+    from .validation import calibration_history
+    h = calibration_history(ResultsStore(a.store), spec=a.spec, path=a.path, component=a.component, model=a.model)
+    if a.format == "json":
+        _emit(h, "json")
+        return 0
+    print(f"# Calibration history: {a.store}\n")
+    if not h["entries"]:
+        print("no calibrations recorded" + (f" for {a.spec}" if a.spec else ""))
+        return 0
+    rows = [[e["created"], e["label"] or "-", e["spec"] or "-", e["path"], _f(e["value"].get("mean")) if e["value"].get("mean") is not None else "-",
+             json.dumps(e["override"]), f"{e['score']:.3f}" if e["score"] is not None else "-", e["measurement_id"]]
+            for e in h["entries"]]
+    print(analysis._table(["when", "label", "spec", "path", "mean", "override", "score", "measurement"], rows))
+    drift = [[k, p, str(g["n"]), _f(g["first"]["mean"]) if g["first"]["mean"] is not None else "-",
+              _f(g["last"]["mean"]) if g["last"]["mean"] is not None else "-",
+              f"{g['relative_change']:+.1%}" if g.get("relative_change") is not None else "-"]
+             for k, params in h["drift"].items() for p, g in params.items()]
+    print("\n## Drift (first to last calibration)\n")
+    print(analysis._table(["spec or component", "parameter", "n", "first mean", "last mean", "change"], drift))
     return 0
 
 
@@ -420,7 +449,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.add_argument("--full", action="store_true", help="include every trial in JSON output")
     p.add_argument("--no-parallel", action="store_true")
+    p.add_argument("--store", default=None, help="SQLite file to record the calibration in (VAL-4)")
+    p.add_argument("--label", default=None, help="label for this calibration in the history")
     p.set_defaults(fn=cmd_calibrate)
+
+    p = sub.add_parser("history", help="calibration history per spec and parameter, with drift (VAL-4)")
+    p.add_argument("store", help="SQLite file written by `proxim calibrate --store`")
+    p.add_argument("--spec", default=None)
+    p.add_argument("--path", default=None)
+    p.add_argument("--component", default=None)
+    p.add_argument("--model", default=None)
+    p.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    p.set_defaults(fn=cmd_history)
 
     p = sub.add_parser("specs", help="browse the spec library")
     p.add_argument("action", choices=["list", "show", "search"])

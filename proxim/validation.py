@@ -91,13 +91,27 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
             "note": "score is the mean absolute relative error over the compared metrics (lower is better)"}
 
 
+def _explain_missing(summary: dict, path: str, comp: str, field: str, stat: str) -> str:
+    s = summary.get(comp)
+    if s is None:
+        known = ", ".join(sorted(summary)) or "none"
+        return f"{path}: measured component {comp!r} not in the run (components: {known})"
+    have = [f for f in ("duration", "wait") if (s.get(f) or {}).get("count")]
+    return f"{path}: {comp!r} has no {field} {stat} (recorded fields: {', '.join(have) or 'none'})"
+
+
 def calibration_objective(run: MeasurementRun, metric_map: dict[str, tuple]):
     summary = run.summary()
     targets = {}
+    missing = []
     for path, (comp, field, stat) in metric_map.items():
         v, _ = _measured_value(summary, comp, field, stat)
         if v is not None:
             targets[path] = v
+        else:
+            missing.append((path, comp, field, stat))
+    if missing and not targets:
+        raise ValueError("no measured value for any calibration target: " + "; ".join(_explain_missing(summary, *m) for m in missing))
 
     def f(m: dict[str, float]) -> float:
         errs = []
@@ -110,8 +124,12 @@ def calibration_objective(run: MeasurementRun, metric_map: dict[str, tuple]):
 
 def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig | dict, trials: int = 20,
               replications: int = 1, method: str = "random", seed: int = 0, parallel: bool = True, workers: int | None = None,
-              metrics: list[str] | None = None, metric_map: dict[str, tuple] | None = None) -> dict[str, Any]:
-    """Adjust parameters within bounds so the model reproduces the measurements (VAL-2)."""
+              metrics: list[str] | None = None, metric_map: dict[str, tuple] | None = None,
+              store: "ResultsStore | None" = None, label: str = "") -> dict[str, Any]:
+    """Adjust parameters within bounds so the model reproduces the measurements (VAL-2).
+
+    With `store`, the calibrated values are recorded per parameter and per originating spec
+    (VAL-4), so `calibration_history` can show how a spec's values drift over time."""
     cfg = RunConfig.from_dict(config)
     if metric_map is None:
         probe = model.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, log_level="off",
@@ -131,7 +149,87 @@ def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig 
         check = Model.from_dict(res["model"]).run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items,
                                                   log_level="off", log_max_rows=0)
         res["comparison"] = compare_to_measurements(check, run, metric_map)
+        res["calibrated_params"] = calibrated_params(Model.from_dict(res["model"]), res["best"]["overrides"])
+        if store is not None:
+            res["calibration_id"] = store.save_calibration(
+                model.name, run.id, res["comparison"].get("score"), res["metric_map"], res["best"]["overrides"],
+                res["calibrated_params"], res["model"], label)
     return res
+
+
+def _component_at(model: Model, parts: list[str]):
+    comp = model.components.get(parts[0])
+    for name in parts[1:]:
+        children = getattr(comp, "children", None)
+        comp = children.get(name) if isinstance(children, dict) else None
+        if comp is None:
+            break
+    return comp
+
+
+def _value_summary(v: Any) -> tuple[Any, float | None]:
+    """A JSON-friendly view of a resolved parameter and its mean, when it has one."""
+    if hasattr(v, "to_spec"):
+        try:
+            mean = float(v.mean())
+        except Exception:
+            mean = None
+        return v.to_spec(), mean
+    if isinstance(v, bool) or v is None:
+        return v, None
+    if isinstance(v, (int, float)):
+        return v, float(v)
+    return (v if isinstance(v, (str, list, dict)) else str(v)), None
+
+
+def calibrated_params(model: Model, overrides: dict[str, Any]) -> list[dict[str, Any]]:
+    """For each overridden path: the component, the spec it came from (if any), the resolved
+    value after calibration and its mean. Resource overrides are reported without a spec."""
+    out = []
+    for path, override in (overrides or {}).items():
+        parts = path.split(".")
+        entry: dict[str, Any] = {"path": path, "override": override, "component": None, "spec": None, "param": parts[-1],
+                                 "value": None, "mean": None}
+        if parts[0] == "resources" and len(parts) == 3:
+            entry["component"] = f"resources.{parts[1]}"
+            v = (model.resources.get(parts[1]) or {}).get(parts[2])
+            entry["value"], entry["mean"] = _value_summary(v)
+        else:
+            comp = _component_at(model, parts[:-1])
+            if comp is not None:
+                entry["component"] = ".".join(parts[:-1])
+                entry["spec"] = getattr(comp, "spec_name", None)
+                entry["value"], entry["mean"] = _value_summary(comp.values.get(parts[-1]))
+        out.append(entry)
+    return out
+
+
+def calibration_history(store: "ResultsStore", spec: str | None = None, path: str | None = None,
+                        component: str | None = None, model: str | None = None) -> dict[str, Any]:
+    """Calibrations recorded in `store`, oldest first, with drift per spec and parameter (VAL-4).
+
+    Drift compares the first and last calibrated mean of every (spec or component, parameter)
+    pair, so a spec whose measured behaviour has moved stands out."""
+    entries = store.list_calibrations(spec=spec, path=path, component=component, model=model)
+    for e in entries:
+        value = e.get("value")
+        e["value"] = {"spec": value, "mean": e.get("mean")} if isinstance(value, dict) else {"value": value, "mean": e.get("mean")}
+        e.pop("mean", None)
+    drift: dict[str, dict[str, dict[str, Any]]] = {}
+    for e in entries:
+        key = e.get("spec") or e.get("component") or e["path"]
+        group = drift.setdefault(key, {}).setdefault(e["param"], {"n": 0, "first": None, "last": None})
+        point = {"created": e["created"], "label": e["label"], "mean": e["value"].get("mean"), "calibration_id": e["calibration_id"]}
+        group["n"] += 1
+        if group["first"] is None:
+            group["first"] = point
+        group["last"] = point
+    for key, params in drift.items():
+        for p, g in params.items():
+            a, b = g["first"]["mean"], g["last"]["mean"]
+            g["relative_change"] = (b / a - 1.0) if a not in (None, 0) and b is not None else None
+            g["absolute_change"] = (b - a) if a is not None and b is not None else None
+    return {"entries": entries, "drift": drift, "filters": {"spec": spec, "path": path, "component": component, "model": model}}
 
 
 def record_prediction(store: ResultsStore, name: str, model: Model, results: Results, metrics: list[str],

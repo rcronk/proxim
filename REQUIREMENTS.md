@@ -290,7 +290,7 @@ proposed spec via DST-3.
 | IMP-3 fio JSON | Done. blktrace deferred to v1.1 (needs blkparse text parsing). |
 | IMP-4 iperf3 and ping | Done. |
 | ANA-6 stability flags | Done: saturation, growing queues, growing WIP, drops. |
-| VAL-4 calibration history | Partial: calibration results carry measurement ids; a per-spec history view is deferred. |
+| VAL-4 calibration history | Done (2026-12-22): `calibrate --store` records each calibrated parameter with its resolved value and originating spec; `proxim history` and the MCP `calibration_history` tool list them with drift (first vs last mean) per spec and parameter. |
 | MCP-5 CLI with identical JSON | Done for run, experiment, sensitivity, optimize, import, propose (`--format json`). |
 | NeXosim backend, GUI | Not started (Later). |
 
@@ -359,6 +359,7 @@ did: throughput saturates near 27k IOPS at depth 8 to 16 and falls to 22.5k by d
 | A plain multi-server model fits up to saturation but overpredicts IOPS by 20 to 26% past it | `Server.load_factor` expression over `state.queue/busy/in_system` inflates service under load. |
 | A linear inflation overshot (IOPS 36% low at depth 128) | A saturating form `1 + a*(1-exp(-excess/capacity))` with `a` calibrated on depth 32 alone predicts depths 64 and 128 within 6% IOPS and 3% latency. |
 | Calibrate-then-predict as a script | `examples/disk_queue_depth.py`: capacity from depths 4 to 16, slowdown from depth 32, held-out depths 2, 64, 128. |
+| MCP lagged the CLI | `calibrate` takes `metric_map` and records history; `run_experiment` returns paired `comparisons`; `analyze_bottlenecks` includes the latency breakdown. |
 
 ## 9. Decision log (2026-12-21)
 
