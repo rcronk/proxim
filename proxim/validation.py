@@ -1,0 +1,178 @@
+"""Validation loop (VAL-1..VAL-4): predicted vs measured, calibration, prediction tracking."""
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from .experiments import RunConfig, ResultsStore
+from .importers import MeasurementRun
+from .model import Model
+from .optimize import optimize
+from .results import Results
+
+_STATS = ("mean", "p50", "p95")
+
+
+def _get(d: dict, *path):
+    cur: Any = d
+    for p in path:
+        if not isinstance(cur, dict) or p not in cur:
+            return None
+        cur = cur[p]
+    return cur
+
+
+def metric_map_for(results: Results | dict, run: MeasurementRun) -> dict[str, tuple[str, str, str]]:
+    """Guess which simulated metrics correspond to which measured quantities."""
+    r = results if isinstance(results, Results) else Results.from_dict(results)
+    mapping: dict[str, tuple[str, str, str]] = {}
+    summary = run.summary()
+    for comp, s in summary.items():
+        if comp in r.components:
+            c = r.components[comp]
+            if s["duration"]["count"] and isinstance(c.get("service"), dict):
+                for st in _STATS:
+                    mapping[f"components.{comp}.service.{st}"] = (comp, "duration", st)
+            elif s["duration"]["count"] and isinstance(c.get("job_latency"), dict):
+                for st in _STATS:
+                    mapping[f"components.{comp}.job_latency.{st}"] = (comp, "duration", st)
+            if s["wait"]["count"] and isinstance(c.get("wait"), dict):
+                for st in _STATS:
+                    mapping[f"components.{comp}.wait.{st}"] = (comp, "wait", st)
+            if s.get("bandwidth") is not None and c.get("rate") is not None:
+                mapping[f"components.{comp}.rate"] = (comp, "bandwidth", "value")
+        if comp in r.items and s["duration"]["count"]:
+            for st in _STATS:
+                mapping[f"items.{comp}.latency.{st}"] = (comp, "duration", st)
+        # pipeline step durations: "job/step" measured names map onto Pipeline step stats
+        if "/" in comp and s["duration"]["count"]:
+            job, step = comp.split("/", 1)
+            for pname, c in r.components.items():
+                if c.get("type") == "Pipeline" and step in (c.get("steps") or {}):
+                    for st in _STATS:
+                        mapping[f"components.{pname}.steps.{step}.duration.{st}"] = (comp, "duration", st)
+    return mapping
+
+
+def _measured_value(summary: dict, comp: str, field: str, stat: str):
+    s = summary.get(comp)
+    if s is None:
+        return None, 0
+    if field == "bandwidth":
+        return s.get("bandwidth"), 1
+    block = s.get(field) or {}
+    return block.get(stat), block.get("count", 0)
+
+
+def compare_to_measurements(results: Results | dict, run: MeasurementRun,
+                            metric_map: dict[str, tuple] | None = None) -> dict[str, Any]:
+    """Per-metric error of a run against real measurements (VAL-1)."""
+    r = results if isinstance(results, Results) else Results.from_dict(results)
+    mapping = metric_map or metric_map_for(r, run)
+    summary = run.summary()
+    out: dict[str, Any] = {}
+    rel_errors = []
+    for path, (comp, field, stat) in mapping.items():
+        try:
+            predicted = r.metric(path)
+        except KeyError:
+            predicted = None
+        measured, n = _measured_value(summary, comp, field, stat)
+        entry: dict[str, Any] = {"predicted": predicted, "measured": measured, "n_measured": n, "source": [comp, field, stat]}
+        if predicted is not None and measured is not None:
+            entry["error"] = predicted - measured
+            entry["relative_error"] = (predicted - measured) / measured if measured else None
+            if entry["relative_error"] is not None:
+                rel_errors.append(abs(entry["relative_error"]))
+        out[path] = entry
+    score = float(np.mean(rel_errors)) if rel_errors else None
+    return {"metrics": out, "score": score, "n_metrics": len(out), "measurement_id": run.id,
+            "note": "score is the mean absolute relative error over the compared metrics (lower is better)"}
+
+
+def calibration_objective(run: MeasurementRun, metric_map: dict[str, tuple]):
+    summary = run.summary()
+    targets = {}
+    for path, (comp, field, stat) in metric_map.items():
+        v, _ = _measured_value(summary, comp, field, stat)
+        if v is not None:
+            targets[path] = v
+
+    def f(m: dict[str, float]) -> float:
+        errs = []
+        for path, target in targets.items():
+            if path in m and target:
+                errs.append(abs(m[path] - target) / abs(target))
+        return float(np.mean(errs)) if errs else float("inf")
+    return f, targets
+
+
+def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig | dict, trials: int = 20,
+              replications: int = 1, method: str = "random", seed: int = 0, parallel: bool = True, workers: int | None = None,
+              metrics: list[str] | None = None, metric_map: dict[str, tuple] | None = None) -> dict[str, Any]:
+    """Adjust parameters within bounds so the model reproduces the measurements (VAL-2)."""
+    cfg = RunConfig.from_dict(config)
+    if metric_map is None:
+        probe = model.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, log_level="off",
+                          log_max_rows=0)
+        metric_map = metric_map_for(probe, run)
+    if metrics:
+        metric_map = {k: v for k, v in metric_map.items() if k in metrics}
+    if not metric_map:
+        raise ValueError("no simulated metrics could be matched to the measurements; pass metric_map explicitly")
+    obj, targets = calibration_objective(run, metric_map)
+    res = optimize(model, space, obj, cfg, minimize=True, trials=trials, replications=replications, method=method, seed=seed,
+                   parallel=parallel, workers=workers, objective_name="calibration_error")
+    res["targets"] = targets
+    res["metric_map"] = {k: list(v) for k, v in metric_map.items()}
+    res["measurement_id"] = run.id
+    if res.get("model"):
+        check = Model.from_dict(res["model"]).run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items,
+                                                  log_level="off", log_max_rows=0)
+        res["comparison"] = compare_to_measurements(check, run, metric_map)
+    return res
+
+
+def record_prediction(store: ResultsStore, name: str, model: Model, results: Results, metrics: list[str],
+                      notes: str = "") -> str:
+    """Store what the model predicts before a real-world change is made (VAL-3)."""
+    values = {m: results.metric(m) for m in metrics}
+    return store.save_prediction(name, values, model, notes)
+
+
+def _map_from_paths(paths: list[str]) -> dict[str, tuple[str, str, str]]:
+    mapping = {}
+    for p in paths:
+        parts = p.split(".")
+        if len(parts) == 4 and parts[0] == "components" and parts[2] in ("service", "wait", "job_latency"):
+            mapping[p] = (parts[1], "duration" if parts[2] != "wait" else "wait", parts[3])
+        elif len(parts) == 4 and parts[0] == "items" and parts[2] == "latency":
+            mapping[p] = (parts[1], "duration", parts[3])
+        elif len(parts) == 6 and parts[0] == "components" and parts[2] == "steps":
+            mapping[p] = (parts[3], "duration", parts[5])
+    return mapping
+
+
+def check_prediction(store: ResultsStore, prediction_id: str, run: MeasurementRun,
+                     metric_map: dict[str, tuple] | None = None) -> dict[str, Any]:
+    """Compare a stored prediction with measurements taken after the change (VAL-3)."""
+    pred = store.get_prediction(prediction_id)
+    mapping = metric_map or _map_from_paths(list(pred["metrics"]))
+    summary = run.summary()
+    out = {}
+    rel = []
+    for path, predicted in pred["metrics"].items():
+        src = mapping.get(path)
+        measured, n = _measured_value(summary, *src) if src else (None, 0)
+        entry: dict[str, Any] = {"predicted": predicted, "measured": measured, "n_measured": n}
+        if measured is not None and predicted is not None:
+            entry["error"] = predicted - measured
+            entry["relative_error"] = (predicted - measured) / measured if measured else None
+            if entry["relative_error"] is not None:
+                rel.append(abs(entry["relative_error"]))
+        out[path] = entry
+    comparison = {"prediction_id": prediction_id, "name": pred["name"], "metrics": out,
+                  "score": float(np.mean(rel)) if rel else None, "measurement_id": run.id}
+    store.record_actual(prediction_id, {k: v["measured"] for k, v in out.items()}, comparison)
+    return comparison

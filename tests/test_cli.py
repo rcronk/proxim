@@ -49,6 +49,7 @@ def test_experiment_and_import_and_specs(tmp_path, capsys):
     assert set(out["scenarios"]) == {"s.capacity=1", "s.capacity=2"}
     assert main(["import", "csv", str(FIX / "timing.csv"), "--out", str(tmp_path / "run.json")]) == 0
     assert (tmp_path / "run.json").exists()
+    capsys.readouterr()
     assert main(["propose", str(tmp_path / "run.json"), "--prefix", "shop", "--format", "json"]) == 0
     specs = json.loads(capsys.readouterr().out)
     assert any(s["name"] == "shop/pack" for s in specs["specs"])

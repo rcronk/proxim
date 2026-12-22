@@ -134,4 +134,8 @@ def test_server_lists_all_required_tools():
                 "export_model", "import_model", "record_prediction", "check_prediction", "calibrate", "sweep"}
     assert required <= names
     for t in tools:
-        assert t.description and t.inputSchema.get("type") == "object"
+        schema = getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)
+        assert t.description and schema.get("type") == "object"
+    run_tool = next(t for t in tools if t.name == "run")
+    schema = getattr(run_tool, "input_schema", None) or getattr(run_tool, "inputSchema", None)
+    assert {"model_id", "duration", "seed", "warmup"} <= set(schema["properties"])

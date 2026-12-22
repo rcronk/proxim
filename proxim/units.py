@@ -94,8 +94,8 @@ def to_base(value: str | float | int, dimension: str | None) -> float:
     q = parse_quantity(value)
     if dimension is None or q.dimension == dimension:
         return q.value
-    if isinstance(value, (int, float)):
-        return q.value
+    if isinstance(value, (int, float)) or (isinstance(value, str) and re.fullmatch(_NUM, value.strip())):
+        return q.value  # bare numbers (or numeric strings) are already in base units
     if q.dimension == "dimensionless" and dimension in ("count", "dimensionless"):
         return q.value
     raise UnitError(f"expected a {dimension} quantity, got {value!r} ({q.dimension})")

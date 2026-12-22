@@ -1,0 +1,245 @@
+"""Built-in optimizer over declared parameter ranges (EXP-4)."""
+from __future__ import annotations
+
+import itertools
+import math
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import numpy as np
+
+from .errors import ProximError
+from .experiments import RunConfig, run_replications
+from .expr import Expression, ExpressionError
+from .model import Model
+
+PARAM_TYPES = ("int", "float", "scale", "choice", "bool")
+
+
+class OptimizeError(ProximError, ValueError):
+    """Bad parameter space or objective."""
+
+
+@dataclass
+class ParamSpec:
+    path: str
+    type: str
+    low: float | None = None
+    high: float | None = None
+    values: list[Any] | None = None
+    steps: int = 5
+    log: bool = False
+
+    def __post_init__(self):
+        if self.type not in PARAM_TYPES:
+            raise OptimizeError(f"{self.path}: unknown parameter type {self.type!r}; use one of {PARAM_TYPES}")
+        if self.type in ("int", "float", "scale"):
+            if self.low is None or self.high is None:
+                raise OptimizeError(f"{self.path}: {self.type} parameters need low and high")
+            if self.high < self.low:
+                raise OptimizeError(f"{self.path}: high must be >= low")
+            if self.type == "scale" and self.low <= 0:
+                raise OptimizeError(f"{self.path}: scale factors must be > 0")
+        if self.type == "choice" and not self.values:
+            raise OptimizeError(f"{self.path}: choice parameters need values")
+
+    def sample(self, rng: np.random.Generator) -> Any:
+        if self.type == "int":
+            return int(rng.integers(int(self.low), int(self.high) + 1))
+        if self.type in ("float", "scale"):
+            if self.log:
+                return float(math.exp(rng.uniform(math.log(self.low), math.log(self.high))))
+            return float(rng.uniform(self.low, self.high))
+        if self.type == "choice":
+            return self.values[int(rng.integers(0, len(self.values)))]
+        return bool(rng.integers(0, 2))
+
+    def grid(self) -> list[Any]:
+        if self.type == "int":
+            lo, hi = int(self.low), int(self.high)
+            n = hi - lo + 1
+            if n <= self.steps * 4:
+                return list(range(lo, hi + 1))
+            return sorted({int(round(v)) for v in np.linspace(lo, hi, self.steps)})
+        if self.type in ("float", "scale"):
+            if self.log:
+                return [float(v) for v in np.geomspace(self.low, self.high, self.steps)]
+            return [float(v) for v in np.linspace(self.low, self.high, self.steps)]
+        if self.type == "choice":
+            return list(self.values)
+        return [False, True]
+
+    def to_override(self, value: Any) -> Any:
+        return {"scale": float(value)} if self.type == "scale" else value
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {"type": self.type}
+        if self.low is not None:
+            d["low"] = self.low
+        if self.high is not None:
+            d["high"] = self.high
+        if self.values is not None:
+            d["values"] = self.values
+        if self.log:
+            d["log"] = True
+        return d
+
+
+@dataclass
+class ParameterSpace:
+    params: list[ParamSpec] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | "ParameterSpace") -> "ParameterSpace":
+        if isinstance(d, ParameterSpace):
+            return d
+        if not isinstance(d, dict) or not d:
+            raise OptimizeError("parameter space must be a non-empty mapping of path -> {type, low, high | values}")
+        out = []
+        for path, spec in d.items():
+            if isinstance(spec, list):
+                out.append(ParamSpec(path, "choice", values=spec))
+            elif isinstance(spec, dict):
+                out.append(ParamSpec(path, spec.get("type", "float"), spec.get("low"), spec.get("high"),
+                                     spec.get("values"), int(spec.get("steps", 5)), bool(spec.get("log", False))))
+            else:
+                raise OptimizeError(f"{path}: parameter spec must be a mapping or a list of choices")
+        return cls(out)
+
+    def sample(self, rng: np.random.Generator) -> dict[str, Any]:
+        return {p.path: p.sample(rng) for p in self.params}
+
+    def grid(self) -> list[dict[str, Any]]:
+        return [dict(zip([p.path for p in self.params], combo)) for combo in itertools.product(*(p.grid() for p in self.params))]
+
+    def to_overrides(self, values: dict[str, Any]) -> dict[str, Any]:
+        return {p.path: p.to_override(values[p.path]) for p in self.params}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {p.path: p.to_dict() for p in self.params}
+
+
+def make_objective(objective: Any) -> Callable[[dict[str, float]], float]:
+    """Objective: a metric path, {"expr": "..."} over m[path], or a callable(flat_metrics) -> float."""
+    if callable(objective):
+        return objective
+    if isinstance(objective, str):
+        def f(m: dict[str, float]) -> float:
+            if objective not in m:
+                raise OptimizeError(f"objective metric {objective!r} not found in results; try one of {sorted(m)[:15]}...")
+            return float(m[objective])
+        return f
+    if isinstance(objective, dict) and "expr" in objective:
+        try:
+            expr = Expression(objective["expr"])
+        except ExpressionError as e:
+            raise OptimizeError(str(e)) from None
+
+        def g(m: dict[str, float]) -> float:
+            try:
+                return float(expr.evaluate({"m": m}))
+            except ExpressionError as e:
+                raise OptimizeError(str(e)) from None
+        return g
+    raise OptimizeError("objective must be a metric path, {'expr': ...} or a callable")
+
+
+def _check_constraints(constraints: list[dict] | None, means: dict[str, float]) -> tuple[bool, list[dict]]:
+    details = []
+    ok = True
+    for c in constraints or []:
+        metric = c.get("metric")
+        val = means.get(metric)
+        satisfied = val is not None
+        if satisfied and c.get("min") is not None and val < c["min"]:
+            satisfied = False
+        if satisfied and c.get("max") is not None and val > c["max"]:
+            satisfied = False
+        ok = ok and satisfied
+        details.append({"metric": metric, "value": val, "min": c.get("min"), "max": c.get("max"), "satisfied": satisfied})
+    return ok, details
+
+
+def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config: RunConfig | dict, minimize: bool = True,
+             trials: int = 20, replications: int = 1, method: str = "random", seed: int = 0, constraints: list[dict] | None = None,
+             parallel: bool = True, workers: int | None = None, base_seed: int = 0, objective_name: str | None = None) -> dict[str, Any]:
+    """Search the parameter space for the best objective. Methods: random, grid, bayesian (Optuna)."""
+    ps = ParameterSpace.from_dict(space)
+    obj = make_objective(objective)
+    cfg = RunConfig.from_dict(config)
+    model.with_overrides(ps.to_overrides({p.path: p.grid()[0] for p in ps.params}))  # validates paths early
+    results: list[dict[str, Any]] = []
+    sign = 1.0 if minimize else -1.0
+    rng = np.random.default_rng(seed)
+    seen: set[str] = set()
+
+    def evaluate(values: dict[str, Any]) -> dict[str, Any]:
+        overrides = ps.to_overrides(values)
+        reps = run_replications(model, replications, cfg, base_seed=base_seed, overrides=overrides, parallel=parallel,
+                                workers=workers)
+        per_rep = [obj(f) for f in reps.flat]
+        from .experiments import _ci
+        ci = _ci(np.asarray(per_rep, dtype=float))
+        means = {k: float(np.nanmean(reps.metric(k))) for k in reps.metrics()}
+        feasible, details = _check_constraints(constraints, means)
+        trial = {"params": values, "overrides": overrides, "objective": ci, "feasible": feasible,
+                 "constraints": details, "replications": replications,
+                 "metrics": {c["metric"]: means.get(c["metric"]) for c in (constraints or []) if c.get("metric")}}
+        results.append(trial)
+        return trial
+
+    def key(values):
+        return repr(sorted(values.items()))
+
+    if method == "grid":
+        for values in ps.grid():
+            evaluate(values)
+    elif method == "random":
+        attempts = 0
+        while len(results) < trials and attempts < trials * 20:
+            attempts += 1
+            values = ps.sample(rng)
+            k = key(values)
+            if k in seen and attempts < trials * 10:
+                continue
+            seen.add(k)
+            evaluate(values)
+    elif method in ("bayesian", "optuna", "tpe"):
+        try:
+            import optuna
+        except ImportError:  # pragma: no cover
+            raise OptimizeError("bayesian optimization needs optuna: pip install 'proxim[optimize]'") from None
+        optuna.logging.set_verbosity(optuna.logging.WARNING)
+        study = optuna.create_study(direction="minimize" if minimize else "maximize",
+                                    sampler=optuna.samplers.TPESampler(seed=seed))
+
+        def objective_fn(trial):
+            values = {}
+            for p in ps.params:
+                if p.type == "int":
+                    values[p.path] = trial.suggest_int(p.path, int(p.low), int(p.high))
+                elif p.type in ("float", "scale"):
+                    values[p.path] = trial.suggest_float(p.path, p.low, p.high, log=p.log)
+                elif p.type == "choice":
+                    values[p.path] = trial.suggest_categorical(p.path, list(p.values))
+                else:
+                    values[p.path] = trial.suggest_categorical(p.path, [False, True])
+            t = evaluate(values)
+            v = t["objective"]["mean"]
+            if not t["feasible"]:
+                v = v + sign * abs(v) * 10 + sign * 1e6
+            return v
+
+        study.optimize(objective_fn, n_trials=trials)
+    else:
+        raise OptimizeError(f"unknown method {method!r}; use random, grid or bayesian")
+
+    feasible = [t for t in results if t["feasible"] and t["objective"]["mean"] is not None]
+    pool = feasible or results
+    best = min(pool, key=lambda t: sign * t["objective"]["mean"]) if pool else None
+    out = {"method": "bayesian" if method in ("optuna", "tpe") else method, "objective": objective_name or
+           (objective if isinstance(objective, (str, dict)) else "custom"), "minimize": minimize, "space": ps.to_dict(),
+           "config": cfg.to_dict(), "trials": results, "best": best, "n_feasible": len(feasible)}
+    if best is not None:
+        out["model"] = model.with_overrides(best["overrides"]).to_dict()
+    return out
