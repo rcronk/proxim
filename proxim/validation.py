@@ -147,7 +147,14 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
         if predicted is not None and measured is not None:
             entry["error"] = predicted - measured
             entry["relative_error"] = (predicted - measured) / measured if measured else None
-            if entry["relative_error"] is not None:
+            scale = _measured_value(summary, comp, field, "mean")[0] if field in ("duration", "wait") else None
+            if (entry["relative_error"] is not None and scale and abs(measured) < NEGLIGIBLE * abs(scale)
+                    and abs(predicted - measured) < NEGLIGIBLE * abs(scale)):
+                # both sides are next to nothing beside the component's own mean: 0 against 2 us is not "-100%"
+                entry["negligible"] = True
+                warnings.append(f"{path}: measured {stat} and prediction are both under {NEGLIGIBLE:.0%} of the measured "
+                                f"mean {field}; its relative error is left out of the score")
+            elif entry["relative_error"] is not None:
                 rel_errors.append(abs(entry["relative_error"]))
             if n_sim is not None and n_sim < MIN_SIMULATED_SAMPLES:
                 warnings.append(f"{path}: rests on {n_sim} simulated samples; lengthen the run or add replications "
@@ -165,6 +172,7 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
 
 
 MIN_SIMULATED_SAMPLES = 30
+NEGLIGIBLE = 0.02
 
 
 def _simulated_count(r: Results, path: str) -> int | None:

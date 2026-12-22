@@ -82,3 +82,25 @@ def test_prediction_record_and_check(tmp_path):
     assert store.get_prediction(pid)["checked"]
     assert store.list_predictions()[0]["id"] == pid
     store.close()
+
+
+def test_val1_a_near_zero_measured_statistic_does_not_dominate_the_score():
+    """Seen on a blktrace import: measured wait p50 2 us against a wait mean of 234 us; the model said 0 and the
+    comparison called that -100%, which made a good model score 0.2."""
+    from proxim.importers import MeasurementRun
+    from proxim.validation import compare_to_measurements
+    run = MeasurementRun(source="test")
+    for i in range(100):
+        run.add("disk", duration=0.001, wait=2e-6 if i < 70 else 8e-4)
+    results = {"model": "m", "components": {"disk": {"type": "Server", "service": {"mean": 0.001, "count": 100},
+                                                          "wait": {"mean": 2.3e-4, "p50": 0.0, "count": 100}}}}
+    cmp = compare_to_measurements(results, run, {"components.disk.wait.p50": ("disk", "wait", "p50"),
+                                                 "components.disk.wait.mean": ("disk", "wait", "mean")})
+    p50 = cmp["metrics"]["components.disk.wait.p50"]
+    assert p50["negligible"] is True and p50["relative_error"] == -1.0
+    assert cmp["score"] == pytest.approx(abs(cmp["metrics"]["components.disk.wait.mean"]["relative_error"]))
+    assert any("negligible" in w or "left out of the score" in w for w in cmp["warnings"])
+    # a real miss on a small statistic still counts: predicted is far from it on the scale of the mean
+    results["components"]["disk"]["wait"]["p50"] = 5e-4
+    cmp = compare_to_measurements(results, run, {"components.disk.wait.p50": ("disk", "wait", "p50")})
+    assert "negligible" not in cmp["metrics"]["components.disk.wait.p50"] and cmp["score"] > 100

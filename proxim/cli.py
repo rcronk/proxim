@@ -497,7 +497,8 @@ def cmd_compare(a) -> int:
         p_, mv = row.get("predicted"), row.get("measured")
         rel = row.get("relative_error")
         dim = analysis.metric_dimension(path)
-        rows.append([path, _f(p_, dim), _f(mv, dim), f"{rel:+.1%}" if rel is not None else "-", str(row.get("n_measured", "")),
+        rows.append([path, _f(p_, dim), _f(mv, dim), ("negligible" if row.get("negligible") else f"{rel:+.1%}") if rel is not None else "-",
+                     str(row.get("n_measured", "")),
                      str(row.get("n_simulated") if row.get("n_simulated") is not None else "-")])
     print(f"# Compare: {m.name} vs measurement {run.id}\n")
     print(analysis._table(["metric", "predicted", "measured", "rel error", "n measured", "n simulated"], rows))

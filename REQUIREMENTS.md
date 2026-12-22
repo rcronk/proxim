@@ -680,6 +680,11 @@ four drawing flaws that no text check had, each fixed with a test:
 | Two edges out of one node crossed (`brain_run`: `failed` above `out`, leading to the lower and upper node) | Ports are ordered down the side by the height of what they connect to, not by name. |
 | The Poller icon ran into the component name | The name starts further right for that icon. |
 
+Also from this round: `compare` called a simulated 0 against a measured wait p50 of 2 us
+"-100%" and let it dominate the score of a model whose mean wait was within 8%. A statistic
+that is, with its prediction, under 2% of the component's measured mean is now marked
+`negligible` and left out of the score (VAL-1), with a warning.
+
 Not yet done in a browser: clicking Pause view, Stop run and "Colour by the run", and the
 SMIL SVG in motion.
 
