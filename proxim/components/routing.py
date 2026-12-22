@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ..errors import ModelError
 from ..expr import Expression, ExpressionError
+from ..monitors import SampleMonitor
 from .base import Component, Item, Param, registry
 
 
@@ -116,7 +117,8 @@ class FanOut(Component):
 
 @registry.register
 class Merge(Component):
-    """Forwards items from several inputs to one output."""
+    """Forwards items from several inputs to one output. An item that comes round again (a closed loop) is timed:
+    `cycle` is the time between its successive passes."""
     type_name = "Merge"
     outputs = ["out"]
     params = {"inputs": Param(kind="list", default=["a", "b"], description="input port names")}
@@ -133,10 +135,25 @@ class Merge(Component):
             self.engine.process(self._forward(name))
         yield from ()
 
+    def setup(self):
+        self.cycle = SampleMonitor()
+        self._key = f"_pass:{self.full_name}"
+
+    def reset_extra(self, now):
+        self.cycle.reset()
+
     def _forward(self, name):
         while True:
             item = yield self.receive(name)
+            last = item.meta.get(self._key)
+            if last is not None:
+                self.cycle.add(self.now - last)
+            item.meta[self._key] = self.now
             yield self.send("out", item)
+
+    def extra_stats(self, now):
+        s = self.cycle.summary()
+        return {"cycle": s} if s["count"] else {}
 
 
 @registry.register

@@ -170,3 +170,27 @@ connections:
     note = next(w for w in ws if w["kind"] == "closed_loop")
     assert note["severity"] == "info" and "disk" in note["message"] and "throughput" in note["message"]
     assert "**error**" not in analysis.report(r)
+    # one pass round the loop is a metric: 4 requests over 2 servers of 1 ms is 2 ms a pass
+    cyc = r.components["loop"]["cycle"]
+    assert cyc["count"] > 500 and cyc["mean"] == pytest.approx(0.002, rel=0.01)
+    assert analysis.metric_dimension("components.loop.cycle.p95") == "time"
+    assert "components.loop.cycle" in note["message"]
+
+
+def test_res_a_request_granted_at_once_was_never_in_the_queue():
+    """A shared resource counted a request in its queue for an instant even when a unit was free: queue max 1, wait 0."""
+    from proxim.model import Model
+    m = Model.from_yaml("""
+name: r
+resources:
+  device: {capacity: 2}
+components:
+  - {name: src, type: Source, params: {interarrival: 1.0}}
+  - {name: work, type: Server, params: {resource: device, service_time: 0.1}}
+  - {name: done, type: Sink}
+connections:
+  - {from: src, to: work}
+  - {from: work, to: done}
+""")
+    q = m.run(duration=50, seed=1).resources["device"]
+    assert q["wait"]["max"] == 0 and q["queue"]["max"] == 0 and q["requests"] >= 49

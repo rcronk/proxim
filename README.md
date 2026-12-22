@@ -123,7 +123,8 @@ the device. The summary per depth is in
 
 A model with no Sink is a closed loop: a `Source` with a `count` releases a fixed population
 that circulates through a `Merge`. Nothing completes, so item latency is empty and the report
-says so in a note; read the loop from the device's `throughput` and its wait and service.
+says so in a note; read the loop from the device's `throughput` and from the `Merge`'s `cycle`,
+the time one item takes to come round again.
 
 `proxim types -v` lists every component type with its parameters, ports and metrics.
 

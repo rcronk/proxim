@@ -740,8 +740,10 @@ from them, cold. It raised 20 points. Fixed, each with a test unless marked:
 | The component reference and the `Session` class were hard to find | README points at `proxim types -v`; `Session` has a docstring (no test). |
 | The disk example reads as the device's limit | README and the example say it measures a Python benchmark; fio reached 90,000 a second at depth 16. The example prints progress. |
 
-Open from this round: a closed loop has no per-pass latency metric; it is read from the
-device's wait and service. `Resource` reports no `queue.max`.
+The last two points, closed after the sweep, each with a test: a `Merge` times an item that
+comes round again (`components.<merge>.cycle`, the time of one pass of a closed loop, named in
+the `closed_loop` note); and a shared resource no longer counts a request granted at once as
+queued for an instant (`queue.max` was 1 beside a wait of 0).
 
 ### Depth sweep under blktrace (2026-12-22)
 

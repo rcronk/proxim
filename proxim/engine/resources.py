@@ -46,6 +46,7 @@ class CountedResource:
         self.preemptions = 0
         self.requests = 0
         self._granted: set = set()
+        self._queued: set = set()
         self._t0: dict = {}
 
     @property
@@ -59,14 +60,18 @@ class CountedResource:
             evt = self._res.request(priority=priority)
         now = self.engine.now
         self.requests += 1
-        self.queue.increment(now)
+        if not evt.triggered:              # granted at once: it never waited, so it was never in the queue
+            self.queue.increment(now)
+            self._queued.add(evt)
         self._t0[evt] = now
         evt.callbacks.append(self._on_grant)
         return _RequestCtx(self, evt)
 
     def _on_grant(self, evt) -> None:
         now = self.engine.now
-        self.queue.decrement(now)
+        if evt in self._queued:
+            self._queued.discard(evt)
+            self.queue.decrement(now)
         self.in_use.increment(now)
         self.wait.add(now - self._t0.pop(evt, now))
         self._granted.add(evt)
@@ -79,7 +84,9 @@ class CountedResource:
         elif evt in self._t0:
             # never granted: cancelled while waiting
             self._t0.pop(evt, None)
-            self.queue.decrement(now)
+            if evt in self._queued:
+                self._queued.discard(evt)
+                self.queue.decrement(now)
             evt.cancel()
         self._res.release(evt)
 

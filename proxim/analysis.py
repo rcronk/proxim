@@ -174,7 +174,7 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
 
 
 _TIME_BLOCKS = {"latency", "service", "wait", "duration", "turnaround", "job_latency", "batch_age", "delay", "period",
-                "overhead", "waiting", "wall"}      # not "busy": that is the number of servers in use
+                "overhead", "waiting", "wall", "cycle"}      # not "busy": that is the number of servers in use
 _STAT_KEYS = {"mean", "std", "min", "max", "p50", "p90", "p95", "p99", "ci_low", "ci_high", "median"}
 
 
@@ -211,6 +211,8 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
         out.append({"kind": "closed_loop", "component": busiest or "", "severity": "info",
                     "message": "no Sink: a closed loop, so no item completes and item latency is empty. Read the loop "
                                "from its components"
+                               + "".join(f"; components.{n}.cycle is the time of one pass" for n, c in r.components.items()
+                                         if isinstance(c.get("cycle"), dict))
                                + (f": components.{busiest}.throughput is the rate of passes, and one pass takes the "
                                   f"population divided by that rate (wait + service at each stage)" if busiest else "")})
     for name, c in r.components.items():
