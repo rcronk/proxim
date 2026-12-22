@@ -1,0 +1,13 @@
+name: home-projects/brain-poll
+type: Poller
+description: HomeProjectsBriefing-Poll, a Windows Task Scheduler task every five minutes; each tick is a git fetch, and a tick with new events runs apply-inbox once for all of them.
+tags: [home-projects, timer, datasheet, calibrated]
+params:
+  period: 5 min
+  overhead: 36 s
+  mode: batch
+  kind: run
+provenance:
+  source: measurement
+  date: "2026-12-22"
+  notes: "Period from install.sh (schtasks /SC MINUTE /MO 5). Overhead calibrated against the measured event-commit-to-run-start wait (home-projects/brain-pickup, 218 samples): with 36 s the simulated wait p50 is within 11% and p90 within 3% of measured. The fetches themselves measure 3 to 4.3 s per tick; the rest is task launch and WSL wake, unmeasured."

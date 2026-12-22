@@ -166,7 +166,7 @@ def cmd_import(a) -> int:
 
 def cmd_propose(a) -> int:
     run = MeasurementRun.load(a.run)
-    specs, fits = propose_specs(run, a.prefix, a.author)
+    specs, fits = propose_specs(run, a.prefix, a.author, tz_offset_hours=a.tz_offset)
     if a.save:
         lib = default_library()
         for s in specs:
@@ -287,6 +287,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run")
     p.add_argument("--prefix", required=True)
     p.add_argument("--author", default=None)
+    p.add_argument("--tz-offset", type=float, default=0.0, help="hours to add to UTC for the hourly arrival profile")
     p.add_argument("--save", action="store_true", help="save specs into the user library")
     p.add_argument("--format", choices=["yaml", "json"], default="yaml")
     p.set_defaults(fn=cmd_propose)

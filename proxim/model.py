@@ -202,9 +202,13 @@ class Model:
         if not names:
             raise ModelError(f"{comp_name} ({comp.type_name}) has no {direction} ports")
         if port is None:
-            if len(names) != 1:
+            default = "in" if direction == "input" else "out"
+            if len(names) == 1:
+                port = names[0]
+            elif default in names:
+                port = default  # several ports, but the conventional one is unambiguous
+            else:
                 raise ModelError(f"{comp_name} has several {direction} ports {names}; specify one as '{comp_name}.<port>'")
-            port = names[0]
         if port not in names:
             raise ModelError(f"{comp_name} has no {direction} port {port!r}; options: {names}")
         return comp_name, port
@@ -279,7 +283,7 @@ class Model:
             if isinstance(comp, Composite):
                 continue
             for o in comp.output_names:
-                if (full, o) not in out_connected:
+                if (full, o) not in out_connected and o not in getattr(comp, "optional_outputs", ()):
                     problems.append(Problem("error", full, f"output port {o!r} is not connected; items would be lost"))
             for i in comp.input_names:
                 if (full, i) not in in_connected:

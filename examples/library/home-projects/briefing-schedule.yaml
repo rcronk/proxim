@@ -1,0 +1,11 @@
+name: home-projects/briefing-schedule
+type: Source
+description: One scheduled morning briefing a day at 07:07 local time.
+tags: [home-projects, schedule, datasheet]
+params:
+  schedule: ["07:07"]
+  kind: briefing
+provenance:
+  source: datasheet
+  date: "2026-12-22"
+  notes: "install.sh: schtasks /SC DAILY /ST 07:07 (ADR-92: one briefing a day)."

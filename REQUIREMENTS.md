@@ -315,6 +315,17 @@ proposed spec via DST-3.
 | ANA-1 breakdown fixes | A `Pipeline` job and a broadcast copy no longer carry an open history entry; the breakdown is reported per (kind, sink) when one kind ends in several sinks. |
 | Observed limitation | Heavy-tailed arrival gaps resampled i.i.d. reproduce the mean rate but not the day/night pattern; counts vary widely between seeds, so compare scenarios with common random numbers rather than reading one run. |
 
+### Additions after rebuilding the home-projects loop from measurements (2026-12-22)
+
+| Item | Status |
+|---|---|
+| CMP-7 Source `profile` | Non-homogeneous arrivals by thinning: 24 hourly weights, mean rate preserved; `propose` derives the profile from arrival instants (`--tz-offset`). |
+| CMP-7 Source `schedule` | Daily clock times (`["07:07"]`) replace `start`/`interarrival` arithmetic for cron-like sources. |
+| CMP-7 Server `failure` | Probability or expression; failed items leave by an optional `failed` port after spending their service time, carry `tries`, and can be routed to retry loops or sinks. |
+| CMP-8 default ports | An unqualified endpoint resolves to `in`/`out` when a component has several ports; optional output ports may stay unconnected. |
+| VAL-1/VAL-2 in practice | The loop model's poller overhead was calibrated (36 s) against a measured wait, and `examples/home_projects_compare.py` reports the model's error against the measurement run it was built from. |
+| Measured, previously estimated | Droplet build (38 journal samples, median 92 s), droplet sync run (1.7 s median), brain fetch (3 to 4 s). Still estimated: phone HTTPS hop, the two git pushes, task launch and WSL wake on the brain. |
+
 ## 9. Decision log (2026-12-21)
 
 | Topic | Decision |

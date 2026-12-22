@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 188 tests).
+and each is traced to a test (`uv run pytest`, 194 tests).
 
 ## Install
 
@@ -82,6 +82,14 @@ uv run proxim experiment examples/home_projects.yaml --duration "28 d" --warmup 
     --metric items.event.latency.mean --metric items.event.latency.p95
 ```
 
+Both home-projects examples are built from measurements. The loop model's specs come from
+the repository's git history (event commit times and the apply-status history, extracted
+into [examples/data/home_projects_timings.csv](examples/data/home_projects_timings.csv)),
+plus timer definitions read as datasheet values; the brain poller's per-tick overhead was
+calibrated against the measured event-commit-to-run-start wait, and
+[examples/home_projects_compare.py](examples/home_projects_compare.py) checks the model
+against those measurements (VAL-1).
+
 The same path from raw CI history to a model, with no hand-typed distributions:
 [examples/home_projects_ci.yaml](examples/home_projects_ci.yaml) references specs that
 `proxim propose` wrote into [examples/library/](examples/library/) from a repository's
@@ -107,9 +115,9 @@ with `library: [./library]`, resolved relative to the file.
 
 | Type | Ports | What it does |
 |---|---|---|
-| Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start. |
+| Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` for daily clock times. |
 | Sink | in | Absorbs items, records end-to-end latency; can keep items for inspection. |
-| Server | in, out | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart). |
+| Server | in, out, failed | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart); `failure` probability or expression, failed items leave by `failed` (or `out` when unconnected). |
 | ProcessorSharingServer | in, out | A bus, link or shared CPU: `rate` divided among items in service, work from `item.work` or `item.size`. |
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
@@ -233,6 +241,8 @@ The GitHub Actions importer normalizes step names across action versions
 runs as an arrival process (`triggers`), and `propose` turns a job's queue wait into a
 `Delay` spec (`<prefix>/<job>-wait`) and the arrival process into a `Source` spec.
 Spec names are slugs of the measured names; the original name stays in the description.
+When arrival records carry instants, `propose` also derives the 24-hour profile
+(`--tz-offset -5` for local hours) so the Source reproduces the day/night pattern.
 When no parametric family fits (the GitHub API reports whole seconds, so this is
 common), the spec carries the measured samples as an empirical distribution.
 

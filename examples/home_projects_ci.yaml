@@ -12,8 +12,10 @@
 # both `tests` (about 5 min: pnpm install, the suite, a production build, rehearsals,
 # then moving the `release` branch) and `invariants` (about 12 s). A data push
 # (about 38 a day: phone taps, briefings, usage records) triggers `invariants` only.
-# The droplet polls `origin/release` every five minutes and rebuilds the app
-# (about four minutes on a 1 vCPU box) when it moved.
+# The droplet polls `origin/release` every five minutes and rebuilds the app when it
+# moved (measured from the droplet's systemd journal: 38 builds, median 92 s).
+# 12 of 133 `tests` runs and 12 of 848 `invariants` runs failed in the window; a failed
+# `tests` run does not move `release`, so nothing deploys until a later push passes.
 #
 # Step durations are the measured samples themselves (empirical distributions) where
 # no parametric family fit; the GitHub API reports whole seconds, so most are.
@@ -91,22 +93,30 @@ components:
   - name: back
     type: FanOut
     params: {outputs: [tests, invariants], policy: by_attr, attr: pipeline}
+  - name: tests_verdict               # measured: 12 of 133 tests runs failed
+    type: Server
+    params: {capacity: 1000, service_time: 0 s, failure: 0.09}
+  - name: invariants_verdict          # measured: 12 of 848 invariants runs failed
+    type: Server
+    params: {capacity: 1000, service_time: 0 s, failure: 0.014}
   - name: green_tap                   # `release` moved: record "CI green" and continue to the droplet
     type: FanOut
     params: {outputs: [record, deploy], policy: broadcast}
   - name: green
     type: Sink
     params: {keep_items: true}
+  - name: red                         # a failed run: no release, someone pushes again later
+    type: Sink
   - name: checked
+    type: Sink
+  - name: red_invariants
     type: Sink
   # The droplet: home-projects-deploy.timer every 5 min (restarts after each run, so it drifts),
   # `git fetch`, and a production build when origin/release moved.
   - name: deploy_timer
-    type: Poller
-    params: {period: 305 s, overhead: 5 s, mode: batch, kind: deploy}
-  - name: droplet_build
-    type: Server
-    params: {capacity: 1, service_time: {dist: lognormal, mean: 4 min, std: 1 min}}   # estimate: "four minutes of a 1GB box's CPU"
+    spec: home-projects-ci/deploy-timer
+  - name: droplet_build               # measured: journal "deploying" -> "deployed", 38 builds since 2026-11-21
+    spec: home-projects-ci/droplet-build
   - name: unbatch
     type: Unbatch
   - name: deployed
@@ -129,10 +139,14 @@ connections:
   - {from: runners, to: back}
   - {from: back.tests, to: tests.done}
   - {from: back.invariants, to: invariants.done}
-  - {from: tests.out, to: green_tap}
+  - {from: tests.out, to: tests_verdict}
+  - {from: tests_verdict.out, to: green_tap}
+  - {from: tests_verdict.failed, to: red}
   - {from: green_tap.record, to: green}
   - {from: green_tap.deploy, to: deploy_timer}
   - {from: deploy_timer, to: droplet_build}
   - {from: droplet_build, to: unbatch}
   - {from: unbatch, to: deployed}
-  - {from: invariants.out, to: checked}
+  - {from: invariants.out, to: invariants_verdict}
+  - {from: invariants_verdict.out, to: checked}
+  - {from: invariants_verdict.failed, to: red_invariants}

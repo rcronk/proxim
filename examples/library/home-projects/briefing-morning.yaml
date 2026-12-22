@@ -1,0 +1,8 @@
+name: home-projects/briefing-morning
+type: Server
+description: '''briefing-morning'' measured from csv'
+params:
+  service_time: {dist: lognormal, mean: 184.95347297018054, std: 126.21904096928779}
+tags: [csv, measured]
+provenance: {source: measurement, measurement_id: f472fd96c7ad, date: '2026-12-22',
+  author: rcronk, notes: 'fit lognormal to 28 samples (ks=0.3245793674281547, p=0.0039819205227594745)'}

@@ -1,0 +1,11 @@
+name: home-projects/droplet-sync
+type: Poller
+description: home-projects-sync.timer on the droplet; OnUnitActiveSec=5min restarts after each pull, so the effective period is five minutes plus the pull.
+tags: [home-projects, timer, datasheet]
+params:
+  period: 302 s
+  overhead: 1.7 s
+provenance:
+  source: measurement
+  date: "2026-12-22"
+  notes: "web/home-projects-sync.timer: OnBootSec=1min, OnUnitActiveSec=5min. Run duration from the systemd journal since 2026-12-07: n=4235, median 1.7 s, p90 2.3 s, max 30.2 s, 0 failed."

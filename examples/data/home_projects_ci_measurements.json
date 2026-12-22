@@ -1,0 +1,285 @@
+{
+ "id": "39e6a741256c",
+ "source": "csv",
+ "collected_at": "2026-12-22T04:35:22+00:00",
+ "metadata": {
+  "file": "examples/data/home_projects_ci_timings.csv",
+  "columns": {
+   "component": "component",
+   "start": "start",
+   "end": "end",
+   "duration": "duration",
+   "wait": null,
+   "size": null
+  }
+ },
+ "records": [
+  {
+   "component": "droplet-build",
+   "duration": 94.0,
+   "start": 1795377514.0,
+   "end": 1795377608.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 95.0,
+   "start": 1795384635.0,
+   "end": 1795384730.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 103.0,
+   "start": 1795402312.0,
+   "end": 1795402415.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 95.0,
+   "start": 1795403544.0,
+   "end": 1795403639.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 107.0,
+   "start": 1795410686.0,
+   "end": 1795410793.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 96.0,
+   "start": 1795487246.0,
+   "end": 1795487342.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 98.0,
+   "start": 1795567817.0,
+   "end": 1795567915.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 107.0,
+   "start": 1795887087.0,
+   "end": 1795887194.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 85.0,
+   "start": 1795888614.0,
+   "end": 1795888699.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 92.0,
+   "start": 1795889242.0,
+   "end": 1795889334.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 89.0,
+   "start": 1795902879.0,
+   "end": 1795902968.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 96.0,
+   "start": 1795904126.0,
+   "end": 1795904222.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 97.0,
+   "start": 1795910886.0,
+   "end": 1795910983.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 92.0,
+   "start": 1795989572.0,
+   "end": 1795989664.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 92.0,
+   "start": 1795989883.0,
+   "end": 1795989975.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 99.0,
+   "start": 1796264198.0,
+   "end": 1796264297.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 110.0,
+   "start": 1796403143.0,
+   "end": 1796403253.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 97.0,
+   "start": 1796406219.0,
+   "end": 1796406316.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 112.0,
+   "start": 1796492415.0,
+   "end": 1796492527.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 92.0,
+   "start": 1796526775.0,
+   "end": 1796526867.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 82.0,
+   "start": 1796527385.0,
+   "end": 1796527467.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 81.0,
+   "start": 1796529864.0,
+   "end": 1796529945.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 80.0,
+   "start": 1796530793.0,
+   "end": 1796530873.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 70.0,
+   "start": 1796535743.0,
+   "end": 1796535813.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 76.0,
+   "start": 1796536979.0,
+   "end": 1796537055.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 76.0,
+   "start": 1796603599.0,
+   "end": 1796603675.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 69.0,
+   "start": 1796606382.0,
+   "end": 1796606451.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 92.0,
+   "start": 1796866725.0,
+   "end": 1796866817.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 103.0,
+   "start": 1797000866.0,
+   "end": 1797000969.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 89.0,
+   "start": 1797001461.0,
+   "end": 1797001550.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 93.0,
+   "start": 1797004225.0,
+   "end": 1797004318.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 89.0,
+   "start": 1797005142.0,
+   "end": 1797005231.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 84.0,
+   "start": 1797015007.0,
+   "end": 1797015091.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 115.0,
+   "start": 1797130948.0,
+   "end": 1797131063.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 80.0,
+   "start": 1797131533.0,
+   "end": 1797131613.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 84.0,
+   "start": 1797131848.0,
+   "end": 1797131932.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 75.0,
+   "start": 1797132767.0,
+   "end": 1797132842.0,
+   "kind": "service"
+  },
+  {
+   "component": "droplet-build",
+   "duration": 125.0,
+   "start": 1797800788.0,
+   "end": 1797800913.0,
+   "kind": "service"
+  }
+ ],
+ "extras": {}
+}

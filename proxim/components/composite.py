@@ -67,9 +67,13 @@ class Composite(Component):
         child = self.children[comp]
         names = child.input_names if direction == "input" else child.output_names
         if port is None:
-            if len(names) != 1:
+            default = "in" if direction == "input" else "out"
+            if len(names) == 1:
+                port = names[0]
+            elif default in names:
+                port = default
+            else:
                 raise ModelError(f"{self.name}: {direction} mapping {target!r} must name a port; options {names}")
-            port = names[0]
         if port not in names:
             raise ModelError(f"{self.name}: child {comp!r} has no {direction} port {port!r}; options {names}")
         return comp, port

@@ -1,0 +1,13 @@
+name: home-projects-ci/deploy-timer
+type: Poller
+description: home-projects-deploy.timer on the droplet; every five minutes (OnUnitActiveSec), git fetch, build only when origin/release moved.
+tags: [home-projects, timer, datasheet]
+params:
+  period: 305 s
+  overhead: 2 s
+  mode: batch
+  kind: deploy
+provenance:
+  source: measurement
+  date: "2026-12-22"
+  notes: "web/home-projects-deploy.timer: OnBootSec=3min, OnUnitActiveSec=5min. Data-only ticks fetch and exit; the fetch is about 2 s (sync runs of the same shape measure 1.7 s median)."

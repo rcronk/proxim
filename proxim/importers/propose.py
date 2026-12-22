@@ -73,7 +73,21 @@ def _kinds(run: MeasurementRun, comp: str) -> set[str]:
     return {r.get("kind") for r in run.records if r["component"] == comp}
 
 
-def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, min_samples: int = 1) -> tuple[list[Spec], list[dict]]:
+def arrival_profile(run: MeasurementRun, comp: str, tz_offset_hours: float = 0.0) -> list[float] | None:
+    """24 hourly weights (mean 1) from a component's arrival instants (`end` of each gap record), or None."""
+    ends = [r["end"] for r in run.records if r["component"] == comp and r.get("end") is not None]
+    if len(ends) < 24:
+        return None
+    counts = [0] * 24
+    for t in ends:
+        local = t + tz_offset_hours * 3600.0
+        counts[int((local % 86400.0) // 3600.0)] += 1
+    mean = sum(counts) / 24.0
+    return [round(c / mean, 4) for c in counts]
+
+
+def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, min_samples: int = 1,
+                  tz_offset_hours: float = 0.0) -> tuple[list[Spec], list[dict]]:
     specs: list[Spec] = []
     fits: list[dict] = []
     summary = run.summary()
@@ -87,9 +101,15 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
             dist_spec, report = fit_samples(samples)
             report["component"] = comp
             fits.append(report)
+            params: dict[str, Any] = {"interarrival": dist_spec}
+            profile = arrival_profile(run, comp, tz_offset_hours)
+            note = _fit_note(report, "arrival gaps")
+            if profile is not None:
+                params["profile"] = profile
+                note += f"; hourly profile from {len(samples) + 1} instants (tz offset {tz_offset_hours:+g} h)"
             specs.append(Spec(name=name, type="Source", description=f"Arrival process {comp!r} measured from {run.source}",
-                              tags=[run.source, "measured", "arrivals"], params={"interarrival": dist_spec},
-                              provenance=prov.model_copy(update={"notes": _fit_note(report, "arrival gaps")})))
+                              tags=[run.source, "measured", "arrivals"], params=params,
+                              provenance=prov.model_copy(update={"notes": note})))
             continue
         waits = [w for w in run.waits(comp) if w is not None]
         if waits and len(waits) >= max(1, min_samples) and "/" not in comp:

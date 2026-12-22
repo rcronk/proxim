@@ -1,0 +1,10 @@
+name: home-projects/phone-refresh
+type: Delay
+description: The web app re-reads the result file every four seconds while a request is in flight.
+tags: [home-projects, datasheet]
+params:
+  delay: {dist: uniform, low: 0 s, high: 4 s}
+provenance:
+  source: datasheet
+  date: "2026-12-22"
+  notes: "web/src/app/process-now.tsx: setTimeout(poll, 4000)."

@@ -10,6 +10,20 @@ from ..monitors import LevelMonitor, SampleMonitor
 from .base import Component, Item, Param, QueueSpec, registry, resolve_attr, spec_value
 
 
+def _clock_to_seconds(t, owner: str) -> float:
+    if isinstance(t, (int, float)):
+        return float(t)
+    parts = str(t).split(":")
+    try:
+        h, m = int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
+        sec = int(parts[2]) if len(parts) > 2 else 0
+    except (ValueError, IndexError):
+        raise ModelError(f"{owner}: schedule time {t!r} must look like 'HH:MM' or 'HH:MM:SS'") from None
+    if not (0 <= h < 24 and 0 <= m < 60 and 0 <= sec < 60):
+        raise ModelError(f"{owner}: schedule time {t!r} out of range")
+    return h * 3600.0 + m * 60.0 + sec
+
+
 @registry.register
 class Source(Component):
     """Generates items with a given interarrival distribution."""
@@ -25,11 +39,27 @@ class Source(Component):
         "size": Param("data", default=0.0, description="item size in bytes"),
         "work": Param("time", description="work content in seconds at speed 1"),
         "attrs": Param(kind="dict", description="per-item attributes: constants or distributions"),
+        "profile": Param(kind="list", description="24 hourly weights shaping arrivals over the day; the mean rate stays "
+                                                   "1/mean(interarrival) (time 0 is midnight)"),
+        "schedule": Param(kind="list", description="daily clock times ('07:07') to emit one item at; replaces interarrival"),
     }
 
     def __init__(self, name, **values):
+        if values.get("schedule") is not None and "interarrival" not in values:
+            values["interarrival"] = 86400.0  # satisfies the required param; the schedule drives timing
         super().__init__(name, **values)
         self._attr_values = {k: resolve_attr(v) for k, v in (self.values.get("attrs") or {}).items()}
+        prof = self.values.get("profile")
+        if prof is not None:
+            if not isinstance(prof, (list, tuple)) or len(prof) != 24 or any((not isinstance(w, (int, float))) or w < 0 for w in prof):
+                raise ModelError(f"{name}: profile must be 24 non-negative hourly weights")
+            if sum(prof) <= 0:
+                raise ModelError(f"{name}: profile weights must not all be zero")
+        sched = self.values.get("schedule")
+        if sched is not None:
+            self._schedule_offsets = sorted(_clock_to_seconds(t, name) for t in sched)
+            if not self._schedule_offsets:
+                raise ModelError(f"{name}: schedule must list at least one clock time")
 
     def setup(self):
         self.generated = 0
@@ -46,18 +76,51 @@ class Source(Component):
         return item
 
     def process(self):
+        if self.values.get("schedule") is not None:
+            yield from self._scheduled()
+            return
         start = self.param("start") or 0.0
         if start > 0:
             yield self.timeout(start)
         limit = self.param("count")
         first = self.param("first_at_start")
+        profile = self.values.get("profile")
+        if profile is not None:
+            weights = [w / (sum(profile) / 24.0) for w in profile]  # mean weight 1 over the day
+            peak = max(weights)
         while limit is None or self.generated < limit:
             if not (first and self.generated == 0):
-                yield self.timeout(self.sample("interarrival"))
+                if profile is None:
+                    yield self.timeout(self.sample("interarrival"))
+                else:
+                    # Non-homogeneous arrivals by thinning: run at the peak rate, keep an arrival with
+                    # probability weight(hour)/peak. The accepted process has rate weight(hour)/mean(interarrival).
+                    while True:
+                        yield self.timeout(self.sample("interarrival") / peak)
+                        hour = int((self.now % 86400.0) // 3600.0)
+                        if self.rng.random() * peak < weights[hour]:
+                            break
             item = self.make_item()
             self.generated += 1
             item.enter(self.full_name, self.now)
             yield self.send("out", item)
+
+    def _scheduled(self):
+        limit = self.param("count")
+        day = 0
+        while limit is None or self.generated < limit:
+            for off in self._schedule_offsets:
+                t = day * 86400.0 + off
+                if t < self.now:
+                    continue
+                yield self.timeout(t - self.now)
+                item = self.make_item()
+                self.generated += 1
+                item.enter(self.full_name, self.now)
+                yield self.send("out", item)
+                if limit is not None and self.generated >= limit:
+                    return
+            day += 1
 
     def extra_stats(self, now):
         return {"generated": self.generated}
@@ -109,8 +172,11 @@ class Server(Component):
     """Serves items with `capacity` parallel servers, or via a shared resource."""
     type_name = "Server"
     inputs = ["in"]
-    outputs = ["out"]
+    outputs = ["out", "failed"]
+    optional_outputs = ("failed",)  # failures leave by `out` when nothing is connected here
     params = {
+        "failure": Param("dimensionless", default=0.0, description="probability (or expression) that service fails; "
+                                                                   "failed items leave by `failed`, or by `out` if it is unconnected"),
         "capacity": Param("count", default=1, description="parallel servers (ignored when `resource` is set)"),
         "service_time": Param("time", description="service time; defaults to item.work / speed"),
         "speed": Param("dimensionless", default=1.0, description="divides item work to get service time"),
@@ -125,6 +191,7 @@ class Server(Component):
         self.waiting = LevelMonitor(self.now)
         self.service = SampleMonitor()
         self.preempted = 0
+        self.failed = 0
         res_name = self.param("resource")
         if res_name:
             if res_name not in self.ctx.resources:
@@ -141,6 +208,7 @@ class Server(Component):
         self.waiting.reset(now)
         self.service.reset()
         self.preempted = 0
+        self.failed = 0
         if not self._shared:
             self._res.reset(now)
 
@@ -192,13 +260,22 @@ class Server(Component):
             self.busy.decrement(self.now)
         self.service.add(served)
         item.meta["service_time"] = item.meta.get("service_time", 0.0) + served
+        p_fail = self.sample("failure", item) or 0.0
+        if p_fail > 0 and self.rng.random() < p_fail:
+            self.failed += 1
+            item.meta["failures"] = item.meta.get("failures", 0) + 1
+            item.attrs["tries"] = item.attrs.get("tries", 0) + 1
+            self.log("fail", item, level="info")
+            port = "failed" if self.out_ports["failed"].target is not None else "out"
+            yield self.send(port, item)
+            return
         yield self.send("out", item)
 
     def extra_stats(self, now):
         cap = self._res.capacity if not self._shared else None
         busy_mean = self.busy.time_weighted_mean(now)
         d = {"busy": self.busy.summary(now), "service": self.service.summary(), "preempted": self.preempted,
-             "capacity": cap, "resource": self.param("resource")}
+             "failed": self.failed, "capacity": cap, "resource": self.param("resource")}
         if cap:
             d["utilization"] = busy_mean / cap
         else:

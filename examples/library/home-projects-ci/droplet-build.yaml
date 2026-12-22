@@ -1,0 +1,8 @@
+name: home-projects-ci/droplet-build
+type: Server
+description: '''droplet-build'' measured from csv'
+params:
+  service_time: {dist: lognormal, mean: 92.39678551585001, std: 12.348923050322528}
+tags: [csv, measured]
+provenance: {source: measurement, measurement_id: 39e6a741256c, date: '2026-12-22',
+  author: rcronk, notes: 'fit lognormal to 38 samples (ks=0.1188989454597652, p=0.6134927515611757)'}
