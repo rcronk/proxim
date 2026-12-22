@@ -292,6 +292,7 @@ proposed spec via DST-3.
 | ANA-6 stability flags | Done: saturation, growing queues, growing WIP, drops. |
 | VAL-4 calibration history | Done (2026-12-22): `calibrate --store` records each calibrated parameter with its resolved value and originating spec; `proxim history` and the MCP `calibration_history` tool list them with drift (first vs last mean) per spec and parameter. |
 | MCP-5 CLI with identical JSON | Done for run, experiment, sensitivity, optimize, import, propose (`--format json`). |
+| NFR-4 performance | Benchmark test in `tests/test_golden.py` (>= 100k events/s). Measured 2026-12-22 on this WSL machine: the packing line ran 2.95M events in 15.2 s (194k events/s, 210 MB), so 10M events take about 50 s. |
 | NeXosim backend, GUI | Not started (Later). |
 
 ### Additions after modelling a real latency-bound system (2026-12-21, home-projects loop)
