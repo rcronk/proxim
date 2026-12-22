@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 263 tests).
+and each is traced to a test (`uv run pytest`, 277 tests).
 
 ## Install
 
@@ -239,10 +239,10 @@ uv run proxim-mcp            # stdio; or: uv run proxim mcp -- --max-duration 1e
 
 Claude Code: `claude mcp add proxim -- uv --directory /path/to/proxim run proxim-mcp`.
 
-Tools (43): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
+Tools (45): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
 `import_model`, `import_model_file`, `clone_model`, `swap_component`, `compare_swap`, `export_model`, `describe_model`, `add_component`, `remove_component`,
 `add_resource`, `connect`, `set_parameter`, `validate_model`, `run`, `get_results`,
-`get_metric`, `list_metrics`, `analyze_bottlenecks`, `critical_path`, `explain`,
+`get_metric`, `list_metrics`, `analyze_bottlenecks`, `critical_path`, `explain`, `diagram`, `animate`,
 `run_experiment`, `compare_scenarios`, `sweep`, `sensitivity`, `optimize`,
 `import_measurements`, `propose_specs`, `validate_against_measurements`, `describe_measurements`,
 `calibrate`, `calibration_history`, `record_prediction`, `check_prediction`, `list_predictions`,
@@ -349,6 +349,42 @@ and `calibration_history` reads them back.
 `calibrate` adjusts chosen parameters within bounds to minimize that error. `record_prediction`
 stores what the model predicts before you change the real system; `check_prediction` compares
 it with measurements taken afterwards. Predictions and experiments persist in SQLite.
+
+## Diagrams and animation
+
+`proxim diagram MODEL` draws the model as a layered, left-to-right SVG: one box per component
+with a type icon, its name, the parameters that matter (interarrival, service time, delay,
+period, capacity, failure) each with a small sketch of the distribution's shape, the item
+kinds it produces or completes (each kind has its own icon and colour), composites as dashed
+groups, and feedback connections as dashed amber loops. That picture is for checking that the
+model is the system you meant before trusting any number from it.
+
+Give it a run (`--duration`, `--results RUN.json`, or a results JSON saved by `proxim run
+--save`) and the diagram becomes a picture of the run: components are colored by utilization
+(green, yellow, orange, red), the busiest three carry a red #1/#2/#3 badge, edges are weighted
+by flow and labelled with queue lengths, and numbered notes under the diagram carry what the
+report would say: warnings, stability flags, the busiest component's queue and wait, the real
+code components, end-to-end latencies, and for a timer-bound system how long items wait for
+the next poll.
+
+```bash
+uv run proxim diagram examples/ci_pipeline.yaml --out ci.svg                       # structure
+uv run proxim diagram examples/ci_pipeline.yaml --duration "24 h" --out ci.svg     # colored by a run
+uv run proxim diagram examples/ci_pipeline.yaml --duration "24 h" --out ci.png     # needs `pip install proxim[png]`
+uv run proxim diagram examples/ci_pipeline.yaml --format dot | dot -Tpdf > ci.pdf  # Graphviz
+uv run proxim diagram examples/ci_pipeline.yaml --duration "8 h" --animate --out ci.html
+```
+
+`--animate` writes a self-contained HTML page that replays the run's event log on the same
+diagram: items move along the edges as tokens (shape and colour by kind), pile up in front
+of the component they wait for, and the node darkens with the items in service; the corner
+of each node shows waiting · in service. Play, pause, change speed (simulated seconds per
+real second) and scrub through time. `--window "1 h:3 h"` replays one interval and
+`--max-events` caps the rows embedded. The MCP tools are `diagram` (svg or dot, optionally
+written to a file) and `animate` (runs the model with trace logging and writes the page).
+
+[examples/diagrams/](examples/diagrams/) holds the loop model and the CI model drawn from a
+run, and the packing line's structure.
 
 ## Real code in the loop
 

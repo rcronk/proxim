@@ -92,7 +92,7 @@ class Source(Component):
         work = self.sample("work")
         item = self.ctx.new_item(kind=self.param("kind"), created=self.now, priority=self.sample("priority"),
                                  size=self.sample("size") or 0.0, work=work, attrs=attrs)
-        self.log("create", item)
+        self.log("create", item, item_kind=item.kind)
         return item
 
     def process(self):

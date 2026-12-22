@@ -1,6 +1,7 @@
 # proxim Requirements
 
-Status: v1.0 implemented 2026-12-21; v1.1 (software-in-the-loop, section 5.12) 2026-12-22.
+Status: v1.0 implemented 2026-12-21; v1.1 (software-in-the-loop, section 5.12) and v1.2
+(visualization, section 5.13) 2026-12-22.
 Every Must is implemented and traced to a test (tests/test_golden.py enforces this).
 Should/May status is in section 10.
 
@@ -283,6 +284,37 @@ simulated rest. This refines ENG-7, which only named an "external adapter".
 - SIL-8 May: hardware-in-the-loop (a device on a serial or USB link standing
   in for a component) under wall-clock pacing. Not started.
 
+### 5.13 Visualization (VIS)
+
+Added 2026-12-22. A diagram teaches someone how the system works, lets the
+author check that the model is the system they meant, and shows where it backs
+up; an animation shows the flow and the pile-ups happening.
+
+- VIS-1 Must draw any model as a layered left-to-right diagram (SVG, plus a
+  Graphviz DOT export): a box per component with a type icon, its connections
+  with port names where they are not the defaults, composites as groups, and
+  feedback connections distinguishable from forward flow.
+- VIS-2 Must, given a run's results, color components by utilization, badge the
+  busiest, weight edges by flow, label them with queue lengths, and show each
+  component's utilization and wait on the box.
+- VIS-3 Must carry callouts: warnings and stability flags from the run, the
+  busiest component's evidence, real-code components, end-to-end latencies,
+  and in the static picture the spec a component came from, arrival profiles
+  and modelled outages; each shown parameter carries a sketch of its
+  distribution's shape (constant, uniform, normal, lognormal, exponential,
+  empirical, ...).
+- VIS-4 Must give each item kind its own icon and colour, on the sources that
+  make it and the sinks that complete it, with a legend.
+- VIS-5 Should replay a run as an animation (self-contained HTML): items move
+  along the edges as tokens, wait in front of the component they are queued
+  for, nodes darken with items in service; play, pause, speed and a time
+  scrubber; a time window and a row cap for large runs.
+- VIS-6 Must be reachable from the CLI (`proxim diagram`, with `--swap` and
+  `--override` like `run`) and from MCP (`diagram`, `animate`), and accept a
+  results JSON saved by `proxim run --save`.
+- VIS-7 May: PNG through cairosvg (`proxim[png]`); a wrapped layout for very
+  long chains; live view of a paced run.
+
 ## 6. Non-functional requirements
 
 - NFR-1 Python 3.12+. Dependencies: simpy, numpy, scipy, pydantic, pyyaml,
@@ -317,6 +349,8 @@ simulated rest. This refines ENG-7, which only named an "external adapter".
   wall-clock pacing, external adapter component.
 - v1.1 (2026-12-22) Software-in-the-loop: real code swapped in for a component,
   stub-vs-real comparison, recalibration from recorded real calls (SIL-1..7).
+- v1.2 (2026-12-22) Diagrams colored by a run, callouts, item and distribution
+  icons, DOT export, HTML animation of the event log (VIS-1..6).
 - Later: NeXosim backend, hardware-in-the-loop (SIL-8), GUI.
 
 ## 8. Open questions
@@ -477,6 +511,18 @@ reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round
 | Phone syncs push several events at once (335 bursts of 720 events, mean 2.15), so the brain ran 12 times a day in the model against 7.5 measured | `Source.burst` (items per arrival) and `propose --burst-window`, which fits the gaps between bursts and the burst sizes. |
 | Three runs in 29 days waited hours because the PC was off | `brain_poll` carries `uptime`/`downtime` from those outages: the mean wait gains the measured tail without moving p50 or p90. |
 
+### Visualization (2026-12-22)
+
+| Item | Status |
+|---|---|
+| VIS-1 layered diagram, DOT | Done: `proxim/diagram.py` (own layout: cycle breaking, longest-path ranks, barycenter ordering, composites grouped); `tests/test_diagram.py`. |
+| VIS-2 run overlay | Done: utilization colours, #1..#3 badges, flow-weighted edges, queue labels, util/wait/in/dropped per box. |
+| VIS-3 callouts, distribution sketches | Done: numbered notes from `analysis.warnings`, `stability`, `bottlenecks`, sinks' latency, real code, specs, profiles, outages, pollers' batch age when nothing is busy. |
+| VIS-4 item kind icons | Done: Okabe-Ito colours, six shapes, legend. |
+| VIS-5 animation | Done: `animation_html` replays create/send/receive/complete/fail/drop rows from a trace-level log; Source `create` rows now carry `item_kind` (golden digest updated deliberately). Not yet watched in a browser by the author: the script passes `node --check` and the DOM logic is exercised only by structure tests. |
+| VIS-6 CLI and MCP | Done: `proxim diagram` (svg/dot/png/html, `--results`, `--animate`, `--window`), MCP `diagram` and `animate`. |
+| VIS-7 PNG, wrapping, live view | PNG done through the `png` extra; wrapping and live view not started. |
+
 ### Software-in-the-loop (2026-12-22, use case stated in full)
 
 | Item | Status |
@@ -550,3 +596,4 @@ Session, breakage cases) and reported 16 friction points; all are fixed with tes
 | Private data | The home-projects repository stays private; only timing summaries and timestamps cross into proxim files, never addresses, names, phone numbers or credentials. |
 | Production systems | proxim reads the real systems (logs, health endpoints) and never changes them; a change to the poller or the droplet goes through a pull request in the home-projects repository, and the user applies it. |
 | Overnight work | When asked to "keep busy overnight", work is committed and pushed as it lands, with a self-contained report in the morning and no check-ins in between. |
+| Diagrams | Stated 2026-12-22: diagrams with bottleneck colouring, callouts, item and distribution icons, and an animation of items flowing, both to teach how a system works and to check the model is set up as intended. Promoted to requirement group VIS (section 5.13); implemented the same day. |

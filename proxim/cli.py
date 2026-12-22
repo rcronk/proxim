@@ -20,6 +20,7 @@ from .model import Model
 from .optimize import optimize
 from .results import Results
 from .specs import default_library
+from .units import to_base
 
 
 def _val(text: str) -> Any:
@@ -106,6 +107,59 @@ def cmd_run(a) -> int:
         print(analysis.report(r, fmt="json"))
     else:
         print(analysis.report(r, title=a.title))
+    return 0
+
+
+def cmd_diagram(a) -> int:
+    """Draw a model (SVG, DOT or an HTML animation), colored from a run when results are given or made."""
+    from . import diagram
+    if a.model.endswith(".json"):
+        r = Results.from_dict(json.loads(Path(a.model).read_text(encoding="utf-8")))
+        if not r.model_dict:
+            raise ProximError("this results JSON carries no model; save it with `proxim run --save` or give the model YAML")
+        m = Model.from_dict(r.model_dict)
+    else:
+        m = _load_model(a)
+        r = None
+        if a.results:
+            r = Results.from_dict(json.loads(Path(a.results).read_text(encoding="utf-8")))
+        elif a.duration or a.items:
+            level = "trace" if a.animate else "off"
+            r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level=level,
+                      log_max_rows=a.max_events if a.animate else 0)
+    out = a.out
+    fmt = a.format or (Path(out).suffix.lstrip(".").lower() if out else "svg")
+    if a.animate or fmt == "html":
+        if r is None:
+            raise ProximError("an animation needs a run: give --duration (or --items), or a results JSON saved with --log-level trace")
+        window = None
+        if a.window:
+            lo, hi = a.window.split(":", 1)
+            window = (float(to_base(lo, "time")), float(to_base(hi, "time")))
+        text = diagram.animation_html(m, r, title=a.title, max_rows=a.max_events, window=window)
+        fmt = "html"
+    elif fmt == "dot":
+        text = diagram.to_dot(m, r)
+    elif fmt == "png":
+        text = None
+    else:
+        text = diagram.render_svg(m, r, title=a.title)
+        fmt = "svg"
+    if fmt == "png":
+        try:
+            import cairosvg
+        except ImportError:
+            raise ProximError("PNG output needs cairosvg: pip install cairosvg (or write .svg)") from None
+        if not out:
+            raise ProximError("PNG output needs --out FILE.png")
+        cairosvg.svg2png(bytestring=diagram.render_svg(m, r, title=a.title).encode(), write_to=out, output_width=a.width)
+        print(f"wrote {out}", file=sys.stderr)
+        return 0
+    if out:
+        Path(out).write_text(text, encoding="utf-8")
+        print(f"wrote {out} ({len(text) // 1024} KB, {fmt})", file=sys.stderr)
+    else:
+        print(text)
     return 0
 
 
@@ -500,6 +554,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--realtime-factor", type=float, default=None,
                    help="pace to wall clock: wall seconds per simulated second (1.0 = real time)")
     p.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser("diagram", help="draw a model: SVG/DOT/PNG, or an HTML animation of a run (VIS)")
+    p.add_argument("model", help="model YAML, or a results JSON saved with `proxim run --save`")
+    run_args(p)
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
+    p.add_argument("--override", action="append", help="path=value (repeatable)")
+    p.add_argument("--results", default=None, help="results JSON to color the diagram from (else --duration runs the model)")
+    p.add_argument("--out", default=None, help="output file; the extension picks svg, dot, png or html")
+    p.add_argument("--format", choices=["svg", "dot", "png", "html"], default=None)
+    p.add_argument("--animate", action="store_true", help="HTML animation replaying the run's event log (needs a run)")
+    p.add_argument("--window", default=None, metavar="START:END", help="animate only this simulated interval, e.g. '1 h:3 h'")
+    p.add_argument("--max-events", type=int, default=40_000, help="event rows kept for the animation")
+    p.add_argument("--width", type=int, default=2000, help="PNG width in pixels")
+    p.add_argument("--title", default=None)
+    p.set_defaults(fn=cmd_diagram)
 
     p = sub.add_parser("report", help="report from saved results JSON")
     p.add_argument("results")

@@ -1,0 +1,221 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3864" height="545" viewBox="0 0 3864 545" font-family="Inter, Helvetica, Arial, sans-serif" font-size="12">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#5b6b7b"/></marker><marker id="arrow-back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#b08a2e"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="24" y="30" font-size="17" font-weight="600" fill="#1f2d3d">home-projects-loop</text>
+<text x="24" y="46" fill="#6b7a89">components colored by utilization; edge width by flow; numbered notes below</text>
+<path d="M254.0 260.5 C302.0 260.5 302.0 252.5 350.0 252.5" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="phone_capture|phone_to_droplet"/>
+<rect x="281.8" y="240.9" width="22.8" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="293.2" y="250.9" text-anchor="middle" fill="#4a5a6a" font-size="10.5">186</text>
+<path d="M580.0 252.5 C628.0 252.5 628.0 253.0 676.0 253.0" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="phone_to_droplet|droplet_commit"/>
+<rect x="607.8" y="235.7" width="22.8" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="619.2" y="245.7" text-anchor="middle" fill="#4a5a6a" font-size="10.5">186</text>
+<path d="M906.0 253.0 C954.0 253.0 954.0 192.5 1002.0 192.5" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="droplet_commit|droplet_push"/>
+<rect x="933.8" y="216.4" width="22.8" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="945.2" y="226.4" text-anchor="middle" fill="#4a5a6a" font-size="10.5">186</text>
+<path d="M1232.0 192.5 C1280.0 192.5 1280.0 180.0 1328.0 180.0" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="droplet_push|pending"/>
+<rect x="1240.2" y="171.5" width="62.0" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="1271.2" y="181.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">→ new; 186</text>
+<path d="M1558.0 192.5 C1606.0 192.5 1606.0 192.5 1654.0 192.5" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="pending|brain_poll"/>
+<rect x="1521.4" y="175.5" width="151.6" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="1597.2" y="185.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">186; queue 0.1 avg, 15 max</text>
+<path d="M1884.0 192.5 C1932.0 192.5 1932.0 192.5 1980.0 192.5" fill="none" stroke="#5b6b7b" stroke-width="2.4" marker-end="url(#arrow)" data-edge="brain_poll|brain_run"/>
+<rect x="1914.6" y="175.5" width="17.2" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="1923.2" y="185.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">71</text>
+<path d="M2210.0 210.0 C2258.0 210.0 2258.0 140.0 2306.0 140.0" fill="none" stroke="#5b6b7b" stroke-width="2.4" marker-end="url(#arrow)" data-edge="brain_run|brain_push"/>
+<rect x="2240.6" y="170.4" width="17.2" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="2249.2" y="180.4" text-anchor="middle" fill="#4a5a6a" font-size="10.5">71</text>
+<path d="M2210.0 175.0 C2258.0 175.0 2258.0 245.0 2306.0 245.0" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="brain_run|unbatch_failed"/>
+<rect x="2207.0" y="180.6" width="84.4" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="2249.2" y="190.6" text-anchor="middle" fill="#4a5a6a" font-size="10.5">failed → in; 0</text>
+<path d="M2536.0 245.0 C2584.0 245.0 2584.0 245.0 2632.0 245.0" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="unbatch_failed|wait_for_next_event"/>
+<rect x="2569.4" y="228.0" width="11.6" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="2575.2" y="238.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">0</text>
+<path d="M2862.0 245.0 C2912.0 245.0 2912.0 345.0 2862.0 345.0 L1328.0 345.0 C1278.0 345.0 1278.0 205.0 1328.0 205.0" fill="none" stroke="#b08a2e" stroke-width="1.4" marker-end="url(#arrow-back)" stroke-dasharray="6 4" data-edge="wait_for_next_event|pending"/>
+<rect x="2064.0" y="329.0" width="62.0" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="2095.0" y="339.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">→ retry; 0</text>
+<path d="M2536.0 140.0 C2584.0 140.0 2584.0 140.0 2632.0 140.0" fill="none" stroke="#5b6b7b" stroke-width="2.4" marker-end="url(#arrow)" data-edge="brain_push|unbatch"/>
+<rect x="2566.6" y="123.0" width="17.2" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="2575.2" y="133.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">71</text>
+<path d="M2862.0 140.0 C2910.0 140.0 2910.0 192.5 2958.0 192.5" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="unbatch|droplet_sync"/>
+<rect x="2825.4" y="140.0" width="151.6" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="2901.2" y="150.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">186; queue 0.1 avg, 15 max</text>
+<path d="M3188.0 192.5 C3236.0 192.5 3236.0 192.5 3284.0 192.5" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="droplet_sync|phone_refresh"/>
+<rect x="3215.8" y="175.5" width="22.8" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="3227.2" y="185.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">186</text>
+<path d="M3514.0 192.5 C3562.0 192.5 3562.0 192.5 3610.0 192.5" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="phone_refresh|phone"/>
+<rect x="3541.8" y="175.5" width="22.8" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="3553.2" y="185.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">186</text>
+<path d="M254.0 117.0 C302.0 117.0 302.0 132.5 350.0 132.5" fill="none" stroke="#5b6b7b" stroke-width="1.5" marker-end="url(#arrow)" data-edge="briefing_schedule|briefing_run"/>
+<rect x="287.4" y="105.0" width="11.6" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="293.2" y="115.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">6</text>
+<path d="M580.0 132.5 C628.0 132.5 628.0 132.5 676.0 132.5" fill="none" stroke="#5b6b7b" stroke-width="1.5" marker-end="url(#arrow)" data-edge="briefing_run|briefing_done"/>
+<rect x="613.4" y="115.5" width="11.6" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="619.2" y="125.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">6</text>
+<g data-node="phone_capture"><rect x="24" y="200.0" width="230" height="121" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<path d="M34 208.0 L47 215.0 L34 222.0 Z" fill="#1f2d3d"/>
+<text x="54" y="219.0" font-weight="600" fill="#1f2d3d">phone_capture</text>
+<text x="246" y="315.0" text-anchor="end" fill="#6b7a89" font-size="10">Source</text>
+<rect x="33" y="234.0" width="3.5" height="4" fill="#4a5a6a"/><rect x="37" y="229.0" width="3.5" height="9" fill="#4a5a6a"/><rect x="41" y="226.0" width="3.5" height="12" fill="#4a5a6a"/><rect x="45" y="231.0" width="3.5" height="7" fill="#4a5a6a"/><rect x="49" y="233.0" width="3.5" height="5" fill="#4a5a6a"/><rect x="53" y="235.0" width="3.5" height="3" fill="#4a5a6a"/>
+<text x="64" y="236.0" fill="#2f3f4f" font-size="11">interarrival: empirical ~2.078 h,…</text>
+<rect x="33" y="249.0" width="3.5" height="4" fill="#4a5a6a"/><rect x="37" y="244.0" width="3.5" height="9" fill="#4a5a6a"/><rect x="41" y="241.0" width="3.5" height="12" fill="#4a5a6a"/><rect x="45" y="246.0" width="3.5" height="7" fill="#4a5a6a"/><rect x="49" y="248.0" width="3.5" height="5" fill="#4a5a6a"/><rect x="53" y="250.0" width="3.5" height="3" fill="#4a5a6a"/>
+<text x="64" y="251.0" fill="#2f3f4f" font-size="11">burst: empirical ~2.149, n=335</text>
+<line x1="45" y1="268.0" x2="45" y2="256.0" stroke="#4a5a6a" stroke-width="2"/>
+<text x="64" y="266.0" fill="#2f3f4f" font-size="11">size: constant ~0 B</text>
+<circle cx="39" cy="278.0" r="5" fill="#0072B2"/>
+<text x="48" y="281.0" fill="#2f3f4f" font-size="10.5">event</text>
+<text x="34" y="297.0" fill="#1f2d3d" font-size="10.5">in 0</text>
+</g>
+<g data-node="phone_to_droplet"><rect x="350" y="207.5" width="230" height="90" rx="7" fill="#9bd09b" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="366" cy="222.5" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="372.0" y1="222.5" x2="374.5" y2="222.5" stroke="#1f2d3d" stroke-width="2"/><line x1="369.0" y1="227.7" x2="370.2" y2="229.9" stroke="#1f2d3d" stroke-width="2"/><line x1="363.0" y1="227.7" x2="361.8" y2="229.9" stroke="#1f2d3d" stroke-width="2"/><line x1="360.0" y1="222.5" x2="357.5" y2="222.5" stroke="#1f2d3d" stroke-width="2"/><line x1="363.0" y1="217.3" x2="361.8" y2="215.1" stroke="#1f2d3d" stroke-width="2"/><line x1="369.0" y1="217.3" x2="370.2" y2="215.1" stroke="#1f2d3d" stroke-width="2"/>
+<text x="380" y="226.5" font-weight="600" fill="#1f2d3d">phone_to_droplet</text>
+<text x="572" y="291.5" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
+<rect x="359" y="241.5" width="3.5" height="4" fill="#4a5a6a"/><rect x="363" y="236.5" width="3.5" height="9" fill="#4a5a6a"/><rect x="367" y="233.5" width="3.5" height="12" fill="#4a5a6a"/><rect x="371" y="238.5" width="3.5" height="7" fill="#4a5a6a"/><rect x="375" y="240.5" width="3.5" height="5" fill="#4a5a6a"/><rect x="379" y="242.5" width="3.5" height="3" fill="#4a5a6a"/>
+<text x="390" y="243.5" fill="#2f3f4f" font-size="11">service_time: empirical ~234.9 ms…</text>
+<line x1="371" y1="260.5" x2="371" y2="248.5" stroke="#4a5a6a" stroke-width="2"/>
+<text x="390" y="258.5" fill="#2f3f4f" font-size="11">capacity: constant ~100</text>
+<text x="360" y="273.5" fill="#1f2d3d" font-size="10.5">util 0% · in 186</text>
+</g>
+<g data-node="droplet_commit"><rect x="676" y="208.0" width="230" height="90" rx="7" fill="#9bd09b" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="692" cy="223.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="698.0" y1="223.0" x2="700.5" y2="223.0" stroke="#1f2d3d" stroke-width="2"/><line x1="695.0" y1="228.2" x2="696.2" y2="230.4" stroke="#1f2d3d" stroke-width="2"/><line x1="689.0" y1="228.2" x2="687.8" y2="230.4" stroke="#1f2d3d" stroke-width="2"/><line x1="686.0" y1="223.0" x2="683.5" y2="223.0" stroke="#1f2d3d" stroke-width="2"/><line x1="689.0" y1="217.8" x2="687.8" y2="215.6" stroke="#1f2d3d" stroke-width="2"/><line x1="695.0" y1="217.8" x2="696.2" y2="215.6" stroke="#1f2d3d" stroke-width="2"/>
+<text x="706" y="227.0" font-weight="600" fill="#1f2d3d">droplet_commit</text>
+<text x="898" y="292.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
+<rect x="685" y="242.0" width="3.5" height="4" fill="#4a5a6a"/><rect x="689" y="237.0" width="3.5" height="9" fill="#4a5a6a"/><rect x="693" y="234.0" width="3.5" height="12" fill="#4a5a6a"/><rect x="697" y="239.0" width="3.5" height="7" fill="#4a5a6a"/><rect x="701" y="241.0" width="3.5" height="5" fill="#4a5a6a"/><rect x="705" y="243.0" width="3.5" height="3" fill="#4a5a6a"/>
+<text x="716" y="244.0" fill="#2f3f4f" font-size="11">service_time: empirical ~23.94 s,…</text>
+<line x1="697" y1="261.0" x2="697" y2="249.0" stroke="#4a5a6a" stroke-width="2"/>
+<text x="716" y="259.0" fill="#2f3f4f" font-size="11">capacity: constant ~100</text>
+<text x="686" y="274.0" fill="#1f2d3d" font-size="10.5">util 0% · in 186</text>
+</g>
+<g data-node="droplet_push"><rect x="1002" y="155.0" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="1018" cy="170.0" r="7" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M1018 166.0 L1018 170.0 L1021 172.0" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="1032" y="174.0" font-weight="600" fill="#1f2d3d">droplet_push</text>
+<text x="1224" y="224.0" text-anchor="end" fill="#6b7a89" font-size="10">Delay</text>
+<path d="M1010 193.0 C1014 193.0 1015 181.0 1018 181.0 C1022 181.0 1024 192.0 1036 193.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="1042" y="191.0" fill="#2f3f4f" font-size="11">delay: lognormal ~2 s</text>
+<text x="1012" y="206.0" fill="#1f2d3d" font-size="10.5">in 186</text>
+</g>
+<g data-node="pending"><rect x="1328" y="155.0" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<path d="M1337 165.0 L1344 170.0 L1337 175.0 M1344 170.0 L1351 170.0" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="1358" y="174.0" font-weight="600" fill="#1f2d3d">pending</text>
+<text x="1550" y="224.0" text-anchor="end" fill="#6b7a89" font-size="10">Merge</text>
+<text x="1338" y="191.0" fill="#1f2d3d" font-size="10.5">in 186</text>
+</g>
+<g data-node="brain_poll"><rect x="1654" y="132.0" width="230" height="121" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="1670" cy="147.0" r="7" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M1670 143.0 L1670 147.0 L1673 149.0" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M1678 141.0 l4 3 l-4 3" fill="none" stroke="#1f2d3d" stroke-width="1.5"/>
+<text x="1684" y="151.0" font-weight="600" fill="#1f2d3d">brain_poll</text>
+<text x="1876" y="247.0" text-anchor="end" fill="#6b7a89" font-size="10">Poller</text>
+<line x1="1675" y1="170.0" x2="1675" y2="158.0" stroke="#4a5a6a" stroke-width="2"/>
+<text x="1694" y="168.0" fill="#2f3f4f" font-size="11">period: constant ~5 min</text>
+<line x1="1675" y1="185.0" x2="1675" y2="173.0" stroke="#4a5a6a" stroke-width="2"/>
+<text x="1694" y="183.0" fill="#2f3f4f" font-size="11">overhead: constant ~30 s</text>
+
+<text x="1664" y="198.0" fill="#2f3f4f" font-size="11">mode: batch</text>
+<rect x="1664" y="205.0" width="10" height="10" fill="#E69F00"/>
+<text x="1678" y="213.0" fill="#2f3f4f" font-size="10.5">run</text>
+<text x="1664" y="229.0" fill="#1f2d3d" font-size="10.5">wait p95 5.327 min · in 186</text>
+<circle cx="1652" cy="254.0" r="9" fill="#1f2d3d"/><text x="1652" y="257.5" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">1</text>
+</g>
+<g data-node="brain_run"><rect x="1980" y="140.0" width="230" height="105" rx="7" fill="#9bd09b" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="1996" cy="155.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="2002.0" y1="155.0" x2="2004.5" y2="155.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1999.0" y1="160.2" x2="2000.2" y2="162.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1993.0" y1="160.2" x2="1991.8" y2="162.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1990.0" y1="155.0" x2="1987.5" y2="155.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1993.0" y1="149.8" x2="1991.8" y2="147.6" stroke="#1f2d3d" stroke-width="2"/><line x1="1999.0" y1="149.8" x2="2000.2" y2="147.6" stroke="#1f2d3d" stroke-width="2"/>
+<text x="2010" y="159.0" font-weight="600" fill="#1f2d3d">brain_run</text>
+<text x="2202" y="239.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
+<rect x="1989" y="174.0" width="3.5" height="4" fill="#4a5a6a"/><rect x="1993" y="169.0" width="3.5" height="9" fill="#4a5a6a"/><rect x="1997" y="166.0" width="3.5" height="12" fill="#4a5a6a"/><rect x="2001" y="171.0" width="3.5" height="7" fill="#4a5a6a"/><rect x="2005" y="173.0" width="3.5" height="5" fill="#4a5a6a"/><rect x="2009" y="175.0" width="3.5" height="3" fill="#4a5a6a"/>
+<text x="2020" y="176.0" fill="#2f3f4f" font-size="11">service_time: empirical ~26.88 s,…</text>
+<line x1="2001" y1="193.0" x2="2001" y2="181.0" stroke="#4a5a6a" stroke-width="2"/>
+<text x="2020" y="191.0" fill="#2f3f4f" font-size="11">capacity: constant ~1</text>
+<line x1="2001" y1="208.0" x2="2001" y2="196.0" stroke="#4a5a6a" stroke-width="2"/>
+<text x="2020" y="206.0" fill="#2f3f4f" font-size="11">failure: constant ~0.0045</text>
+<text x="1990" y="221.0" fill="#1f2d3d" font-size="10.5">util 0% · in 71</text>
+</g>
+<g data-node="unbatch_failed"><rect x="2306" y="207.5" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<path d="M2315 222.5 L2322 222.5 M2322 222.5 L2329 217.5 M2322 222.5 L2329 227.5" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="2336" y="226.5" font-weight="600" fill="#1f2d3d">unbatch_failed</text>
+<text x="2528" y="276.5" text-anchor="end" fill="#6b7a89" font-size="10">Unbatch</text>
+<text x="2316" y="243.5" fill="#1f2d3d" font-size="10.5">in 0</text>
+</g>
+<g data-node="wait_for_next_event"><rect x="2632" y="207.5" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="2648" cy="222.5" r="7" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M2648 218.5 L2648 222.5 L2651 224.5" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="2662" y="226.5" font-weight="600" fill="#1f2d3d">wait_for_next_event</text>
+<text x="2854" y="276.5" text-anchor="end" fill="#6b7a89" font-size="10">Delay</text>
+<path d="M2642 233.5 Q2646 245.5 2664 244.5" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="2672" y="243.5" fill="#2f3f4f" font-size="11">delay: exponential ~58 min</text>
+<text x="2642" y="258.5" fill="#1f2d3d" font-size="10.5">in 0</text>
+</g>
+<g data-node="brain_push"><rect x="2306" y="102.5" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="2322" cy="117.5" r="7" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M2322 113.5 L2322 117.5 L2325 119.5" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="2336" y="121.5" font-weight="600" fill="#1f2d3d">brain_push</text>
+<text x="2528" y="171.5" text-anchor="end" fill="#6b7a89" font-size="10">Delay</text>
+<path d="M2314 140.5 C2318 140.5 2319 128.5 2322 128.5 C2326 128.5 2328 139.5 2340 140.5" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="2346" y="138.5" fill="#2f3f4f" font-size="11">delay: lognormal ~4 s</text>
+<text x="2316" y="153.5" fill="#1f2d3d" font-size="10.5">in 71</text>
+</g>
+<g data-node="unbatch"><rect x="2632" y="102.5" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<path d="M2641 117.5 L2648 117.5 M2648 117.5 L2655 112.5 M2648 117.5 L2655 122.5" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="2662" y="121.5" font-weight="600" fill="#1f2d3d">unbatch</text>
+<text x="2854" y="171.5" text-anchor="end" fill="#6b7a89" font-size="10">Unbatch</text>
+<text x="2642" y="138.5" fill="#1f2d3d" font-size="10.5">in 71</text>
+</g>
+<g data-node="droplet_sync"><rect x="2958" y="139.5" width="230" height="106" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="2974" cy="154.5" r="7" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M2974 150.5 L2974 154.5 L2977 156.5" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M2982 148.5 l4 3 l-4 3" fill="none" stroke="#1f2d3d" stroke-width="1.5"/>
+<text x="2988" y="158.5" font-weight="600" fill="#1f2d3d">droplet_sync</text>
+<text x="3180" y="239.5" text-anchor="end" fill="#6b7a89" font-size="10">Poller</text>
+<line x1="2979" y1="177.5" x2="2979" y2="165.5" stroke="#4a5a6a" stroke-width="2"/>
+<text x="2998" y="175.5" fill="#2f3f4f" font-size="11">period: constant ~5.033 min</text>
+<line x1="2979" y1="192.5" x2="2979" y2="180.5" stroke="#4a5a6a" stroke-width="2"/>
+<text x="2998" y="190.5" fill="#2f3f4f" font-size="11">overhead: constant ~1.7 s</text>
+<path d="M2973 197.5 L2978 202.5 L2973 207.5 L2968 202.5 Z" fill="#009E73"/>
+<text x="2982" y="205.5" fill="#2f3f4f" font-size="10.5">batch</text>
+<text x="2968" y="221.5" fill="#1f2d3d" font-size="10.5">wait p95 4.829 min · in 186</text>
+</g>
+<g data-node="phone_refresh"><rect x="3284" y="155.0" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="3300" cy="170.0" r="7" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M3300 166.0 L3300 170.0 L3303 172.0" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="3314" y="174.0" font-weight="600" fill="#1f2d3d">phone_refresh</text>
+<text x="3506" y="224.0" text-anchor="end" fill="#6b7a89" font-size="10">Delay</text>
+<rect x="3296" y="184.0" width="18" height="9" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="3324" y="191.0" fill="#2f3f4f" font-size="11">delay: uniform ~2 s</text>
+<text x="3294" y="206.0" fill="#1f2d3d" font-size="10.5">in 186</text>
+</g>
+<g data-node="phone"><rect x="3610" y="147.0" width="230" height="91" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<rect x="3619" y="155.0" width="14" height="14" fill="none" stroke="#1f2d3d" stroke-width="2"/><circle cx="3626" cy="162.0" r="3" fill="#1f2d3d"/>
+<text x="3640" y="166.0" font-weight="600" fill="#1f2d3d">phone</text>
+<text x="3832" y="232.0" text-anchor="end" fill="#6b7a89" font-size="10">Sink</text>
+<circle cx="3625" cy="180.0" r="5" fill="#0072B2"/>
+<text x="3634" y="183.0" fill="#2f3f4f" font-size="10.5">event</text>
+<text x="3620" y="199.0" fill="#1f2d3d" font-size="10.5">in 186</text>
+<circle cx="3608" cy="239.0" r="9" fill="#1f2d3d"/><text x="3608" y="242.5" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">2</text>
+</g>
+<g data-node="briefing_schedule"><rect x="24" y="64.0" width="230" height="106" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<path d="M34 72.0 L47 79.0 L34 86.0 Z" fill="#1f2d3d"/>
+<text x="54" y="83.0" font-weight="600" fill="#1f2d3d">briefing_schedule</text>
+<text x="246" y="164.0" text-anchor="end" fill="#6b7a89" font-size="10">Source</text>
+<line x1="45" y1="102.0" x2="45" y2="90.0" stroke="#4a5a6a" stroke-width="2"/>
+<text x="64" y="100.0" fill="#2f3f4f" font-size="11">interarrival: constant ~1 d</text>
+<line x1="45" y1="117.0" x2="45" y2="105.0" stroke="#4a5a6a" stroke-width="2"/>
+<text x="64" y="115.0" fill="#2f3f4f" font-size="11">size: constant ~0 B</text>
+<path d="M39 122.0 L44 132.0 L34 132.0 Z" fill="#CC79A7"/>
+<text x="48" y="130.0" fill="#2f3f4f" font-size="10.5">briefing</text>
+<text x="34" y="146.0" fill="#1f2d3d" font-size="10.5">in 0</text>
+</g>
+<g data-node="briefing_run"><rect x="350" y="87.5" width="230" height="90" rx="7" fill="#9bd09b" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="366" cy="102.5" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="372.0" y1="102.5" x2="374.5" y2="102.5" stroke="#1f2d3d" stroke-width="2"/><line x1="369.0" y1="107.7" x2="370.2" y2="109.9" stroke="#1f2d3d" stroke-width="2"/><line x1="363.0" y1="107.7" x2="361.8" y2="109.9" stroke="#1f2d3d" stroke-width="2"/><line x1="360.0" y1="102.5" x2="357.5" y2="102.5" stroke="#1f2d3d" stroke-width="2"/><line x1="363.0" y1="97.3" x2="361.8" y2="95.1" stroke="#1f2d3d" stroke-width="2"/><line x1="369.0" y1="97.3" x2="370.2" y2="95.1" stroke="#1f2d3d" stroke-width="2"/>
+<text x="380" y="106.5" font-weight="600" fill="#1f2d3d">briefing_run</text>
+<text x="572" y="171.5" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
+<path d="M358 125.5 C362 125.5 363 113.5 366 113.5 C370 113.5 372 124.5 384 125.5" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="390" y="123.5" fill="#2f3f4f" font-size="11">service_time: lognormal ~3.083 min</text>
+<line x1="371" y1="140.5" x2="371" y2="128.5" stroke="#4a5a6a" stroke-width="2"/>
+<text x="390" y="138.5" fill="#2f3f4f" font-size="11">capacity: constant ~1</text>
+<text x="360" y="153.5" fill="#1f2d3d" font-size="10.5">util 0% · in 6</text>
+</g>
+<g data-node="briefing_done"><rect x="676" y="87.0" width="230" height="91" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<rect x="685" y="95.0" width="14" height="14" fill="none" stroke="#1f2d3d" stroke-width="2"/><circle cx="692" cy="102.0" r="3" fill="#1f2d3d"/>
+<text x="706" y="106.0" font-weight="600" fill="#1f2d3d">briefing_done</text>
+<text x="898" y="172.0" text-anchor="end" fill="#6b7a89" font-size="10">Sink</text>
+<path d="M691 115.0 L696 125.0 L686 125.0 Z" fill="#CC79A7"/>
+<text x="700" y="123.0" fill="#2f3f4f" font-size="10.5">briefing</text>
+<text x="686" y="139.0" fill="#1f2d3d" font-size="10.5">in 6</text>
+<circle cx="674" cy="179.0" r="9" fill="#1f2d3d"/><text x="674" y="182.5" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">3</text>
+</g>
+<text x="24" y="407.0" font-weight="600" fill="#1f2d3d">Legend</text>
+<rect x="24" y="414.0" width="14" height="14" rx="3" fill="#9bd09b" stroke="#1f2d3d" stroke-width="0.8"/><text x="43" y="425.0" fill="#2f3f4f" font-size="11">idle under 50%</text>
+<rect x="142.8" y="414.0" width="14" height="14" rx="3" fill="#f3d250" stroke="#1f2d3d" stroke-width="0.8"/><text x="161.8" y="425.0" fill="#2f3f4f" font-size="11">50-80%</text>
+<rect x="212.0" y="414.0" width="14" height="14" rx="3" fill="#f6a04d" stroke="#1f2d3d" stroke-width="0.8"/><text x="231.0" y="425.0" fill="#2f3f4f" font-size="11">80-95%</text>
+<rect x="281.2" y="414.0" width="14" height="14" rx="3" fill="#e4572e" stroke="#1f2d3d" stroke-width="0.8"/><text x="300.2" y="425.0" fill="#2f3f4f" font-size="11">saturated</text>
+<rect x="369.0" y="414.0" width="14" height="14" rx="3" fill="#eef2f6" stroke="#1f2d3d" stroke-width="0.8"/><text x="388.0" y="425.0" fill="#2f3f4f" font-size="11">no utilization</text>
+<text x="497.8" y="425.0" fill="#2f3f4f" font-size="11">#1 red border: busiest component; dashed amber edge: feedback (items going back upstream)</text>
+<text x="24" y="443.0" fill="#2f3f4f" font-size="11">item kinds:</text>
+<circle cx="99" cy="439.0" r="5" fill="#0072B2"/>
+<text x="108" y="443.0" fill="#2f3f4f" font-size="11">event</text>
+<rect x="149.0" y="434.0" width="10" height="10" fill="#E69F00"/>
+<text x="163.0" y="443.0" fill="#2f3f4f" font-size="11">run</text>
+<path d="M196.6 434.0 L201.6 439.0 L196.6 444.0 L191.6 439.0 Z" fill="#009E73"/>
+<text x="205.6" y="443.0" fill="#2f3f4f" font-size="11">batch</text>
+<path d="M251.6 434.0 L256.6 444.0 L246.6 444.0 Z" fill="#CC79A7"/>
+<text x="260.6" y="443.0" fill="#2f3f4f" font-size="11">briefing</text>
+<text x="24" y="461.0" font-weight="600" fill="#1f2d3d">Notes</text>
+<circle cx="32" cy="475.0" r="8" fill="#1f2d3d"/><text x="32" y="478.5" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">1</text><text x="46" y="479.0" fill="#1f2d3d" font-size="11">brain_poll: no component is busy; items wait here for the next poll: mean 3.352 min, p95 5.307 min</text>
+<circle cx="32" cy="493.0" r="8" fill="#1f2d3d"/><text x="32" y="496.5" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">2</text><text x="46" y="497.0" fill="#1f2d3d" font-size="11">phone: 186 completed; latency mean 6.516 min, p95 10.84 min</text>
+<circle cx="32" cy="511.0" r="8" fill="#1f2d3d"/><text x="32" y="514.5" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">3</text><text x="46" y="515.0" fill="#1f2d3d" font-size="11">briefing_done: 6 completed; latency mean 2.839 min, p95 5.942 min</text>
+</svg>

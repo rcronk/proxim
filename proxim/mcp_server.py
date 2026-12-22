@@ -361,6 +361,58 @@ class Session:
         return {"result_id": result_id, "critical_path": analysis.critical_path(self._results(result_id))}
 
     @_guard
+    def diagram(self, model_id: str, result_id: str | None = None, format: str = "svg", title: str | None = None,
+                out: str | None = None) -> dict:
+        """Draw the model as a layered left-to-right diagram: SVG (default) or Graphviz DOT. With a result_id the
+        components are colored by utilization, the busiest get a red #1/#2/#3 badge, edges are weighted by flow and
+        labelled with queue lengths, and numbered notes carry warnings, stability flags, the real-code components and
+        end-to-end latencies. Item kinds have their own icon and colour; small sketches show each parameter's
+        distribution shape. Use it to check that the model is the system you meant, and to show where it backs up.
+        `out` writes the file and returns its path instead of the text."""
+        from . import diagram as _dg
+        m = self._model(model_id)
+        r = self._results(result_id) if result_id else None
+        if format not in ("svg", "dot"):
+            raise ToolError("format must be svg or dot (use animate for html)")
+        text = _dg.to_dot(m, r) if format == "dot" else _dg.render_svg(m, r, title=title)
+        if out:
+            Path(out).write_text(text, encoding="utf-8")
+            return {"model_id": model_id, "result_id": result_id, "format": format, "path": str(Path(out).resolve()),
+                    "bytes": len(text)}
+        return {"model_id": model_id, "result_id": result_id, "format": format, "content": text}
+
+    @_guard
+    def animate(self, model_id: str, duration: Any = None, seed: int = 0, warmup: Any = 0, items: int | None = None,
+                max_events: int = 40_000, out: str | None = None, title: str | None = None,
+                window: list | None = None) -> dict:
+        """Run the model with trace logging and return a self-contained HTML page that replays the run on the
+        diagram: items move along the edges as tokens (shape and colour by kind), pile up at queues, nodes darken
+        with items in service, with play/pause, speed and a time scrubber. `out` writes the file (recommended: the
+        page embeds the event rows) and returns its path; `window` [start, end] in seconds or unit strings limits
+        the replayed interval; max_events caps the rows kept."""
+        from . import diagram as _dg
+        m = self._model(model_id)
+        cfg = self._config(duration, warmup, items, max_events)
+        r = m.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, max_events=cfg.max_events,
+                  wall_time=cfg.wall_time, log_level="trace", log_max_rows=max_events)
+        rid = self._id("r")
+        self.results[rid] = r
+        win = None
+        if window:
+            if len(window) != 2:
+                raise ToolError("window must be [start, end]")
+            win = (float(to_base(window[0], "time")), float(to_base(window[1], "time")))
+        html_text = _dg.animation_html(m, r, title=title, max_rows=max_events, window=win)
+        res = {"model_id": model_id, "result_id": rid, "events": r.event_count,
+               "rows_animated": min(max_events, len(r.event_log.rows())), "bytes": len(html_text)}
+        if out:
+            Path(out).write_text(html_text, encoding="utf-8")
+            res["path"] = str(Path(out).resolve())
+        else:
+            res["content"] = html_text
+        return res
+
+    @_guard
     def explain(self, result_id: str, title: str | None = None) -> dict:
         """Markdown report of a run with the numbers behind every statement."""
         return {"result_id": result_id, "markdown": analysis.report(self._results(result_id), title=title)}
@@ -651,7 +703,7 @@ TOOL_METHODS = [
     "list_component_types", "list_specs", "get_spec", "create_spec", "create_model", "import_model", "import_model_file",
     "clone_model", "swap_component", "compare_swap", "export_model",
     "describe_model", "add_component", "remove_component", "add_resource", "connect", "set_parameter", "validate_model",
-    "run", "get_results", "get_metric", "list_metrics", "analyze_bottlenecks", "critical_path", "explain",
+    "run", "get_results", "get_metric", "list_metrics", "analyze_bottlenecks", "critical_path", "explain", "diagram", "animate",
     "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "import_measurements", "propose_specs",
     "validate_against_measurements", "describe_measurements", "calibrate", "calibration_history", "record_prediction", "check_prediction", "list_predictions",
     "save_session", "load_session", "list_units", "status",

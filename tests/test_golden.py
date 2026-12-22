@@ -12,7 +12,7 @@ from proxim.components.basic import Source, Sink, Server
 from proxim.components.routing import FanOut
 
 ROOT = Path(__file__).resolve().parent.parent
-GOLDEN_DIGEST = "488eba21220cf2d5c499150e3c0d8c7160cd95f642f2f58260cf8759a8c5a6a1"
+GOLDEN_DIGEST = "bac53c7349ae5c73c469c9a1d93647e84d0ede867a9f5a671ed6079a037dc15b"
 
 
 def golden_model():
@@ -64,7 +64,7 @@ def test_performance_budget_hundreds_of_components():
 
 def _requirement_ids():
     text = (ROOT / "REQUIREMENTS.md").read_text(encoding="utf-8")
-    return re.findall(r"^- ((?:ENG|CMP|RES|DST|LIB|IMP|EXP|ANA|VAL|MCP|API|NFR|SIL)-\d+) (Must|Should|May)", text, re.M)
+    return re.findall(r"^- ((?:ENG|CMP|RES|DST|LIB|IMP|EXP|ANA|VAL|MCP|API|NFR|SIL|VIS)-\d+) (Must|Should|May)", text, re.M)
 
 
 def test_every_must_requirement_is_referenced_by_a_test():
