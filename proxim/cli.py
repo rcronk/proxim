@@ -385,6 +385,10 @@ def cmd_sensitivity(a) -> int:
                   f"{_f(r['ci_low'], dim)} | {_f(r['ci_high'], dim)} | {sig} |")
         if none:
             print(f"\n{len(none)} knob(s) had no measurable effect: {', '.join(none)}")
+        shown = [r for r in res["ranking"] if r.get("improvement") is not None]
+        if shown and not a.maximize and all(r["improvement"] < 0 for r in shown):
+            print("\nnote: every change shown made the objective larger and is ranked as a loss, because a smaller "
+                  "objective is taken to be better. If larger is better (a throughput), pass --maximize.")
     return 0
 
 
@@ -427,6 +431,7 @@ def cmd_import(a) -> int:
         run = import_blktrace(a.source, devices=dict(d.split("=", 1) for d in a.device or []), processes=a.process)
     else:
         run = IMPORTERS[a.kind](a.source)
+    run.use_content_id()
     if a.out:
         run.save(a.out)
         print(f"saved measurement run {run.id} ({len(run.records)} records) to {a.out}", file=sys.stderr)
@@ -434,7 +439,11 @@ def cmd_import(a) -> int:
            "summary": run.summary(compact=True)}
     if run.metadata:
         out["metadata"] = run.metadata
+    if a.format != "json":
+        out = _short_floats(out)           # six significant digits read better than seventeen
     _emit(out, "json" if a.format == "json" else "yaml")
+    if a.format != "json" and a.out:
+        print(f"(`proxim measurements {a.out}` prints this as a table)", file=sys.stderr)
     return 0
 
 
@@ -668,10 +677,28 @@ def _specs(a, lib) -> int:
     return 0
 
 
-def _fact(v) -> str:
-    if isinstance(v, float):
-        return f"{v:.4g}"
-    return json.dumps(v) if isinstance(v, (dict, list)) else str(v)
+def _short_floats(obj):
+    if isinstance(obj, float):
+        return float(f"{obj:.6g}")
+    if isinstance(obj, dict):
+        return {k: _short_floats(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_short_floats(v) for v in obj]
+    return obj
+
+
+_FACT_DIMS = {"bandwidth": "data_rate", "block_size": "data", "mean_request_bytes": "data", "latency_mean": "time",
+              "span": "time"}
+
+
+def _fact(v, key: str | None = None) -> str:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return json.dumps(v) if isinstance(v, (dict, list)) else str(v)
+    if key in _FACT_DIMS:
+        return format_quantity(v, _FACT_DIMS[key])
+    if key == "iops":
+        return f"{v:.4g}/s"
+    return f"{v:.4g}" if isinstance(v, float) else str(v)
 
 
 def cmd_measurements(a) -> int:
@@ -692,9 +719,22 @@ def cmd_measurements(a) -> int:
     if facts:
         print("\nMeasured facts per component:\n")
         for comp, e in facts.items():
-            print(f"- {comp}: " + ", ".join(f"{k} {_fact(v)}" for k, v in e.items()))
+            print(f"- {comp}: " + ", ".join(f"{k} {_fact(v, k)}" for k, v in e.items()))
     if run.metadata:
-        print("\nRun metadata: " + ", ".join(f"{k} {_fact(v)}" for k, v in run.metadata.items() if v not in (None, {}, [])))
+        print("\nRun metadata: " + ", ".join(f"{k} {_fact(v, k)}" for k, v in run.metadata.items() if v not in (None, {}, [])))
+    if getattr(a, "fio", None):
+        from .importers import time_outside_device
+        rows = time_outside_device(run, MeasurementRun.load(a.fio))
+        if not rows:
+            raise ProximError(f"no read/write/discard component is in both {a.run} and {a.fio}; the first must be a "
+                              f"blktrace import and --fio a fio import of the same job")
+        print("\nTime outside the device (fio's completion latency less the trace's queue wait and time in the device):\n")
+        print(analysis._table(["direction", "fio latency", "in device", "queue wait", "outside the device", "share"],
+                              [[x["direction"], _f(x["fio_latency"], "time"), _f(x["in_device"], "time"),
+                                _f(x["queue_wait"], "time"), _f(x["outside"], "time"), f"{x['share_of_fio_latency']:.0%}"]
+                               for x in rows]))
+        print("\nThat is the path above the block layer. A model built from the trace alone leaves it out: put it in as "
+              "a Delay beside the device (a closed loop without it runs too fast).")
     print("\nIn --map, a measured component's durations are the field `duration` and its waits `wait`.")
     return 0
 
@@ -843,7 +883,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-parallel", action="store_true")
     p.set_defaults(fn=cmd_optimize)
 
-    p = sub.add_parser("import", help="import measurements")
+    p = sub.add_parser("import", help="import measurements", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=(
+        "kinds:\n"
+        "  csv             columns component, duration (or start,end), optional wait, size, kind\n"
+        "  github_actions  {\"jobs\": [...]} from the API\n"
+        "  gitlab_ci       GET /projects/:id/jobs JSON\n"
+        "  fio             fio --output-format=json (per job and direction; fsyncs as <job>/sync)\n"
+        "  blktrace        the text blkparse prints; --device 8,0=sda names a device, --process fio keeps one\n"
+        "                  program's requests (a disk is shared); flushes are timed as <device>/flush\n"
+        "  iperf3          iperf3 --json\n"
+        "  ping            ping's text output\n"
+        "then: proxim measurements RUN.json (table), proxim propose RUN.json --prefix NAME (specs)"))
     p.add_argument("kind", choices=sorted(IMPORTERS))
     p.add_argument("source")
     p.add_argument("--out", default=None, help="save the measurement run JSON here")
@@ -924,6 +974,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("measurements", help="summarize a measurement run JSON (components, counts, statistics)")
     p.add_argument("run")
+    p.add_argument("--fio", default=None, metavar="FIO_RUN.json",
+                   help="with a blktrace run: the fio import of the same job, to show the time fio saw outside the device")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.set_defaults(fn=cmd_measurements)
 

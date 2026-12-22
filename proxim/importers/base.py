@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -67,6 +68,15 @@ class MeasurementRun:
         if attrs:
             rec["attrs"] = dict(attrs)
         self.records.append(rec)
+
+    def use_content_id(self) -> "MeasurementRun":
+        """Make `id` a digest of the run's content, so importing the same file twice (or from the CLI and from an
+        MCP session) gives the same measurement id, and a spec's provenance points at one thing."""
+        h = hashlib.sha1(self.source.encode())
+        h.update(json.dumps(self.records, sort_keys=True, separators=(",", ":")).encode())
+        h.update(json.dumps(self.extras, sort_keys=True, default=str).encode())
+        self.id = h.hexdigest()[:12]
+        return self
 
     def set_extra(self, component: str, **facts) -> None:
         self.extras.setdefault(component, {}).update(facts)

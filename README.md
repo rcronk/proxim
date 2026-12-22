@@ -107,7 +107,16 @@ as a closed loop of N outstanding 4 KiB random reads over a `Server` whose servi
 the measured depth-1 latency. Its parallelism is calibrated on depths 4 to 16 and a
 saturating slowdown under overload (`load_factor`) on depth 32; the model then predicts
 IOPS and latency at depths 2, 64 and 128, which it never saw, within 6% and 3%. The sweep
-is in [examples/data/disk_sweep.csv](examples/data/disk_sweep.csv).
+is in [examples/data/disk_sweep.csv](examples/data/disk_sweep.csv). That sweep came from a
+closed-loop Python benchmark, so the plateau it shows (near 20,000 reads a second) is the
+benchmark's own limit as much as the disk's: fio on the same disk reached 90,000 a second at
+depth 16. The example shows the method; it is not a statement about the device.
+
+A model with no Sink is a closed loop: a `Source` with a `count` releases a fixed population
+that circulates through a `Merge`. Nothing completes, so item latency is empty and the report
+says so in a note; read the loop from the device's `throughput` and its wait and service.
+
+`proxim types -v` lists every component type with its parameters, ports and metrics.
 
 ## Concepts
 
@@ -365,6 +374,11 @@ confidence interval, p-value), and the JSON form carries them under `comparisons
 Component names are matched after normalization, so a measured `droplet-build` matches a
 model's `droplet_build`, and a measured `job/step` matches that step of a `Pipeline`. When
 nothing matches, the error lists the measured names and the model's names side by side.
+With a blktrace run and the fio run of the same job, `proxim measurements BLK.json --fio
+FIO.json` prints the time fio saw outside the device (its completion latency less the trace's
+queue wait and time in the device), which a model needs as a `Delay` beside the device. The
+same file gives the same measurement id every time it is imported, from the CLI or over MCP.
+
 `proxim measurements RUN.json` prints a measurement run's components and statistics, and
 `proxim metrics MODEL [--filter text]` (or a saved `--save` results JSON) lists every metric
 path with its value and unit, which is where `--metric`, `--objective` and `--map` paths

@@ -58,6 +58,10 @@ def _guard(fn):
 
 
 class Session:
+    """The MCP tools as methods: one session holds models, results, experiments and measurements by id. Every
+    public method is a tool and its docstring is the tool's description. Component types and their parameters:
+    list_component_types (CLI: `proxim types -v`)."""
+
     def __init__(self, store_path: str | Path | None = None, limits: Limits | None = None):
         self.limits = limits or Limits()
         self.store = ResultsStore(store_path or Path.home() / ".proxim" / "results.sqlite")
@@ -686,6 +690,8 @@ class Session:
             run = MeasurementRun.load(source)
         else:
             raise ToolError("kind must be one of csv, github_actions, gitlab_ci, fio, blktrace, iperf3, ping, json")
+        if kind != "json":
+            run.use_content_id()
         self.measurements[run.id] = run
         return {"measurement_id": run.id, "source": run.source, "components": run.components(), "records": len(run.records),
                 "summary": run.summary(), "metadata": run.metadata}
@@ -729,12 +735,18 @@ class Session:
         return compare_to_measurements(self._results(result_id), self._measurement(measurement_id), metric_map)
 
     @_guard
-    def describe_measurements(self, measurement_id: str) -> dict:
+    def describe_measurements(self, measurement_id: str, fio_measurement_id: str | None = None) -> dict:
         """A measurement run's components with their duration and wait sample counts and statistics, for building
-        a metric_map."""
+        a metric_map. For a blktrace run, fio_measurement_id (the fio import of the same job) adds
+        time_outside_device: fio's completion latency less the trace's queue wait and time in the device, per
+        direction, which a model needs as a Delay beside the device."""
         run = self._measurement(measurement_id)
-        return {"measurement_id": run.id, "source": run.source, "collected_at": run.collected_at, "records": len(run.records),
-                "components": run.summary(), "metadata": run.metadata}
+        out = {"measurement_id": run.id, "source": run.source, "collected_at": run.collected_at, "records": len(run.records),
+               "components": run.summary(), "metadata": run.metadata}
+        if fio_measurement_id is not None:
+            from .importers import time_outside_device
+            out["time_outside_device"] = time_outside_device(run, self._measurement(fio_measurement_id))
+        return out
 
     @_guard
     def calibrate(self, model_id: str, measurement_id: str, space: dict, duration: Any = None, warmup: Any = 0,

@@ -147,3 +147,26 @@ def test_latency_breakdown_separates_journeys_that_end_in_different_sinks():
     rows = {s["stage"]: s for s in latency_breakdown(r2)["job"]["stages"]}
     assert rows["p"]["mean_in"] == pytest.approx(1.0)
     assert rows["after"]["mean_in"] == pytest.approx(3.0)
+
+
+def test_ana_a_closed_loop_is_not_reported_as_an_error():
+    """A fixed population circulating with no Sink is a model, not a mistake; the report called it two errors."""
+    from proxim import analysis
+    from proxim.model import Model
+    m = Model.from_yaml("""
+name: loop
+components:
+  - {name: requests, type: Source, params: {interarrival: 0, count: 4, first_at_start: true, kind: io}}
+  - {name: loop, type: Merge, params: {inputs: [new, back]}}
+  - {name: disk, type: Server, params: {capacity: 2, service_time: 0.001}}
+connections:
+  - {from: requests, to: loop.new}
+  - {from: loop, to: disk}
+  - {from: disk, to: loop.back}
+""")
+    r = m.run(duration=2, warmup=0.5, seed=1)
+    ws = analysis.warnings(r)
+    assert not [w for w in ws if w["severity"] == "error"]
+    note = next(w for w in ws if w["kind"] == "closed_loop")
+    assert note["severity"] == "info" and "disk" in note["message"] and "throughput" in note["message"]
+    assert "**error**" not in analysis.report(r)

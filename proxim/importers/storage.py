@@ -400,3 +400,25 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None,
         if len(instants) > 1:
             run.set_extra(comp, measured_at="queue (Q)" if st["arrivals"] else "issue (D)")
     return run
+
+
+def time_outside_device(blk: MeasurementRun, fio: MeasurementRun) -> list[dict[str, Any]]:
+    """What a job saw beyond the block device: fio's completion latency less the trace's queue wait and time in the
+    device, per direction, for a blktrace run and a fio run of the same job. It is the path above the block layer
+    (system call, completion reaping, the virtual disk's host side) and belongs in a model as a Delay beside the
+    device, or a closed loop built from the trace alone runs too fast."""
+    out = []
+    for direction in ("read", "write", "discard"):
+        f = [c for c in fio.components() if c.endswith("/" + direction) and fio.extras.get(c, {}).get("latency_mean")]
+        b = [c for c in blk.components() if c.endswith("/" + direction) and blk.durations(c)]
+        if not f or not b:
+            continue
+        fc, bc = f[0], b[0]
+        d = blk.durations(bc)
+        w = blk.waits(bc)
+        device, wait = sum(d) / len(d), (sum(w) / len(w) if w else 0.0)
+        seen = float(fio.extras[fc]["latency_mean"])
+        out.append({"direction": direction, "fio_component": fc, "blktrace_component": bc, "fio_latency": seen,
+                    "in_device": device, "queue_wait": wait, "outside": seen - device - wait,
+                    "share_of_fio_latency": (seen - device - wait) / seen if seen else None})
+    return out

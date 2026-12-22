@@ -649,3 +649,42 @@ def test_imp_capacity_is_named_for_what_it_is():
     assert b.extras["259,0/read"]["peak_in_flight"] == b.extras["259,0/read"]["queue_depth"]
     spec = next(s for s in propose_specs(b, prefix="lab")[0] if s.name == "lab/259-0/read")
     assert "peak number of requests" in spec.description and "not the device's limit" in spec.description
+
+
+def test_imp_time_outside_the_device_and_stable_ids(tmp_path, capsys):
+    """fio's latency is 13 to 44 us above the time the block layer saw on the real captures; that path above the
+    device is what a device-only closed-loop model is missing (it read 17% high at depth 16)."""
+    from proxim.importers import import_blktrace, time_outside_device
+    from proxim.cli import main
+    from proxim.mcp_server import Session
+    rows = []
+    for i in range(50):
+        t = i * 0.001
+        rows += [(t, "Q", "R", f"{100 + 8 * i} + 8 [fio]"), (t + 2e-6, "D", "R", f"{100 + 8 * i} + 8 [fio]"),
+                 (t + 132e-6, "C", "R", f"{100 + 8 * i} + 8 [0]")]
+    trace = tmp_path / "t.txt"
+    trace.write_text(_blk(*rows))
+    blk = import_blktrace(trace)
+    fio = MeasurementRun(source="fio")
+    for _ in range(50):
+        fio.add("job/read", duration=152e-6, kind="io")
+    fio.set_extra("job/read", latency_mean=152e-6, iops=1000.0)
+    rows_out = time_outside_device(blk, fio)
+    assert rows_out[0]["direction"] == "read" and rows_out[0]["outside"] == pytest.approx(20e-6, rel=0.02)
+    blk.save(tmp_path / "blk.json")
+    fio.save(tmp_path / "fio.json")
+    assert main(["measurements", str(tmp_path / "blk.json"), "--fio", str(tmp_path / "fio.json")]) == 0
+    out = capsys.readouterr().out
+    assert "outside the device" in out and "20 us" in out and "Delay" in out
+    # the same file imports to the same measurement id, from the CLI and from MCP
+    assert main(["import", "blktrace", str(trace), "--format", "json"]) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert main(["import", "blktrace", str(trace)]) == 0
+    shown = capsys.readouterr().out
+    assert first["id"] in shown and "0.00013" in shown and "0.00013000000" not in shown      # short floats
+    s = Session(store_path=tmp_path / "s.sqlite")
+    m = s.import_measurements("blktrace", str(trace))
+    assert m["measurement_id"] == first["id"]
+    f = s.import_measurements("json", str(tmp_path / "fio.json"))
+    d = s.describe_measurements(m["measurement_id"], fio_measurement_id=f["measurement_id"])
+    assert d["time_outside_device"][0]["outside"] == pytest.approx(20e-6, rel=0.02)

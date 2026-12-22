@@ -123,14 +123,26 @@ def sensitivity(model: Model, config: RunConfig | dict, objective: str, minimize
             "experiment": exp.to_dict()}
 
 
+def _closed_loop(r) -> bool:
+    """No Sink and work still being done: a fixed population circulates and nothing completes."""
+    return (not any(c.get("type") == "Sink" for c in r.components.values())
+            and any((c.get("throughput") or 0) > 0 for c in r.components.values()))
+
+
 def stability(results: Results | dict) -> list[dict[str, Any]]:
     """Flag saturated components and queues or WIP that grow without bound (ANA-6)."""
     r = _as_results(results)
     issues = []
+    closed = _closed_loop(r)
     for name, c in r.components.items():
         util = c.get("utilization")
         if util is not None:
-            if util >= 0.98:
+            if util >= 0.98 and closed:
+                # a fixed population at least as large as the capacity keeps it busy by design; the queue cannot grow
+                issues.append({"component": name, "kind": "saturated", "severity": "info",
+                               "message": f"utilization {util:.3f}: always busy, as a closed loop's population keeps "
+                                          f"it; its throughput is the loop's limit"})
+            elif util >= 0.98:
                 issues.append({"component": name, "kind": "saturated", "severity": "error",
                                "message": f"utilization {util:.3f}: demand meets or exceeds capacity"})
             elif util >= SATURATED:
@@ -191,6 +203,16 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
     out = []
     params = _component_params(r)
     source_kinds = _source_kinds(r, params)
+    # no Sink and work still being done: a closed loop, where a fixed population circulates and nothing completes
+    closed = _closed_loop(r)
+    if closed:
+        busiest = max((n for n, c in r.components.items() if isinstance(c.get("service"), dict)),
+                      key=lambda n: r.components[n].get("throughput") or 0, default=None)
+        out.append({"kind": "closed_loop", "component": busiest or "", "severity": "info",
+                    "message": "no Sink: a closed loop, so no item completes and item latency is empty. Read the loop "
+                               "from its components"
+                               + (f": components.{busiest}.throughput is the rate of passes, and one pass takes the "
+                                  f"population divided by that rate (wait + service at each stage)" if busiest else "")})
     for name, c in r.components.items():
         if c.get("type") == "ExternalCall" and (c.get("timed_by") or {}).get("wall", 0) and c.get("calls"):
             mean = (c.get("service") or {}).get("mean")
@@ -201,6 +223,8 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
                                        f"under virtual time that makes the real code nearly free. Report a duration, "
                                        f"set timing: model with a duration, or pace the run with --realtime-factor"})
         if c.get("type") == "Source" and c.get("generated", 0) == 0:
+            if closed and params.get(name, {}).get("count") is not None:
+                continue     # a fixed population released before the warmup: the loop's stock, not a silent source
             ia = params.get(name, {}).get("interarrival")
             hint = f"; mean interarrival {_f(_mean_of(ia), 'time')}" if _mean_of(ia) is not None else ""
             out.append({"kind": "silent_source", "component": name, "severity": "error",
@@ -209,7 +233,7 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
     for kind, it in r.items.items():
         n = it.get("completed", 0)
         if n == 0:
-            if source_kinds and kind not in source_kinds:
+            if closed or (source_kinds and kind not in source_kinds):
                 continue     # internal kinds (pipeline steps, batches) are absorbed, not completed
             out.append({"kind": "empty_kind", "component": kind, "severity": "error",
                         "message": f"no item of kind {kind!r} completed; its latency statistics are empty"})

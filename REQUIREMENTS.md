@@ -720,6 +720,31 @@ What the real disk showed, each fixed with a test:
 `tests/fixtures/blkparse_real.txt` holds the first 400 fio requests of the mixed capture (other
 processes' lines removed). The full captures stay out of the repository.
 
+### Changes from the cold-drive agent round on the real disk captures (2026-12-22)
+
+A fresh agent was given the five captures and fio's JSON and asked to build a model of the disk
+from them, cold. It raised 20 points. Fixed, each with a test unless marked:
+
+| Seen | Change |
+|---|---|
+| A proposal from 360,000 samples was a list of 360,000 numbers | Empirical specs keep at most 2,000 values (means of equal-count groups); each proposal carries a self-check of mean, p50 and p95, and falls back to empirical when a fitted shape misses by over 10%. |
+| IOPS from the trace differed from fio's by the idle time at either end | Rates are taken over the active window, per direction; all six job directions now equal fio's. |
+| `calibrate` refused `1ms` in a search space, and could not target a measured fact such as IOPS | Unit strings in bounds; `--map path=comp:iops`; throughput auto-maps to measured `iops`. |
+| fsync and flush were counted and not timed | `<job>/sync` from fio and `<device>/flush` from blktrace, with durations. |
+| fio's configured depth and the depth seen in the device were one number | `configured_iodepth` beside `queue_depth`, `peak_in_flight` and `mean_in_flight`. |
+| A closed loop (no Sink) was reported as two errors, and its always-busy device as a third | One `closed_loop` note naming the device and its throughput; saturation in a closed loop is a note. |
+| A closed loop built from the trace ran 13% too fast, since fio's latency includes time above the block layer | `time_outside_device(blk, fio)`, `proxim measurements BLK --fio FIO`, MCP `describe_measurements(..., fio_measurement_id)`: 20.4 us of 152.3 us on the depth-1 capture. |
+| The same file had a new measurement id on every import | The id is a digest of the run's content, the same from the CLI and MCP. |
+| Import YAML printed seventeen-digit floats; facts had no units; `import -h` did not say what each kind reads | Six significant digits; units on bandwidth, sizes, IOPS; an epilog per kind (no test for the epilog). |
+| `sensitivity` on a throughput ranked every gain as a loss, silently | A note pointing at `--maximize` (no test). |
+| The component reference and the `Session` class were hard to find | README points at `proxim types -v`; `Session` has a docstring (no test). |
+| The disk example reads as the device's limit | README and the example say it measures a Python benchmark; fio reached 90,000 a second at depth 16. The example prints progress. |
+
+Open from this round: the device's service time rises with load across the captures (129 us at
+depth 1, 146 us at depth 16), and five captures at four depths do not pin the curve; a depth
+sweep under blktrace would. A closed loop has no per-pass latency metric; it is read from the
+device's wait and service. `Resource` reports no `queue.max`.
+
 ### First look in a real browser (2026-12-22)
 
 Until now the pictures had been checked as text and in jsdom. Headless Chrome (the Windows

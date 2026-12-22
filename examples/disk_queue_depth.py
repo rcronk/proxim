@@ -7,6 +7,8 @@ saturating slowdown-under-overload (Server `load_factor`) is calibrated on depth
 model then predicts latency and IOPS at depths 64 and 128, which it never saw. Without the
 second knob a plain multi-server model overpredicts throughput past saturation by 20-26%.
 Measurements: examples/data/disk_sweep.csv (a closed-loop Python benchmark with O_DIRECT).
+The plateau in that sweep is partly the benchmark's own limit: fio on the same disk reached
+90,000 reads a second at depth 16. The example shows the method, not the device's ceiling.
 """
 import csv
 from collections import defaultdict
@@ -26,6 +28,7 @@ for r in rows:
     lat[qd].append(float(r["duration"]))
     iops[qd] = float(r["iops"])
 depths = sorted(lat)
+print(f"read {len(rows)} measured reads at depths {depths}; calibrating (a minute or two) ...", flush=True)
 service = Empirical(samples=lat[1])          # depth 1: no queueing, so latency is service time
 
 
