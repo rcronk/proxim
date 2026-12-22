@@ -96,8 +96,33 @@ def arrival_profile(run: MeasurementRun, comp: str, tz_offset_hours: float = 0.0
     return [round(c / mean, 4) for c in counts]
 
 
+def arrival_clusters(run: MeasurementRun, comp: str, window: float) -> tuple[list[float], list[int]]:
+    """Group a component's arrival instants into bursts: instants within `window` seconds of the
+    previous one belong to the same burst. Returns the gaps between burst starts and the burst sizes."""
+    instants = set()
+    for r in run.records:
+        if r["component"] == comp:
+            for key in ("start", "end"):
+                if r.get(key) is not None:
+                    instants.add(float(r[key]))
+    ts = sorted(instants)
+    if len(ts) < 2:
+        return [], [1] * len(ts)
+    starts, sizes = [ts[0]], [1]
+    for a, b in zip(ts, ts[1:]):
+        if b - a <= window:
+            sizes[-1] += 1
+        else:
+            starts.append(b)
+            sizes.append(1)
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    return gaps, sizes
+
+
 def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, min_samples: int = 1,
-                  tz_offset_hours: float = 0.0) -> tuple[list[Spec], list[dict]]:
+                  tz_offset_hours: float = 0.0, burst_window: float | None = None) -> tuple[list[Spec], list[dict]]:
+    """Fit a spec per measured component. `burst_window` (seconds) folds arrivals that land within
+    that window of each other into one arrival with a `burst` of several items."""
     specs: list[Spec] = []
     fits: list[dict] = []
     summary = run.summary()
@@ -108,12 +133,21 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
         name = f"{prefix}/{spec_slug(comp)}"
         kinds = _kinds(run, comp)
         if kinds == {"arrival"} and len(samples) >= max(1, min_samples):
+            burst_sizes: list[int] = []
+            if burst_window is not None:
+                gaps, burst_sizes = arrival_clusters(run, comp, burst_window)
+                if len(gaps) >= max(1, min_samples):
+                    samples = gaps
             dist_spec, report = fit_samples(samples)
             report["component"] = comp
             fits.append(report)
             params: dict[str, Any] = {"interarrival": dist_spec}
             profile = arrival_profile(run, comp, tz_offset_hours)
-            note = _fit_note(report, "arrival gaps")
+            note = _fit_note(report, "arrival gaps" if not burst_sizes else f"gaps between bursts (window {burst_window:g} s)")
+            if burst_sizes and max(burst_sizes) > 1:
+                params["burst"] = {"dist": "empirical", "samples": [int(x) for x in burst_sizes]}
+                note += (f"; burst sizes from {len(burst_sizes)} bursts of {sum(burst_sizes)} instants "
+                         f"(mean {sum(burst_sizes) / len(burst_sizes):.2f} per burst)")
             if profile is not None:
                 params["profile"] = profile
                 note += f"; hourly profile from {len(samples) + 1} instants (tz offset {tz_offset_hours:+g} h)"

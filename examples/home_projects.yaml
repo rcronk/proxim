@@ -17,8 +17,10 @@
 #   PROXIM_LIBRARY=examples/library proxim propose examples/data/home_projects_measurements.json --prefix home-projects --save
 #
 # library/home-projects/brain-pickup is not used by the model directly: it is the measured
-# time from an event's commit to the brain's run start, used to calibrate brain_poll's
-# per-tick overhead (36 s) and to validate the model (see home_projects_compare.py).
+# time from an event's commit to the brain's run start (oldest event in the run), used to
+# calibrate brain_poll's per-tick overhead (30 s) and to validate the model (see
+# home_projects_compare.py). Three runs in 29 days waited hours because the PC was off;
+# the poller's uptime/downtime reproduce that tail.
 #
 # Events follow the measured hourly profile (none at night, peaks at 08:00 and 12:00-13:00
 # local). A failed apply run (1 of 221 measured) is not retried by the system; its events

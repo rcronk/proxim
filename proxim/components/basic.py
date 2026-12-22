@@ -42,6 +42,8 @@ class Source(Component):
         "profile": Param(kind="list", description="24 hourly weights shaping arrivals over the day; the mean rate stays "
                                                    "1/mean(interarrival) (time 0 is midnight)"),
         "schedule": Param(kind="list", description="daily clock times ('07:07') to emit one item at; replaces interarrival"),
+        "burst": Param("count", description="items per arrival (a count or a distribution; default 1): a sync that "
+                                            "pushes several events at once"),
     }
 
     def __init__(self, name, **values):
@@ -63,9 +65,27 @@ class Source(Component):
 
     def setup(self):
         self.generated = 0
+        self.arrivals = 0
 
     def reset_extra(self, now):
         self.generated = 0
+        self.arrivals = 0
+
+    def _burst_size(self) -> int:
+        if self.values.get("burst") is None:
+            return 1
+        return max(1, int(round(float(self.sample("burst")))))
+
+    def _emit(self, limit):
+        """One arrival: `burst` items at the same instant, stopping at the `count` limit."""
+        self.arrivals += 1
+        for _ in range(self._burst_size()):
+            if limit is not None and self.generated >= limit:
+                return
+            item = self.make_item()
+            self.generated += 1
+            item.enter(self.full_name, self.now)
+            yield self.send("out", item)
 
     def make_item(self) -> Item:
         attrs = {k: self.evaluate(v) for k, v in self._attr_values.items()}
@@ -100,10 +120,7 @@ class Source(Component):
                         hour = int((self.now % 86400.0) // 3600.0)
                         if self.rng_for("profile").random() * peak < weights[hour]:
                             break
-            item = self.make_item()
-            self.generated += 1
-            item.enter(self.full_name, self.now)
-            yield self.send("out", item)
+            yield from self._emit(limit)
 
     def _scheduled(self):
         limit = self.param("count")
@@ -114,16 +131,13 @@ class Source(Component):
                 if t < self.now:
                     continue
                 yield self.timeout(t - self.now)
-                item = self.make_item()
-                self.generated += 1
-                item.enter(self.full_name, self.now)
-                yield self.send("out", item)
+                yield from self._emit(limit)
                 if limit is not None and self.generated >= limit:
                     return
             day += 1
 
     def extra_stats(self, now):
-        return {"generated": self.generated}
+        return {"generated": self.generated, "arrivals": self.arrivals}
 
 
 @registry.register

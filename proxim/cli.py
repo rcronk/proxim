@@ -170,7 +170,7 @@ def cmd_import(a) -> int:
 
 def cmd_propose(a) -> int:
     run = MeasurementRun.load(a.run)
-    specs, fits = propose_specs(run, a.prefix, a.author, tz_offset_hours=a.tz_offset)
+    specs, fits = propose_specs(run, a.prefix, a.author, tz_offset_hours=a.tz_offset, burst_window=a.burst_window)
     if a.save:
         lib = default_library()
         for s in specs:
@@ -231,11 +231,18 @@ def cmd_compare(a) -> int:
     for path, row in cmp["metrics"].items():
         p_, mv = row.get("predicted"), row.get("measured")
         rel = row.get("relative_error")
-        rows.append([path, _f(p_), _f(mv), f"{rel:+.1%}" if rel is not None else "-", str(row.get("n_measured", ""))])
+        rows.append([path, _f(p_), _f(mv), f"{rel:+.1%}" if rel is not None else "-", str(row.get("n_measured", "")),
+                     str(row.get("n_simulated") if row.get("n_simulated") is not None else "-")])
     print(f"# Compare: {m.name} vs measurement {run.id}\n")
-    print(analysis._table(["metric", "predicted", "measured", "rel error", "n"], rows))
+    print(analysis._table(["metric", "predicted", "measured", "rel error", "n measured", "n simulated"], rows))
     print(f"\nscore (mean abs relative error): {cmp['score']:.3f}" if cmp.get("score") is not None else "")
+    _print_warnings(cmp)
     return 0
+
+
+def _print_warnings(cmp: dict) -> None:
+    for w in cmp.get("warnings") or []:
+        print(f"\nwarning: {w}")
 
 
 def _parse_space(items: list[str]) -> dict:
@@ -284,6 +291,7 @@ def cmd_calibrate(a) -> int:
         score = cmp.get("score")
         print(f"\nscore after calibration (mean abs relative error): {score:.3f}" if score is not None
               else "\nscore after calibration: none of the mapped metrics had a measured value")
+        _print_warnings(cmp)
     return 0
 
 
@@ -422,6 +430,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prefix", required=True)
     p.add_argument("--author", default=None)
     p.add_argument("--tz-offset", type=float, default=0.0, help="hours to add to UTC for the hourly arrival profile")
+    p.add_argument("--burst-window", type=float, default=None,
+                   help="seconds: arrivals this close together become one arrival with a `burst` of items")
     p.add_argument("--save", action="store_true", help="save specs into the user library (PROXIM_LIBRARY or ~/.proxim/library)")
     p.add_argument("--full", action="store_true", help="print empirical sample lists and fit alternatives in full")
     p.add_argument("--format", choices=["yaml", "json"], default="yaml")

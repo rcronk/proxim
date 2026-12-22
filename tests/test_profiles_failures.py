@@ -1,5 +1,6 @@
 """Time-of-day arrival profiles and calendar schedules (CMP-7 Source), service failures (CMP-7 Server),
 and measured profiles proposed from arrival instants (IMP-5)."""
+import numpy as np
 import pytest
 
 from proxim.model import Model
@@ -168,3 +169,59 @@ def test_server_load_factor_inflates_service_time_with_items_in_system():
     m2.add(Source("a", interarrival=1.0, kind="x", count=10)); m2.add(Server("s", service_time=0.5)); m2.add(Sink("z"))
     m2.connect("a", "s"); m2.connect("s", "z")
     assert m2.run(duration=100, seed=1).components["s"]["service"]["mean"] == pytest.approx(0.5)
+
+
+def test_source_burst_emits_several_items_per_arrival():
+    """`burst` is the number of items per arrival (a count or a distribution); they share an instant."""
+    m = Model.from_dict({"name": "b", "components": [
+        {"name": "src", "type": "Source", "params": {"interarrival": "60 s", "burst": 3, "kind": "ev", "count": 9}},
+        {"name": "z", "type": "Sink", "params": {"keep_items": True}}],
+        "connections": [{"from": "src", "to": "z"}]})
+    r = m.run(duration="1 h", seed=1)
+    items = r.components["z"]["items"]
+    assert len(items) == 9
+    instants = sorted({round(i["created"], 6) for i in items})
+    assert len(instants) == 3 and all(instants[k + 1] - instants[k] == pytest.approx(60) for k in range(2))
+    m2 = Model.from_dict({"name": "b2", "components": [
+        {"name": "src", "type": "Source", "params": {"interarrival": {"dist": "exponential", "mean": "60 s"},
+                                                      "burst": {"dist": "empirical", "samples": [1, 1, 2, 4]}, "kind": "ev"}},
+        {"name": "z", "type": "Sink"}],
+        "connections": [{"from": "src", "to": "z"}]})
+    r2 = m2.run(duration="20 d", seed=2)
+    arrivals = r2.components["src"]["arrivals"]
+    assert r2.components["src"]["generated"] / arrivals == pytest.approx(2.0, rel=0.1)
+    assert r2.items["ev"]["completed"] == r2.components["src"]["generated"]
+
+
+def test_propose_burst_from_clustered_instants(tmp_path):
+    """With a burst window, near-simultaneous arrivals become one arrival with `burst` items,
+    and the interarrival is fitted on the gaps between clusters."""
+    from proxim.importers.csv_import import import_csv
+    from proxim.importers.propose import propose_specs
+    import csv
+    rows = []
+    t0 = 1_700_000_000
+    prev = None
+    rng = np.random.default_rng(0)
+    for k in range(400):
+        base = t0 + k * 600.0 + float(rng.uniform(0, 60))     # one sync every ~10 min
+        for j in range(1 + (k % 3)):                           # 1, 2 or 3 events per sync, seconds apart
+            t = base + j * 3.0
+            if prev is not None:
+                rows.append(("events", "arrival", prev, t))
+            prev = t
+    p = tmp_path / "a.csv"
+    with open(p, "w", newline="") as f:
+        w = csv.writer(f); w.writerow(["component", "kind", "start", "end"]); w.writerows(rows)
+    run = import_csv(p)
+    plain, _ = propose_specs(run, prefix="t")
+    burst, fits = propose_specs(run, prefix="t", burst_window=60.0)
+    s_plain = next(s for s in plain if s.name == "t/events")
+    s = next(s for s in burst if s.name == "t/events")
+    assert "burst" not in s_plain.params
+    assert s.params["burst"]["dist"] == "empirical" and sorted(set(s.params["burst"]["samples"])) == [1, 2, 3]
+    assert "burst" in (s.provenance.notes or "")
+    # the plain fit sees 800 gaps, two thirds of them a few seconds; the burst fit sees ~400 ten-minute gaps
+    from proxim.distributions import from_spec
+    assert from_spec(s.params["interarrival"], "time").mean() == pytest.approx(600, rel=0.1)
+    assert from_spec(s_plain.params["interarrival"], "time").mean() < 400

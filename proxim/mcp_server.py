@@ -379,9 +379,13 @@ class Session:
                 "summary": run.summary(), "metadata": run.metadata}
 
     @_guard
-    def propose_specs(self, measurement_id: str, prefix: str, author: str | None = None) -> dict:
-        """Fit distributions to a measurement run and propose library specs with measurement provenance."""
-        specs, fits = _propose(self._measurement(measurement_id), prefix, author)
+    def propose_specs(self, measurement_id: str, prefix: str, author: str | None = None, tz_offset_hours: float = 0.0,
+                      burst_window: float | None = None) -> dict:
+        """Fit distributions to a measurement run and propose library specs with measurement provenance.
+        tz_offset_hours shifts the hourly arrival profile to local time; burst_window (seconds) folds arrivals
+        that close together into one arrival with a `burst` of items."""
+        specs, fits = _propose(self._measurement(measurement_id), prefix, author, tz_offset_hours=tz_offset_hours,
+                               burst_window=burst_window)
         return {"measurement_id": measurement_id, "specs": [s.to_dict() for s in specs], "fits": fits}
 
     @_guard

@@ -474,7 +474,7 @@ class Component:
                              f"known: {sorted(self.param_specs)}")
         self.raw_values: dict[str, Any] = {}
         for k, spec in self.param_specs.items():
-            if k in values:
+            if values.get(k) is not None:       # an explicit None means "unset"
                 self.raw_values[k] = values[k]
             elif k in self.extra_params:
                 self.raw_values[k] = self.extra_params[k]

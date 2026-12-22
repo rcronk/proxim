@@ -166,3 +166,46 @@ def test_sink_completes_batch_members():
     # the member completions do not count toward an items= stop criterion twice
     r2 = m.run(items=5, seed=1)
     assert r2.items["pallet"]["completed"] == 5
+
+
+def test_null_override_unsets_a_spec_parameter(tmp_path):
+    """path=null on a component built from a spec removes the spec's value too (back to the type default)."""
+    from proxim.specs import Spec, Library, set_default_library
+    lib = Library(user_dir=tmp_path / "lib")
+    lib.add(Spec(name="t/poll", type="Poller", params={"period": "5 min", "uptime": "1 h", "downtime": "1 h"},
+                 provenance={"source": "estimate"}), save=False)
+    set_default_library(lib)
+    try:
+        m = Model.from_dict({"name": "n", "components": [
+            {"name": "src", "type": "Source", "params": {"interarrival": "1 min"}},
+            {"name": "poll", "spec": "t/poll"},
+            {"name": "z", "type": "Sink"}],
+            "connections": [{"from": "src", "to": "poll"}, {"from": "poll", "to": "z"}]})
+        assert m.components["poll"].values["uptime"] is not None
+        m2 = m.with_overrides({"poll.uptime": None, "poll.downtime": None})
+        assert m2.components["poll"].values["uptime"] is None and m2.components["poll"].values["downtime"] is None
+        # survives a YAML round trip
+        m3 = Model.from_yaml(m2.to_yaml())
+        assert m3.components["poll"].values["uptime"] is None
+        r = m3.run(duration="1 d", seed=1)
+        assert r.components["poll"]["availability"] == 1.0
+    finally:
+        set_default_library(None)
+
+
+def test_compare_warns_about_few_simulated_samples():
+    from proxim.importers import MeasurementRun
+    from proxim.validation import compare_to_measurements
+    m = Model.from_dict({"name": "v", "components": [
+        {"name": "a", "type": "Source", "params": {"interarrival": "10 min", "kind": "req"}},
+        {"name": "s", "type": "Server", "params": {"service_time": "1 s"}},
+        {"name": "z", "type": "Sink"}],
+        "connections": [{"from": "a", "to": "s"}, {"from": "s", "to": "z"}]})
+    run = MeasurementRun(source="csv")
+    for _ in range(200):
+        run.add("s", duration=1.0)
+    short = compare_to_measurements(m.run(duration="1 h", seed=1), run, {"components.s.service.p50": ("s", "duration", "p50")})
+    assert short["metrics"]["components.s.service.p50"]["n_simulated"] == 5
+    assert short["warnings"] and "5 simulated samples" in short["warnings"][0]
+    long = compare_to_measurements(m.run(duration="30 d", seed=1), run, {"components.s.service.p50": ("s", "duration", "p50")})
+    assert long["warnings"] == []

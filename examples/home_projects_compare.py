@@ -1,8 +1,9 @@
 """Validate the home-projects loop model against the measurements it was built from (VAL-1).
 
 The run durations are inputs, so they should match by construction; the interesting
-check is the brain's pickup wait, which the model derives from the poller's period and
-overhead and the data measured directly (event commit -> run start).
+check is the brain's pickup wait, which the model derives from the poller's period,
+overhead and availability, and the data measured directly (oldest event commit -> run
+start, which is the poller's batch_age statistic).
 """
 from pathlib import Path
 
@@ -17,7 +18,7 @@ results = model.run(duration="56 d", warmup="1 d", seed=1)
 
 metric_map = {}
 for st in ("mean", "p50", "p90"):
-    metric_map[f"components.brain_poll.wait.{st}"] = ("brain-pickup", "duration", st)   # derived vs measured
+    metric_map[f"components.brain_poll.batch_age.{st}"] = ("brain-pickup", "duration", st)   # derived vs measured
     metric_map[f"components.brain_run.service.{st}"] = ("apply-inbox", "duration", st)   # input vs output (sanity)
     metric_map[f"components.droplet_commit.service.{st}"] = ("droplet-commit", "duration", st)
 
@@ -29,6 +30,13 @@ for path, row in cmp["metrics"].items():
         continue
     print(f"{path:45s} {p:10.1f} {m:10.1f} {row['relative_error']:8.1%}")
 print(f"\nscore (mean abs relative error): {cmp['score']:.3f}")
-measured_gap = run.summary()["events"]["duration"]["mean"]
-sim_per_day = results.items["event"]["completed"] / (results.measured_time / 86400)
-print(f"events per day: simulated {sim_per_day:.1f}, measured {86400 / measured_gap:.1f}")
+days = results.measured_time / 86400
+n_events = sum(1 for r in run.records if r["component"] == "events") + 1
+n_runs = sum(1 for r in run.records if r["component"] == "brain-pickup")
+span_days = 28.9   # measurement window, from the first to the last event instant
+poll = results.components["brain_poll"]
+print(f"events per day: simulated {results.items['event']['completed'] / days:.1f}, measured {n_events / span_days:.1f}")
+print(f"apply runs per day: simulated {poll['batches'] / days:.1f}, measured {n_runs / span_days:.1f}")
+print(f"events per run: simulated {poll['batch_size']['mean']:.2f}, measured {n_events / n_runs:.2f}")
+for w in cmp.get("warnings", []):
+    print("warning:", w)

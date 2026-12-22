@@ -471,7 +471,12 @@ class Model:
                 raise ModelError(f"override {path!r}: unknown parameter {param!r}; known: {sorted(allowed_params)}")
             params = comp.setdefault("params", {})
             if value is None:
-                params.pop(param, None)   # unset: back to the type's default
+                # unset: back to the type's default. A component built from a spec keeps an explicit
+                # null so the spec's own value is overridden too.
+                if comp.get("spec"):
+                    params[param] = None
+                else:
+                    params.pop(param, None)
                 continue
             if isinstance(value, dict) and set(value) == {"scale"}:
                 existing = params.get(param, allowed_params[param])

@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 211 tests).
+and each is traced to a test (`uv run pytest`, 215 tests).
 
 ## Install
 
@@ -124,7 +124,7 @@ is in [examples/data/disk_sweep.csv](examples/data/disk_sweep.csv).
 
 | Type | Ports | What it does |
 |---|---|---|
-| Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` for daily clock times. |
+| Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` for daily clock times. `burst` emits several items per arrival (a sync pushing many events); `profile` shapes arrivals over the day; `schedule` fires at clock times. |
 | Sink | in | Absorbs items, records end-to-end latency; a batch arriving here completes its members too, each measured from its own creation; can keep items for inspection. |
 | Server | in, out, failed | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart); `failure` probability or expression, failed items leave by `failed` (or `out` when unconnected). |
 | ProcessorSharingServer | in, out | A bus, link or shared CPU: `rate` divided among items in service, work from `item.work` or `item.size`. |
@@ -285,7 +285,11 @@ measured specs with a model. Printed output summarizes empirical sample lists; `
 prints them. A csv row whose `kind` column says `wait` is recorded as a wait, and a component
 with only waits becomes a `Delay` spec.
 When arrival records carry instants, `propose` also derives the 24-hour profile
-(`--tz-offset -5` for local hours) so the Source reproduces the day/night pattern.
+(`--tz-offset -5` for local hours) so the Source reproduces the day/night pattern, and
+`--burst-window 60` folds arrivals within 60 s of each other into one arrival with a
+`burst` of items, fitted as an empirical distribution of burst sizes (the home-projects
+phone pushes 2.15 events per sync on average; without this the model ran the brain 12
+times a day against 7.5 measured).
 When no parametric family fits (the GitHub API reports whole seconds, so this is
 common), the spec carries the measured samples as an empirical distribution.
 
@@ -301,6 +305,11 @@ that is `<metric path>=<measured component>:<duration|wait>:<stat>`. The Python 
 same tuple: `{"components.brain_poll.wait.p50": ("brain-pickup", "wait", "p50")}`.
 `proxim experiment` prints paired differences against the first scenario (mean difference,
 confidence interval, p-value), and the JSON form carries them under `comparisons`.
+
+Every compared metric reports `n_simulated`, the number of simulated samples behind the
+statistic, and `compare`, `calibrate` and the Python API warn when it is under 30: a 3-day
+run of the home-projects loop had 26 pickup samples and its p50 moved 20% between seeds,
+which produced a wrong calibration before this warning existed.
 
 Calibrations accumulate: `proxim calibrate ... --store calib.sqlite --label "week 12"`
 records, for every calibrated parameter, the resolved value after calibration and the spec

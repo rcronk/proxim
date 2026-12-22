@@ -73,22 +73,44 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
     summary = run.summary()
     out: dict[str, Any] = {}
     rel_errors = []
+    warnings: list[str] = []
     for path, (comp, field, stat) in mapping.items():
         try:
             predicted = r.metric(path)
         except KeyError:
             predicted = None
         measured, n = _measured_value(summary, comp, field, stat)
-        entry: dict[str, Any] = {"predicted": predicted, "measured": measured, "n_measured": n, "source": [comp, field, stat]}
+        n_sim = _simulated_count(r, path)
+        entry: dict[str, Any] = {"predicted": predicted, "measured": measured, "n_measured": n, "n_simulated": n_sim,
+                                 "source": [comp, field, stat]}
         if predicted is not None and measured is not None:
             entry["error"] = predicted - measured
             entry["relative_error"] = (predicted - measured) / measured if measured else None
             if entry["relative_error"] is not None:
                 rel_errors.append(abs(entry["relative_error"]))
+            if n_sim is not None and n_sim < MIN_SIMULATED_SAMPLES:
+                warnings.append(f"{path}: rests on {n_sim} simulated samples; lengthen the run or add replications "
+                                f"before trusting the comparison")
         out[path] = entry
     score = float(np.mean(rel_errors)) if rel_errors else None
-    return {"metrics": out, "score": score, "n_metrics": len(out), "measurement_id": run.id,
+    return {"metrics": out, "score": score, "n_metrics": len(out), "measurement_id": run.id, "warnings": warnings,
             "note": "score is the mean absolute relative error over the compared metrics (lower is better)"}
+
+
+MIN_SIMULATED_SAMPLES = 30
+
+
+def _simulated_count(r: Results, path: str) -> int | None:
+    """Sample count behind a statistic path such as components.x.service.p50 (its block's `count`)."""
+    parent = path.rsplit(".", 1)[0]
+    for key in ("count", "n"):
+        try:
+            v = r.metric(f"{parent}.{key}")
+        except KeyError:
+            continue
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return int(v)
+    return None
 
 
 def _explain_missing(summary: dict, path: str, comp: str, field: str, stat: str) -> str:

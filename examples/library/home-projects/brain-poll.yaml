@@ -1,13 +1,15 @@
 name: home-projects/brain-poll
 type: Poller
-description: HomeProjectsBriefing-Poll, a Windows Task Scheduler task every five minutes; each tick is a git fetch, and a tick with new events runs apply-inbox once for all of them.
+description: HomeProjectsBriefing-Poll, a Windows Task Scheduler task every five minutes; each tick is a git fetch, and a tick with new events runs apply-inbox once for all of them. The PC is sometimes off.
 tags: [home-projects, timer, datasheet, calibrated]
 params:
   period: 5 min
-  overhead: 36 s
+  overhead: 30 s
   mode: batch
   kind: run
+  uptime: {dist: exponential, mean: 9.6 d}
+  downtime: {dist: empirical, samples: [7838, 15539, 21454]}
 provenance:
   source: measurement
   date: "2026-12-22"
-  notes: "Period from install.sh (schtasks /SC MINUTE /MO 5). Overhead calibrated against the measured event-commit-to-run-start wait (home-projects/brain-pickup, 218 samples): with 36 s the simulated wait p50 is within 11% and p90 within 3% of measured. The fetches themselves measure 3 to 4.3 s per tick; the rest is task launch and WSL wake, unmeasured."
+  notes: "Period from install.sh (schtasks /SC MINUTE /MO 5). Overhead calibrated against the measured event-commit-to-run-start wait (home-projects/brain-pickup, 218 runs). That wait is measured from the oldest event a run picked up, which is the poller's batch_age statistic: with 30 s, on a 56-day run with the burst arrival process, the simulated batch_age p50 is within 0.3% and p90 within 6% of the measured 204 s and 297 s (20 s fit the same data before arrivals were modelled as bursts). Two earlier calibrations were wrong: 36 s was fit against the per-item wait (the wrong statistic) and 60 s against 3-day runs (26 samples; the p50 swung by 20% between seeds). The fetch itself is 3 to 4.3 s. uptime/downtime reproduce the three runs in 28.9 days whose pickup took 2.2 to 6 h (PC off): mean time between outages 9.6 d, outage lengths as measured. Thin evidence (3 outages); it adds the measured tail to the mean without moving p50 or p90."

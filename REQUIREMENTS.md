@@ -323,7 +323,7 @@ proposed spec via DST-3.
 | CMP-7 Source `schedule` | Daily clock times (`["07:07"]`) replace `start`/`interarrival` arithmetic for cron-like sources. |
 | CMP-7 Server `failure` | Probability or expression; failed items leave by an optional `failed` port after spending their service time, carry `tries`, and can be routed to retry loops or sinks. |
 | CMP-8 default ports | An unqualified endpoint resolves to `in`/`out` when a component has several ports; optional output ports may stay unconnected. |
-| VAL-1/VAL-2 in practice | The loop model's poller overhead was calibrated (36 s) against a measured wait, and `examples/home_projects_compare.py` reports the model's error against the measurement run it was built from. |
+| VAL-1/VAL-2 in practice | The loop model's poller overhead is calibrated against the measured pickup wait and `examples/home_projects_compare.py` reports the model's error against the measurement run it was built from. The value moved 36 s (fit against the per-item wait, the wrong statistic) to 60 s (fit on 3-day runs, 26 samples) to 20 s and then 30 s once arrivals were modelled as bursts (56-day runs, batch_age p50 within 0.3%); the calibration history records all three. |
 | Measured, previously estimated | Droplet build (38 journal samples, median 92 s), droplet sync run (1.7 s median), brain fetch (3 to 4 s), HTTPS hop to the droplet (40 requests). Still estimated: the two git pushes, task launch and WSL wake on the brain. |
 
 ### Changes from the first agent-driven run (2026-12-22)
@@ -360,6 +360,16 @@ did: throughput saturates near 27k IOPS at depth 8 to 16 and falls to 22.5k by d
 | A linear inflation overshot (IOPS 36% low at depth 128) | A saturating form `1 + a*(1-exp(-excess/capacity))` with `a` calibrated on depth 32 alone predicts depths 64 and 128 within 6% IOPS and 3% latency. |
 | Calibrate-then-predict as a script | `examples/disk_queue_depth.py`: capacity from depths 4 to 16, slowdown from depth 32, held-out depths 2, 64, 128. |
 | MCP lagged the CLI | `calibrate` takes `metric_map` and records history; `run_experiment` returns paired `comparisons`; `analyze_bottlenecks` includes the latency breakdown. |
+
+### Recalibrating the loop model (2026-12-22, later)
+
+| Finding | Change |
+|---|---|
+| The measured pickup wait is from the oldest event a run picked up, not the per-item wait | Validation and calibration now compare it with the poller's `batch_age`; the overhead moved from 36 s to 30 s. |
+| A 3-day calibration run had 26 pickup samples and its p50 swung 20% between seeds | Comparisons report `n_simulated` and warn under 30 samples; the calibration was redone on 56 days. |
+| `path=null` left a spec's value in place | A component built from a spec keeps an explicit null, overriding the spec too; survives YAML. |
+| Phone syncs push several events at once (335 bursts of 720 events, mean 2.15), so the brain ran 12 times a day in the model against 7.5 measured | `Source.burst` (items per arrival) and `propose --burst-window`, which fits the gaps between bursts and the burst sizes. |
+| Three runs in 29 days waited hours because the PC was off | `brain_poll` carries `uptime`/`downtime` from those outages: the mean wait gains the measured tail without moving p50 or p90. |
 
 ## 9. Decision log (2026-12-21)
 
