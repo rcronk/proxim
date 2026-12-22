@@ -379,14 +379,22 @@ up; an animation shows the flow and the pile-ups happening.
 
 ## 8. Open questions
 
-- Expression language for conditional distributions: a restricted Python
-  subset via `ast` whitelist, or a tiny purpose-built grammar? Leaning
-  restricted Python for familiarity.
-- Result storage: SQLite (zero deps, queryable) vs parquet (analysis-friendly).
-  Leaning SQLite with a parquet export.
-- Optimizer library: Optuna is the pragmatic choice; confirm license and
-  footprint.
-- Name: `proxim`, chosen 2026-12-21. Free on PyPI at that date (procsim was taken by a BPMN simulator).
+The four questions this section opened with are settled (2026-12-21, in the code):
+
+- Expression language: a restricted Python subset checked with an `ast` whitelist
+  (`proxim/expr.py`).
+- Result storage: SQLite (`ResultsStore`). No parquet export has been asked for.
+- Optimizer: Optuna's TPE sampler behind the `optimize` extra; grid and random search need
+  nothing extra.
+- Name: `proxim`.
+
+Open now:
+
+- Device parallelism from a trace. A blktrace capture gives the concurrency a workload
+  reached, not what the device could serve; the disk example calibrates `capacity` and a
+  slowdown under load from a depth sweep. Should `propose` take several captures at
+  different depths and fit both?
+- The motion of the replay and the live view has been checked in screenshots only.
 
 ## 10. Implementation status of Should and May items (v1.0)
 
