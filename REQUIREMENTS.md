@@ -1,7 +1,8 @@
 # proxim Requirements
 
-Status: v1.0 implemented 2026-12-21. Every Must is implemented and traced to a test
-(tests/test_golden.py enforces this). Should/May status is in section 10.
+Status: v1.0 implemented 2026-12-21; v1.1 (software-in-the-loop, section 5.12) 2026-12-22.
+Every Must is implemented and traced to a test (tests/test_golden.py enforces this).
+Should/May status is in section 10.
 
 ## 1. Vision
 
@@ -19,6 +20,14 @@ The core loop the tool must support end to end:
     -> validate model against reality -> experiment / optimize in simulation
     -> recommend changes with expected gain and uncertainty
     -> apply to real system -> measure -> compare predicted vs actual -> recalibrate
+
+A second loop, for a system that is hard to test end to end, puts real code inside the
+simulation instead of a model beside it (software-in-the-loop, section 5.12):
+
+    model the whole system -> swap one component for the developer's real code
+    (Python, an executable, a service) -> run it against the simulated rest
+    -> compare the stub with the real code -> change the code, rerun, tune
+    -> record what the real code did -> refit the stub from it
 
 ## 2. Goals and non-goals
 
@@ -45,6 +54,8 @@ Non-goals (v1)
 - AI agent: drives everything through MCP tools; never needs to write Python.
   Every capability available in Python must be reachable through MCP with
   structured (JSON) inputs and outputs.
+- Developer (or an agent writing code): tunes one real piece of code inside a
+  simulated system, the rest of which is stubbed by the model (section 5.12).
 
 ## 4. Core concepts
 
@@ -235,6 +246,43 @@ proposed spec via DST-3.
   are thin layers over it.
 - API-2 Must offer a CLI: validate, run, experiment, import, report.
 
+### 5.12 Software-in-the-loop (SIL)
+
+Added 2026-12-22 after the use case was stated in full: an agent or developer
+simulates a complex system that cannot be tested closely enough, then swaps one
+simulated piece for the code under development and tunes that code against the
+simulated rest. This refines ENG-7, which only named an "external adapter".
+
+- SIL-1 Must let a real implementation stand in for any component without
+  writing proxim code: a Python callable (Python API), an importable
+  `module:function`, a subprocess speaking one JSON request and one JSON
+  response per line (or one process per item), or an HTTP endpoint. All four
+  are declarable in YAML and reachable from the CLI and MCP.
+- SIL-2 Must give the real code the inputs the modelled component would see
+  (component name, simulated time, item id, kind, size, attributes, path) and
+  carry its outputs back the same way: attributes merged into the item, output
+  port chosen (`failed` counts as a failure like a Server's), item dropped, or
+  a result stored on the item.
+- SIL-3 Must decouple simulated service time from the real call: the code may
+  report a `duration` (so a stub-fast implementation can model slow work and
+  the run stays faster than real time), or its wall-clock time is used
+  (divided by the pacing factor under wall-clock pacing), or the model's own
+  distribution is used so only the code's decisions are real.
+- SIL-4 Must make the swap an ordinary override (`<component>: {command|url|python: ...}`
+  or `{type: ..., params: ...}`), keeping the component's name and connections,
+  so a swapped model works in scenarios, experiments, sensitivity and the MCP
+  tools unchanged.
+- SIL-5 Must compare the stub with the real code on the same seeds: the
+  component's own statistics under both with the stub's relative error, and
+  paired system-level differences (`proxim swap-compare`, MCP `compare_swap`).
+- SIL-6 Must record every real call (start, end, duration, wall time) in the
+  measurement CSV format so the stub can be recalibrated from the real code
+  with the existing importer and `calibrate` (VAL-2).
+- SIL-7 Should stop the run on an error or timeout in the real code with the
+  item that triggered it, or on request route such items to `failed`.
+- SIL-8 May: hardware-in-the-loop (a device on a serial or USB link standing
+  in for a component) under wall-clock pacing. Not started.
+
 ## 6. Non-functional requirements
 
 - NFR-1 Python 3.12+. Dependencies: simpy, numpy, scipy, pydantic, pyyaml,
@@ -267,7 +315,9 @@ proposed spec via DST-3.
 - v0.6 Optimizer, calibration, validation loop with predicted-vs-actual.
 - v0.7 Storage and network specs and importers (fio, blktrace, iperf),
   wall-clock pacing, external adapter component.
-- Later: NeXosim backend, hardware-in-the-loop, GUI.
+- v1.1 (2026-12-22) Software-in-the-loop: real code swapped in for a component,
+  stub-vs-real comparison, recalibration from recorded real calls (SIL-1..7).
+- Later: NeXosim backend, hardware-in-the-loop (SIL-8), GUI.
 
 ## 8. Open questions
 
@@ -284,7 +334,7 @@ proposed spec via DST-3.
 
 | Item | Status |
 |---|---|
-| ENG-7 external adapter | Done: `ExternalCall` component; full hardware-in-the-loop remains a May. |
+| ENG-7 external adapter | Superseded by SIL-1..7 (2026-12-22): `ExternalCall` takes a Python callable, an importable function, a JSON-lines subprocess or an HTTP endpoint, reports or measures timing, records calls; `Model.swap`, `proxim run --swap`, `proxim swap-compare`, MCP `swap_component` and `compare_swap`. Hardware-in-the-loop (SIL-8) remains a May. |
 | LIB-3 storage and network specs | Done: generic HDD, SATA and NVMe SSDs, SATA/PCIe/USB-C/UART links, Ethernet links, switch, WAN delay. |
 | LIB-5 spec inheritance | Done: `extends` chains resolved by the Library. |
 | IMP-3 fio JSON | Done. blktrace deferred to v1.1 (needs blkparse text parsing). |
@@ -415,6 +465,19 @@ reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round
 | Phone syncs push several events at once (335 bursts of 720 events, mean 2.15), so the brain ran 12 times a day in the model against 7.5 measured | `Source.burst` (items per arrival) and `propose --burst-window`, which fits the gaps between bursts and the burst sizes. |
 | Three runs in 29 days waited hours because the PC was off | `brain_poll` carries `uptime`/`downtime` from those outages: the mean wait gains the measured tail without moving p50 or p90. |
 
+### Software-in-the-loop (2026-12-22, use case stated in full)
+
+| Item | Status |
+|---|---|
+| SIL-1 four implementation forms | Done. `tests/test_sil.py`: subprocess (persistent and per item, list or shell string), HTTP, `module:function`, callable. Exactly one must be given. |
+| SIL-2 request/response contract | Done. Request `{component, seq, now, item{id, kind, created, priority, size, attrs, path}}`; response `attrs`, `duration`, `port`/`fail`, `drop`, `result`; non-dict kept as `attrs.result`. |
+| SIL-3 timing | Done. `timing: auto|wall|reported|model`; reported durations keep runs deterministic (test pins a digest). |
+| SIL-4 swap as override | Done. `Model.swap`, `with_overrides({name: {...}})`, `--swap`, scenario overrides; a Pipeline with a `failed` port swaps cleanly. |
+| SIL-5 stub vs real | Done. `proxim.sil.swap_comparison`, `proxim swap-compare`, MCP `compare_swap`. On the loop model the template stub was +77% on `brain_run` service mean with no significant system-level change. |
+| SIL-6 record and refit | Done. `record: file.csv`, `proxim import csv`, `calibrate --space brain_run.service_time=scale:0.2:2` took the stub from +66% to -14% on the recorded mean. |
+| SIL-7 errors | Done. `on_error: raise|fail`, `timeout`; components gained a `finish()` hook so the subprocess is closed when the run ends. |
+| SIL-8 hardware-in-the-loop | Not started (May). |
+
 ## 9. Decision log (2026-12-21)
 
 | Topic | Decision |
@@ -436,3 +499,17 @@ reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round
 | Distributions | Full standard set, empirical, conditional on state |
 | License | MIT |
 | Name | proxim (procsim was taken on PyPI; "proxy of the real system", "proximate") |
+
+### Decisions since (2026-12-22)
+
+| Topic | Decision |
+|---|---|
+| First real target | The home-projects loop (phone, droplet, PC poller) was modelled before the CI/CD pipeline, because it is the system the user runs every day; CI/CD followed from the same repository's GitHub Actions history. Both now live under `examples/`. |
+| Logs as input | Where the real system leaves timestamps (Actions runs, apply-status, event commits), the model is parameterized from those logs through the importers and `propose`, as empirical distributions with provenance, rather than from hand-written formulas. |
+| Measured durations, not formulas | The brain pickup wait is compared with the poller's `batch_age`, the statistic the measurement actually captured, and calibrated on runs long enough for 30+ samples. |
+| Next test of usefulness | After the loop and CI models, "find a busy system first": a saturated local disk (queue depths 1 to 128) to prove the tool on a system under load. Done; held-out depths predicted within 6% IOPS and 3% latency. |
+| Agent-driven usability rounds | After each batch of features a fresh agent drives the tool (CLI and MCP) on a real model without help; every friction point becomes a fix with a test and a row in section 10. Three rounds so far (13 + 21 items after the first). |
+| Software-in-the-loop | Stated in full on 2026-12-22 and promoted from the ENG-7 "May" to its own group (SIL-1..8); implemented the same day. |
+| Private data | The home-projects repository stays private; only timing summaries and timestamps cross into proxim files, never addresses, names, phone numbers or credentials. |
+| Production systems | proxim reads the real systems (logs, health endpoints) and never changes them; a change to the poller or the droplet goes through a pull request in the home-projects repository, and the user applies it. |
+| Overnight work | When asked to "keep busy overnight", work is committed and pushed as it lands, with a self-contained report in the morning and no check-ins in between. |

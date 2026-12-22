@@ -64,7 +64,7 @@ def test_performance_budget_hundreds_of_components():
 
 def _requirement_ids():
     text = (ROOT / "REQUIREMENTS.md").read_text(encoding="utf-8")
-    return re.findall(r"^- ((?:ENG|CMP|RES|DST|LIB|IMP|EXP|ANA|VAL|MCP|API|NFR)-\d+) (Must|Should|May)", text, re.M)
+    return re.findall(r"^- ((?:ENG|CMP|RES|DST|LIB|IMP|EXP|ANA|VAL|MCP|API|NFR|SIL)-\d+) (Must|Should|May)", text, re.M)
 
 
 def test_every_must_requirement_is_referenced_by_a_test():

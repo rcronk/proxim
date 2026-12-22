@@ -181,6 +181,56 @@ class Session:
         return {"model_id": mid, "name": m.name, "derived_from": model_id}
 
     @_guard
+    def swap_component(self, model_id: str, component: str, implementation: dict, name: str | None = None) -> dict:
+        """Software-in-the-loop: a new model in which `component` is replaced by a real implementation while
+        everything else stays simulated. implementation is {command: [...] or "shell string"} (a process reading
+        one JSON request per line on stdin, answering one JSON line on stdout; per_item: true for a process per
+        item), {url: ...} (HTTP POST of the request JSON), {python: "module:function"}, or a full
+        {type: ..., params: {...}} to put any component type there. Optional keys: timing (auto|wall|reported|model),
+        duration, timeout, concurrency, record (CSV of every real call for import_measurements kind=csv),
+        on_error (raise|fail). The request JSON is {component, seq, now, item: {id, kind, created, priority, size,
+        attrs, path}}; the response may set attrs, duration, port, fail, drop, result. Connections are kept, so
+        the real code gets the modelled component's inputs and its outputs flow on. Returns the new model_id."""
+        m = self._model(model_id)
+        if not isinstance(implementation, dict):
+            raise ToolError("implementation must be a dict: {command: ...}, {url: ...}, {python: ...} or {type: ..., params: ...}")
+        try:
+            new = m.swap(component, implementation)
+        except (ModelError, KeyError) as e:
+            raise ToolError(str(e)) from None
+        mid = self._register_model(new, f"swap:{component}", derived_from=model_id, name=name)
+        return {"model_id": mid, "name": new.name, "derived_from": model_id, "component": component,
+                "implementation": new.components[component].to_dict() if component in new.components else implementation}
+
+    @_guard
+    def compare_swap(self, model_id: str, component: str, implementation: dict, replications: int = 3,
+                     duration: Any = None, warmup: Any = 0, items: int | None = None, base_seed: int = 0,
+                     metrics: list[str] | None = None, parallel: bool = True) -> dict:
+        """Run the model with the component's stub ('model') and with the real implementation ('real') on the
+        same seeds (see swap_component for `implementation`). Returns the component's own statistics under both
+        (service time mean/percentiles with the stub's relative error), paired system-level comparisons, and the
+        real code's call/failure/error counts. Use it to judge how far the stub is from the real code and whether
+        the real code behaves inside the system; then import_measurements the `record` CSV and calibrate the stub."""
+        from .sil import swap_comparison
+        m = self._model(model_id)
+        self._check_reps(replications, 2)
+        cfg = self._config(duration, warmup, items)
+        try:
+            res = swap_comparison(m, component, implementation, cfg, replications, base_seed=base_seed, metrics=metrics,
+                                  parallel=parallel)
+        except (ModelError, KeyError) as e:
+            raise ToolError(str(e)) from None
+        exp = res.pop("experiment")
+        eid = self._id("e")
+        self.experiments[eid] = exp
+        self.store.save_experiment(exp, m, label=eid)
+        res["experiment_id"] = eid
+        res["model_id"] = model_id
+        if replications < 3:
+            res["warnings"] = [f"replications={replications}: paired confidence intervals and p-values are unreliable below 3"]
+        return res
+
+    @_guard
     def export_model(self, model_id: str) -> dict:
         """The model as YAML (lossless)."""
         return {"model_id": model_id, "yaml": self._model(model_id).to_yaml()}
@@ -590,7 +640,7 @@ class Session:
 
 TOOL_METHODS = [
     "list_component_types", "list_specs", "get_spec", "create_spec", "create_model", "import_model", "import_model_file",
-    "clone_model", "export_model",
+    "clone_model", "swap_component", "compare_swap", "export_model",
     "describe_model", "add_component", "remove_component", "add_resource", "connect", "set_parameter", "validate_model",
     "run", "get_results", "get_metric", "list_metrics", "analyze_bottlenecks", "critical_path", "explain",
     "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "import_measurements", "propose_specs",

@@ -354,7 +354,11 @@ class Model:
             ctx.reset(now)
 
         engine.on_warmup_end(_reset)
-        engine.run(until=dur, items=items, wall_time=wall_time, predicate=predicate)
+        try:
+            engine.run(until=dur, items=items, wall_time=wall_time, predicate=predicate)
+        finally:
+            for comp in flat.values():
+                comp.finish()
         wall = _time.perf_counter() - t0
         return self._collect(engine, ctx, flat, dur, warm, seed, wall)
 
@@ -462,6 +466,12 @@ class Model:
                     raise ModelError(f"override {path!r}: resource field must be one of {sorted(allowed)}")
                 res[parts[2]] = value
                 continue
+            if isinstance(value, dict) and (
+                    "type" in value or {"command", "url", "python"} & set(value)):
+                # swap the component for another implementation; its connections stay (SIL-4)
+                comp = self._find_component_dict(d["components"], parts, path)
+                self._swap_component(comp, value, path)
+                continue
             if len(parts) < 2:
                 raise ModelError(f"override {path!r}: expected '<component>.<param>'")
             if len(parts) >= 4 and parts[-3] == "steps":
@@ -498,6 +508,28 @@ class Model:
             else:
                 params[param] = value
         return Model.from_dict(d)
+
+    @staticmethod
+    def _swap_component(comp: dict, replacement: dict, full: str) -> None:
+        """Replace a component's type and parameters in place, keeping its name and connections.
+
+        `replacement` is `{type: ..., params: {...}}`, or a shorthand `{command|url|python: ...}` that
+        means an ExternalCall with those parameters (a real implementation standing in for the model).
+        """
+        rep = dict(replacement)
+        if "type" not in rep:
+            rep = {"type": "ExternalCall", "params": rep}
+        if not registry.has(rep["type"]):
+            raise ModelError(f"override {full!r}: unknown component type {rep['type']!r}; known: {registry.type_names()}")
+        name = comp["name"]
+        comp.clear()
+        comp.update(rep)
+        comp["name"] = name
+        comp.setdefault("params", {})
+
+    def swap(self, component: str, replacement: dict) -> "Model":
+        """A copy of the model with `component` replaced by `replacement` (see `_swap_component`)."""
+        return self.with_overrides({component: replacement})
 
     @staticmethod
     def _override_step(comp: dict, step_name: str, field: str, value: Any, full: str) -> None:

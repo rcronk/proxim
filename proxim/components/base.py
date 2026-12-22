@@ -602,6 +602,9 @@ class Component:
     def process(self):  # pragma: no cover - default has no behavior
         yield from ()
 
+    def finish(self) -> None:
+        """Called once when the run ends; release anything held outside the simulation."""
+
     def reset_statistics(self, now: float) -> None:
         self.in_count = 0
         self.out_count = 0

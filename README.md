@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 232 tests).
+and each is traced to a test (`uv run pytest`, 252 tests).
 
 ## Install
 
@@ -139,7 +139,7 @@ is in [examples/data/disk_sweep.csv](examples/data/disk_sweep.csv).
 | Merge | N ins, out | Forwards several inputs to one output. |
 | Split / Join | in, out | Fork an item into children and reassemble when all return. |
 | Pipeline | in, done / steps, out, failed | A DAG of steps per job; emits ready steps as items, collects completions, records critical path; a step's `failure` probability fails the job (remaining steps skipped, job leaves by `failed`). |
-| ExternalCall | in, out | Calls a real function; its wall-clock time becomes simulated time (real components inside a paced simulation). |
+| ExternalCall | in, out, failed | A real implementation standing in for a component: a Python callable or `module:function`, a subprocess speaking JSON lines, or an HTTP endpoint. Timing from the code's reported `duration`, from the wall clock, or from the model. See "Real code in the loop". |
 | Composite | mapped | Any internal topology with exposed ports; also definable as a reusable type. |
 
 Fidelity variants: the same type name can have several behavior classes (`fidelity: statistical`
@@ -239,8 +239,8 @@ uv run proxim-mcp            # stdio; or: uv run proxim mcp -- --max-duration 1e
 
 Claude Code: `claude mcp add proxim -- uv --directory /path/to/proxim run proxim-mcp`.
 
-Tools (41): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
-`import_model`, `import_model_file`, `clone_model`, `export_model`, `describe_model`, `add_component`, `remove_component`,
+Tools (43): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
+`import_model`, `import_model_file`, `clone_model`, `swap_component`, `compare_swap`, `export_model`, `describe_model`, `add_component`, `remove_component`,
 `add_resource`, `connect`, `set_parameter`, `validate_model`, `run`, `get_results`,
 `get_metric`, `list_metrics`, `analyze_bottlenecks`, `critical_path`, `explain`,
 `run_experiment`, `compare_scenarios`, `sweep`, `sensitivity`, `optimize`,
@@ -350,6 +350,48 @@ and `calibration_history` reads them back.
 stores what the model predicts before you change the real system; `check_prediction` compares
 it with measurements taken afterwards. Predictions and experiments persist in SQLite.
 
+## Real code in the loop
+
+A system that is hard to test end to end can be simulated around one real piece. Swap a
+modelled component for the developer's actual code, keep every connection, and the real code
+receives the inputs the model would have produced and feeds its outputs back into the
+simulated system. Iterate on the code, rerun, and compare, with the rest of the system
+stubbed by the model.
+
+The real implementation can be a subprocess that reads one JSON request per line on stdin
+and answers one JSON line on stdout (`examples/real_step.py` is a template), an HTTP endpoint
+that takes the request as a POST, an importable `module:function`, or, from Python, any
+callable. The request carries the component name, the simulated time and the item (id,
+kind, size, attributes, path so far); the response may set `attrs` (merged into the item),
+`duration` (the simulated service time, so fast code can model slow work and the run stays
+faster than real time), `port` or `fail` (route to `failed`), `drop`, or `result`. Without
+a reported duration the call's own wall-clock time is used, divided by the pacing factor
+under `--realtime-factor`; `timing: model` keeps the stub's timing and takes only the real
+code's decisions.
+
+```bash
+# one run with the real code in place of brain_run
+uv run proxim run examples/home_projects.yaml --duration "7 d" \
+    --swap 'brain_run={command: [python, examples/real_step.py]}'
+
+# the stub and the real code on the same seeds: component error and system-level differences
+uv run proxim swap-compare examples/home_projects.yaml --duration "7 d" --replications 3 \
+    --swap 'brain_run={command: [python, examples/real_step.py], record: real_calls.csv}'
+
+# refit the stub from what the real code actually did
+uv run proxim import csv real_calls.csv --out real_calls.json
+uv run proxim calibrate examples/home_projects.yaml real_calls.json --space brain_run.service_time=scale:0.5:2
+```
+
+The swap is an ordinary override, so `--scenario 'real:brain_run={command: [...]}'` puts
+the real code in one arm of an experiment, and `{type: Delay, params: {...}}` in the same
+place puts any other component type there. `record:` appends one CSV row per real call
+(component, start, end, duration, wall time) in the format `proxim import csv` reads, which
+closes the loop at component level: the stub is calibrated from the real code it replaced.
+From MCP, `swap_component` derives a model with the real piece and `compare_swap` runs the
+paired comparison. Errors in the real code stop the run with the item that triggered them
+(`on_error: fail` routes such items to `failed` instead), and `timeout` bounds one call.
+
 ## Design notes
 
 Every parameter of every component draws from its own random stream (seeded from the run
@@ -362,7 +404,8 @@ leaves every other draw identical: paired comparisons stay paired.
 - Fast enough: about 345k events per second with 200 components on a laptop, so ten
   million events take under a minute.
 - Virtual time by default; `--realtime-factor` paces the clock to wall time so real
-  components (`ExternalCall`) can be mixed in.
+  components (`ExternalCall`) that take real time can be mixed in; one that reports its own
+  `duration` runs as fast as the simulation does.
 - SimPy is confined to `proxim/engine`; a different backend can be added behind the same
   component API.
 

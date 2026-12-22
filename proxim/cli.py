@@ -56,10 +56,30 @@ def cmd_validate(a) -> int:
     return 0
 
 
+def _parse_swaps(items: list[str] | None) -> dict[str, dict]:
+    """--swap NAME=SPEC: SPEC is YAML ({command: [...]} / {url: ...} / {python: ...} / {type: ..., params: ...})
+    or a plain shell command string."""
+    out: dict[str, dict] = {}
+    for it in items or []:
+        if "=" not in it:
+            raise ProximError(f"swap {it!r} must look like component=implementation")
+        name, spec = it.split("=", 1)
+        v = _val(spec)
+        if isinstance(v, str):
+            v = {"command": v}
+        if not isinstance(v, dict):
+            raise ProximError(f"swap {it!r}: implementation must be a command string or a mapping "
+                              "({command: ...}, {url: ...}, {python: module:function} or {type: ..., params: ...})")
+        out[name.strip()] = v
+    return out
+
+
 def cmd_run(a) -> int:
     m = Model.load(a.model)
-    if a.override:
-        m = m.with_overrides(_parse_overrides(a.override))
+    overrides = _parse_overrides(a.override)
+    overrides.update(_parse_swaps(getattr(a, "swap", None)))
+    if overrides:
+        m = m.with_overrides(overrides)
     r = m.run(duration=a.duration, seed=a.seed, warmup=a.warmup, items=a.items, log_level=a.log_level,
               realtime_factor=a.realtime_factor)
     if a.log:
@@ -107,6 +127,25 @@ def cmd_experiment(a) -> int:
                "comparisons": {met: c for met, c in comps.items() if c}}, "json")
     else:
         print(analysis.experiment_report(exp, metrics, title=f"Experiment: {m.name}"))
+    return 0
+
+
+def cmd_swap_compare(a) -> int:
+    from .sil import swap_comparison, swap_report
+    m = Model.load(a.model)
+    swaps = _parse_swaps([a.swap])
+    (component, replacement), = swaps.items()
+    cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
+    res = swap_comparison(m, component, replacement, cfg, a.replications, base_seed=a.seed, metrics=a.metric,
+                          parallel=not a.no_parallel)
+    exp = res.pop("experiment")
+    if a.store:
+        eid = ResultsStore(a.store).save_experiment(exp, m, label=f"swap:{component}")
+        print(f"saved experiment {eid} to {a.store}", file=sys.stderr)
+    if a.format == "json":
+        _emit(res, "json")
+    else:
+        print(swap_report(res, title=f"Real code in the loop: {component} ({m.name})"))
     return 0
 
 
@@ -428,6 +467,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("model")
     run_args(p)
     p.add_argument("--override", action="append", help="path=value (repeatable)")
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL",
+                   help="run a real implementation in place of a component: NAME='python real.py', "
+                        "NAME='{url: http://localhost:8000/step}', NAME='{python: pkg.mod:fn}' (repeatable)")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.add_argument("--title", default=None)
     p.add_argument("--log", default=None, help="write the event log (JSON lines) here")
@@ -455,6 +497,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.add_argument("--no-parallel", action="store_true")
     p.set_defaults(fn=cmd_experiment)
+
+    p = sub.add_parser("swap-compare", help="run the model with a component's stub and with the real code on the same seeds")
+    p.add_argument("model")
+    run_args(p)
+    p.add_argument("--swap", required=True, metavar="NAME=IMPL", help="component and its real implementation (see run --swap)")
+    p.add_argument("--replications", type=int, default=3)
+    p.add_argument("--metric", action="append", help="metric path to compare (repeatable)")
+    p.add_argument("--store", default=None, help="SQLite file to persist the experiment")
+    p.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    p.add_argument("--no-parallel", action="store_true")
+    p.set_defaults(fn=cmd_swap_compare)
 
     p = sub.add_parser("sensitivity", help="rank components by effect on an objective")
     p.add_argument("model")

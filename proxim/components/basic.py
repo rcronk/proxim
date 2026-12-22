@@ -617,30 +617,295 @@ class Poller(Component):
 
 @registry.register
 class ExternalCall(Component):
-    """Calls a real function for each item; its wall-clock duration becomes the simulated delay.
+    """Stands a real implementation in for a component (software-in-the-loop, SIL).
 
-    Under wall-clock pacing the elapsed time is divided by the pacing factor so a
-    real system component can sit inside a simulation (ENG-7).
+    The real code sees the same inputs the modelled component would and its outputs flow back
+    into the simulation, so a developer can tune one real piece while the rest of the system is
+    simulated around it. Exactly one of these names the implementation:
+
+    - ``fn``: a Python callable (Python API only). It receives the Item.
+    - ``python``: ``"package.module:function"``, imported at run time. It receives the Item.
+    - ``command``: a subprocess (list or shell string). By default one long-lived process that
+      reads one JSON request per line on stdin and writes one JSON response per line on stdout;
+      with ``per_item: true`` a fresh process per item (request on stdin, response on stdout).
+    - ``url``: an HTTP endpoint; the request JSON is POSTed and the response body is JSON.
+
+    Request JSON: ``{"component", "seq", "now", "item": {"id", "kind", "created", "priority",
+    "size", "attrs", "path"}}`` (path: the components visited, ending with this one). The response may
+    be any JSON; a dict is interpreted:
+    ``attrs`` (merged into the item), ``duration`` (simulated service time, seconds or a unit
+    string), ``port`` (output port to use), ``fail`` (true routes to ``failed`` and counts a
+    failure), ``drop`` (true discards the item), ``result`` (stored as ``attrs.result``).
+    Anything else is stored as ``attrs.result``.
+
+    Timing: ``auto`` uses a reported ``duration`` when the response has one and otherwise the
+    real wall-clock time of the call (divided by the pacing factor under wall-clock pacing);
+    ``wall`` and ``reported`` force one or the other; ``model`` samples the ``duration``
+    parameter, so the real code supplies logic only. ``record`` appends one CSV row per call
+    (component, kind=service, start, end, duration, wall, item_kind) that ``proxim import csv``
+    and ``calibrate`` read, so the stub can be refitted from the real code.
     """
     type_name = "ExternalCall"
     inputs = ["in"]
-    outputs = ["out"]
-    params = {"fn": Param(kind="callable", required=True, description="callable(item) -> result"),
-              "concurrency": Param("count", default=1)}
+    outputs = ["out", "failed"]
+    optional_outputs = ("failed",)
+    params = {
+        "fn": Param(kind="callable", description="Python callable(item) -> response (Python API only)"),
+        "python": Param(kind="string", description="'package.module:function' imported at run time; called with the Item"),
+        "command": Param(kind="any", description="subprocess, list or shell string; JSON lines on stdin/stdout"),
+        "url": Param(kind="string", description="HTTP endpoint; the request is POSTed as JSON, the reply is JSON"),
+        "per_item": Param(kind="bool", default=False, description="command: start a fresh process for every item"),
+        "timing": Param(kind="string", default="auto", choices=["auto", "wall", "reported", "model"],
+                        description="where the simulated service time comes from"),
+        "duration": Param("time", description="service time when timing=model, or when a reported duration is missing"),
+        "timeout": Param("time", description="wall-clock limit for one call"),
+        "concurrency": Param("count", default=1, description="items in service at once"),
+        "env": Param(kind="dict", description="extra environment variables for command"),
+        "cwd": Param(kind="string", description="working directory for command"),
+        "record": Param(kind="string", description="CSV file that receives one row per real call"),
+        "on_error": Param(kind="string", default="raise", choices=["raise", "fail"],
+                          description="an exception or timeout in the real code stops the run, or routes the item to failed"),
+    }
 
+    def __init__(self, name, **kw):
+        super().__init__(name, **kw)
+        chosen = [k for k in ("fn", "python", "command", "url") if self.raw_values.get(k) is not None]
+        if len(chosen) != 1:
+            raise ModelError(f"{name} (ExternalCall): give exactly one of fn, python, command or url; got {chosen or 'none'}")
+        if self.raw_values.get("timing") == "model" and self.raw_values.get("duration") is None:
+            raise ModelError(f"{name} (ExternalCall): timing=model needs a duration")
+
+    # -- lifecycle -----------------------------------------------------------------------------
+    def setup(self):
+        self.service = SampleMonitor()
+        self.wall = SampleMonitor()
+        self.calls = 0
+        self.failed = 0
+        self.dropped = 0
+        self.errors = 0
+        self._seq = 0
+        self._proc = None
+        self._callable = None
+        self._record_fh = None
+        if self.values.get("fn") is not None:
+            self._callable = self.values["fn"]
+        elif self.param("python"):
+            self._callable = _import_callable(self.param("python"), self.full_name)
+
+    def reset_extra(self, now):
+        self.service.reset()
+        self.wall.reset()
+        self.calls = self.failed = self.dropped = self.errors = 0
+
+    def finish(self):
+        if self._proc is not None:
+            try:
+                if self._proc.stdin:
+                    self._proc.stdin.close()
+                self._proc.wait(timeout=5)
+            except Exception:
+                self._proc.kill()
+            self._proc = None
+        if self._record_fh is not None:
+            self._record_fh.close()
+            self._record_fh = None
+
+    # -- the call --------------------------------------------------------------------------------
+    def request_for(self, item: Item) -> dict:
+        return {"component": self.full_name, "seq": self._seq, "now": self.now,
+                "item": {"id": item.id, "kind": item.kind, "created": item.created, "priority": item.priority,
+                         "size": item.size, "attrs": dict(item.attrs), "path": [h[0] for h in item.history]}}
+
+    def call(self, item: Item) -> Any:
+        """Invoke the real implementation once and return its raw response."""
+        self._seq += 1
+        if self._callable is not None:
+            return self._callable(item)
+        req = self.request_for(item)
+        if self.param("command") is not None:
+            return self._call_command(req)
+        return self._call_http(req)
+
+    def _timeout_s(self) -> float | None:
+        t = self.param("timeout")
+        return float(t) if t is not None else None
+
+    def _call_command(self, req: dict) -> Any:
+        import json as _json
+        import shlex
+        import subprocess
+        cmd = self.param("command")
+        if isinstance(cmd, str):
+            cmd = shlex.split(cmd)
+        env = None
+        if self.param("env"):
+            import os
+            env = {**os.environ, **{k: str(v) for k, v in self.param("env").items()}}
+        line = _json.dumps(req, default=str)
+        if self.param("per_item"):
+            r = subprocess.run(list(cmd), input=line + "\n", capture_output=True, text=True, env=env,
+                               cwd=self.param("cwd"), timeout=self._timeout_s())
+            if r.returncode != 0:
+                raise RuntimeError(f"{cmd[0]} exited {r.returncode}: {r.stderr.strip()[-500:]}")
+            return _parse_response(r.stdout, cmd[0])
+        if self._proc is None or self._proc.poll() is not None:
+            self._proc = subprocess.Popen(list(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                          bufsize=1, env=env, cwd=self.param("cwd"))
+        self._proc.stdin.write(line + "\n")
+        self._proc.stdin.flush()
+        t = self._timeout_s()
+        if t is not None:
+            import select
+            ready, _, _ = select.select([self._proc.stdout], [], [], t)
+            if not ready:
+                self._proc.kill()
+                self._proc = None
+                raise TimeoutError(f"{cmd[0]} gave no answer within {t} s")
+        out = self._proc.stdout.readline()
+        if not out:
+            code = self._proc.poll()
+            self._proc = None
+            raise RuntimeError(f"{cmd[0]} closed its output (exit {code}) before answering")
+        return _parse_response(out, cmd[0])
+
+    def _call_http(self, req: dict) -> Any:
+        import json as _json
+        import urllib.request
+        data = _json.dumps(req, default=str).encode("utf-8")
+        r = urllib.request.Request(self.param("url"), data=data, method="POST",
+                                   headers={"Content-Type": "application/json", "Accept": "application/json"})
+        with urllib.request.urlopen(r, timeout=self._timeout_s()) as resp:
+            body = resp.read().decode("utf-8")
+        return _parse_response(body, self.param("url"))
+
+    # -- the process -----------------------------------------------------------------------------
     def process(self):
         for _ in range(int(self.param("concurrency") or 1)):
             self.engine.process(self._worker())
         yield from ()
 
     def _worker(self):
-        fn = self.values["fn"]
         factor = self.engine.realtime_factor
+        timing = self.param("timing") or "auto"
         while True:
             item = yield self.receive("in")
             t0 = _time.perf_counter()
-            result = fn(item)
+            try:
+                response = self.call(item)
+                error = None
+            except Exception as e:  # the real code failed: that is a finding, not a crash, unless asked
+                if self.param("on_error") != "fail":
+                    raise ModelError(f"{self.full_name}: the real implementation failed on item {item.id}: {e}") from e
+                self.errors += 1
+                response, error = {"fail": True}, str(e)
             elapsed = _time.perf_counter() - t0
-            item.attrs["result"] = result
-            yield self.timeout(elapsed / factor if factor else elapsed)
-            yield self.send("out", item)
+            self.calls += 1
+            self.wall.add(elapsed)
+            reported, port, drop = self._apply_response(item, response)
+            if error is not None:
+                item.attrs["error"] = error
+            if timing == "model":
+                duration = float(self.sample("duration", item))
+            elif timing == "reported" or (timing == "auto" and reported is not None):
+                if reported is None:
+                    if self.values.get("duration") is not None:
+                        reported = float(self.sample("duration", item))
+                    else:
+                        raise ModelError(f"{self.full_name}: timing=reported but the response has no 'duration'")
+                duration = reported
+            else:
+                duration = elapsed / factor if factor else elapsed
+            duration = max(0.0, duration)
+            self.service.add(duration)
+            item.meta["service_time"] = item.meta.get("service_time", 0.0) + duration
+            self._record(item, duration, elapsed)
+            yield self.timeout(duration)
+            if drop:
+                self.dropped += 1
+                self.log("drop", item, level="info")
+                continue
+            if port == "failed":
+                self.failed += 1
+                item.meta["failures"] = item.meta.get("failures", 0) + 1
+                item.attrs["tries"] = item.attrs.get("tries", 0) + 1
+                self.log("fail", item, level="info")
+                if self.out_ports["failed"].target is None:
+                    port = "out"
+            elif port not in self.out_ports:
+                raise ModelError(f"{self.full_name}: the response asked for unknown port {port!r}; "
+                                 f"ports: {list(self.out_ports)}")
+            yield self.send(port, item)
+
+    def _apply_response(self, item: Item, response: Any) -> tuple[float | None, str, bool]:
+        if not isinstance(response, dict):
+            item.attrs["result"] = response
+            return None, "out", False
+        if isinstance(response.get("attrs"), dict):
+            item.attrs.update(response["attrs"])
+        if "result" in response:
+            item.attrs["result"] = response["result"]
+        extra = {k: v for k, v in response.items() if k not in ("attrs", "result", "duration", "port", "fail", "drop")}
+        if extra:
+            item.attrs.update(extra)
+        reported = response.get("duration")
+        if reported is not None:
+            from ..units import to_base
+            reported = float(to_base(reported, "time"))
+        port = str(response.get("port") or ("failed" if response.get("fail") else "out"))
+        return reported, port, bool(response.get("drop"))
+
+    def _record(self, item: Item, duration: float, elapsed: float) -> None:
+        path = self.param("record")
+        if not path:
+            return
+        if self._record_fh is None:
+            import os
+            new = not os.path.exists(path) or os.path.getsize(path) == 0
+            self._record_fh = open(path, "a", encoding="utf-8")
+            if new:
+                self._record_fh.write("component,kind,start,end,duration,wall,item_kind,item_id\n")
+        self._record_fh.write(f"{self.full_name},service,{self.now},{self.now + duration},{duration},{elapsed},"
+                              f"{item.kind},{item.id}\n")
+        self._record_fh.flush()
+
+    def extra_stats(self, now):
+        return {"calls": self.calls, "failed": self.failed, "dropped": self.dropped, "errors": self.errors,
+                "service": self.service.summary(), "wall": self.wall.summary(),
+                "implementation": self._implementation()}
+
+    def _implementation(self) -> str:
+        for k in ("python", "command", "url"):
+            v = self.raw_values.get(k)
+            if v is not None:
+                return f"{k}: {v if isinstance(v, str) else ' '.join(map(str, v))}"
+        return "fn: <callable>"
+
+
+def _import_callable(spec: str, owner: str):
+    import importlib
+    if ":" not in spec:
+        raise ModelError(f"{owner}: python must look like 'package.module:function', got {spec!r}")
+    mod_name, _, attr = spec.partition(":")
+    try:
+        mod = importlib.import_module(mod_name)
+    except ImportError as e:
+        raise ModelError(f"{owner}: cannot import {mod_name!r}: {e}") from None
+    fn = mod
+    for part in attr.split("."):
+        fn = getattr(fn, part, None)
+        if fn is None:
+            raise ModelError(f"{owner}: {mod_name!r} has no attribute {attr!r}")
+    if not callable(fn):
+        raise ModelError(f"{owner}: {spec!r} is not callable")
+    return fn
+
+
+def _parse_response(text: str, source: str) -> Any:
+    import json as _json
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        return _json.loads(text)
+    except ValueError:
+        raise RuntimeError(f"{source}: response is not JSON: {text[:200]!r}") from None
