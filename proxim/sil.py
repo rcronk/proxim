@@ -48,17 +48,30 @@ def summarize_swap(exp: ExperimentResults, component: str, metrics: list[str] | 
             continue
         err = (b["mean"] - r["mean"]) / r["mean"] if r["mean"] else None
         comp_rows.append({"metric": k[len(prefix):], "model": b["mean"], "real": r["mean"], "model_error": err})
-    real_stats = {}
-    for res in real.results:
-        c = (res.get("components") or {}).get(component) or {}
-        for k in ("calls", "failed", "dropped", "errors"):
-            if k in c:
-                real_stats[k] = real_stats.get(k, 0) + c[k]
-        if "implementation" in c:
-            real_stats["implementation"] = c["implementation"]
+    def _totals(rs):
+        out: dict[str, Any] = {"replications": rs.n}
+        for res in rs.results:
+            c = (res.get("components") or {}).get(component) or {}
+            for k in ("calls", "failed", "dropped", "errors"):
+                if k in c:
+                    out[k] = out.get(k, 0) + c[k]
+            if "implementation" in c:
+                out["implementation"] = c["implementation"]
+            for k in ("mean", "max"):
+                v = (c.get("wall") or {}).get(k)
+                if v is not None:
+                    out.setdefault("wall_" + k, []).append(v)
+        for k in ("wall_mean", "wall_max"):
+            if k in out:
+                out[k] = float(max(out[k]) if k == "wall_max" else sum(out[k]) / len(out[k]))
+        return out
     return {"component": component, "model_name": exp.model_name, "base": MODEL_SCENARIO, "scenarios": list(exp.scenarios),
             "table": {m: exp.table(m) for m in mets}, "comparisons": {m: c for m, c in ((m, exp.comparisons(m)) for m in mets) if c},
-            "component_stats": comp_rows, "real": real_stats, "experiment": exp}
+            "component_stats": comp_rows, "real": _totals(real), "stub": _totals(base),
+            "notes": ["model_error is (model - real) / real for the component's own statistics; count rows reflect "
+                      "routing differences (failures, retries), not timing",
+                      "real.calls/failed/dropped/errors are totals over all replications"],
+            "experiment": exp}
 
 
 def _default_metrics(exp: ExperimentResults) -> list[str]:
@@ -70,12 +83,19 @@ def swap_report(summary: dict[str, Any], title: str | None = None) -> str:
     """Markdown report for `swap_comparison`."""
     from .analysis import _f, metric_dimension
     lines = [f"# {title or 'Real code in the loop: ' + summary['component']}", ""]
-    if summary["real"].get("implementation"):
-        lines.append(f"Real implementation: `{summary['real']['implementation']}`. "
-                     f"Calls {summary['real'].get('calls', 0)}, failed {summary['real'].get('failed', 0)}, "
-                     f"dropped {summary['real'].get('dropped', 0)}, errors {summary['real'].get('errors', 0)}.")
+    real, stub = summary["real"], summary.get("stub", {})
+    n = real.get("replications", 1)
+    if real.get("implementation"):
+        per = lambda k: f"{real.get(k, 0)} ({real.get(k, 0) / n:.1f} per run)" if n > 1 else str(real.get(k, 0))
+        lines.append(f"Real implementation: `{real['implementation']}` over {n} replication(s). "
+                     f"Calls {per('calls')}, failed {per('failed')}, dropped {per('dropped')}, errors {per('errors')}; "
+                     f"the stub failed {stub.get('failed', 0)} and dropped {stub.get('dropped', 0)} on the same seeds.")
+        if real.get("wall_mean") is not None:
+            lines.append(f"Each real call took {_f(real['wall_mean'], 'time')} of wall time on average "
+                         f"(max {_f(real['wall_max'], 'time')}).")
         lines.append("")
     lines += ["## The component itself (model stub vs real code)", "",
+              "model error = (model - real) / real. Count rows show routing differences (failures, retries), not timing.", "",
               "| metric | model | real | model error |", "|---|---|---|---|"]
     for row in summary["component_stats"]:
         dim = metric_dimension(f"components.{summary['component']}.{row['metric']}")
@@ -84,7 +104,8 @@ def swap_report(summary: dict[str, Any], title: str | None = None) -> str:
     if not summary["component_stats"]:
         lines.append("| (no comparable statistics) | | | |")
     lines += ["", "## The system (real minus model, paired on the same seeds)", "",
-              "| metric | model | real | difference | CI low | CI high | p |", "|---|---|---|---|---|---|---|"]
+              "| metric | model | real | difference | CI low | CI high | p | significant |", "|---|---|---|---|---|---|---|---|"]
+    changed = []
     for m, comps in summary["comparisons"].items():
         c = comps.get(REAL_SCENARIO)
         if not c:
@@ -92,5 +113,17 @@ def swap_report(summary: dict[str, Any], title: str | None = None) -> str:
         dim = metric_dimension(m)
         rows = {r["scenario"]: r for r in summary["table"][m]}
         lines.append(f"| {m} | {_f(rows[MODEL_SCENARIO]['mean'], dim)} | {_f(rows[REAL_SCENARIO]['mean'], dim)} | "
-                     f"{_f(c['mean_diff'], dim)} | {_f(c['ci_low'], dim)} | {_f(c['ci_high'], dim)} | {c['p_value']:.3f} |")
+                     f"{_f(c['mean_diff'], dim)} | {_f(c['ci_low'], dim)} | {_f(c['ci_high'], dim)} | {c['p_value']:.3f} | "
+                     f"{'yes' if c['significant'] else 'no'} |")
+        if c["significant"]:
+            changed.append(m)
+    lines.append("")
+    if changed:
+        lines.append(f"Verdict: the real code changes the system on {', '.join(changed)} (paired CI excludes zero).")
+    elif n < 3:
+        lines.append("Verdict: no system-level difference is resolved, but with fewer than 3 replications none could be; "
+                     "rerun with --replications 5 or more.")
+    else:
+        lines.append("Verdict: no significant system-level difference between the stub and the real code at these "
+                     f"{n} replications; a difference smaller than the CI widths above could still exist.")
     return "\n".join(lines)

@@ -631,8 +631,11 @@ class ExternalCall(Component):
     - ``url``: an HTTP endpoint; the request JSON is POSTed and the response body is JSON.
 
     Request JSON: ``{"component", "seq", "now", "item": {"id", "kind", "created", "priority",
-    "size", "attrs", "path"}}`` (path: the components visited, ending with this one). The response may
-    be any JSON; a dict is interpreted:
+    "size", "attrs", "path", "count", "children"}}``: path is the components visited, ending with
+    this one; for a batch, ``children`` lists its members (id, kind, size, attrs, created) and
+    ``count`` is their number (1 for a plain item). In-process callables (``fn``, ``python``) get the
+    Item itself, or ``(item, request)`` when they take two arguments. The response may be any JSON;
+    a dict is interpreted:
     ``attrs`` (merged into the item), ``duration`` (simulated service time, seconds or a unit
     string), ``port`` (output port to use), ``fail`` (true routes to ``failed`` and counts a
     failure), ``drop`` (true discards the item), ``result`` (stored as ``attrs.result``).
@@ -660,6 +663,7 @@ class ExternalCall(Component):
         "duration": Param("time", description="service time when timing=model, or when a reported duration is missing"),
         "timeout": Param("time", description="wall-clock limit for one call"),
         "concurrency": Param("count", default=1, description="items in service at once"),
+        "resource": Param(kind="name", description="shared resource held for the service time, like a Server's"),
         "env": Param(kind="dict", description="extra environment variables for command"),
         "cwd": Param(kind="string", description="working directory for command"),
         "record": Param(kind="string", description="CSV file that receives one row per real call"),
@@ -686,16 +690,35 @@ class ExternalCall(Component):
         self._seq = 0
         self._proc = None
         self._callable = None
+        self._wants_request = False
         self._record_fh = None
+        self.busy = LevelMonitor(self.now)
+        self.timed_by = {"reported": 0, "wall": 0, "model": 0}
+        self._res = None
+        res_name = self.param("resource")
+        if res_name:
+            if res_name not in self.ctx.resources:
+                raise ModelError(f"{self.full_name}: unknown resource {res_name!r}")
+            self._res = self.ctx.resources[res_name]
         if self.values.get("fn") is not None:
             self._callable = self.values["fn"]
         elif self.param("python"):
             self._callable = _import_callable(self.param("python"), self.full_name)
+        if self._callable is not None:
+            import inspect
+            try:
+                n = len([q for q in inspect.signature(self._callable).parameters.values()
+                         if q.kind in (q.POSITIONAL_ONLY, q.POSITIONAL_OR_KEYWORD)])
+            except (TypeError, ValueError):
+                n = 1
+            self._wants_request = n >= 2
 
     def reset_extra(self, now):
         self.service.reset()
         self.wall.reset()
+        self.busy.reset(now)
         self.calls = self.failed = self.dropped = self.errors = 0
+        self.timed_by = {"reported": 0, "wall": 0, "model": 0}
 
     def finish(self):
         if self._proc is not None:
@@ -712,15 +735,20 @@ class ExternalCall(Component):
 
     # -- the call --------------------------------------------------------------------------------
     def request_for(self, item: Item) -> dict:
+        def _num(v):
+            return int(v) if isinstance(v, float) and v.is_integer() else v
+        children = [{"id": c.id, "kind": c.kind, "size": _num(c.size), "attrs": dict(c.attrs), "created": c.created}
+                    for c in item.children]
         return {"component": self.full_name, "seq": self._seq, "now": self.now,
-                "item": {"id": item.id, "kind": item.kind, "created": item.created, "priority": item.priority,
-                         "size": item.size, "attrs": dict(item.attrs), "path": [h[0] for h in item.history]}}
+                "item": {"id": item.id, "kind": item.kind, "created": item.created, "priority": _num(item.priority),
+                         "size": _num(item.size), "attrs": dict(item.attrs), "path": [h[0] for h in item.history],
+                         "count": len(children) or 1, "children": children}}
 
     def call(self, item: Item) -> Any:
         """Invoke the real implementation once and return its raw response."""
         self._seq += 1
         if self._callable is not None:
-            return self._callable(item)
+            return self._callable(item, self.request_for(item)) if self._wants_request else self._callable(item)
         req = self.request_for(item)
         if self.param("command") is not None:
             return self._call_command(req)
@@ -742,15 +770,19 @@ class ExternalCall(Component):
             import os
             env = {**os.environ, **{k: str(v) for k, v in self.param("env").items()}}
         line = _json.dumps(req, default=str)
-        if self.param("per_item"):
-            r = subprocess.run(list(cmd), input=line + "\n", capture_output=True, text=True, env=env,
-                               cwd=self.param("cwd"), timeout=self._timeout_s())
-            if r.returncode != 0:
-                raise RuntimeError(f"{cmd[0]} exited {r.returncode}: {r.stderr.strip()[-500:]}")
-            return _parse_response(r.stdout, cmd[0])
-        if self._proc is None or self._proc.poll() is not None:
-            self._proc = subprocess.Popen(list(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                          bufsize=1, env=env, cwd=self.param("cwd"))
+        try:
+            if self.param("per_item"):
+                r = subprocess.run(list(cmd), input=line + "\n", capture_output=True, text=True, env=env,
+                                   cwd=self.param("cwd"), timeout=self._timeout_s())
+                if r.returncode != 0:
+                    raise RuntimeError(f"{cmd[0]} exited {r.returncode}: {r.stderr.strip()[-500:]}")
+                return _parse_response(r.stdout, cmd[0])
+            if self._proc is None or self._proc.poll() is not None:
+                self._proc = subprocess.Popen(list(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                              bufsize=1, env=env, cwd=self.param("cwd"))
+        except FileNotFoundError as e:
+            raise RuntimeError(f"could not start {cmd[0]!r} ({e.strerror}); is it on PATH? "
+                               f"Use an absolute path or 'python3' rather than 'python'") from None
         self._proc.stdin.write(line + "\n")
         self._proc.stdin.flush()
         t = self._timeout_s()
@@ -763,9 +795,12 @@ class ExternalCall(Component):
                 raise TimeoutError(f"{cmd[0]} gave no answer within {t} s")
         out = self._proc.stdout.readline()
         if not out:
-            code = self._proc.poll()
+            try:
+                code = self._proc.wait(timeout=2)
+            except Exception:
+                code = self._proc.poll()
             self._proc = None
-            raise RuntimeError(f"{cmd[0]} closed its output (exit {code}) before answering")
+            raise RuntimeError(f"{cmd[0]} closed its output (exit {code}) before answering; its stderr is above")
         return _parse_response(out, cmd[0])
 
     def _call_http(self, req: dict) -> Any:
@@ -815,11 +850,18 @@ class ExternalCall(Component):
                 duration = reported
             else:
                 duration = elapsed / factor if factor else elapsed
+                reported = None
             duration = max(0.0, duration)
+            self.timed_by["model" if timing == "model" else ("reported" if reported is not None else "wall")] += 1
             self.service.add(duration)
             item.meta["service_time"] = item.meta.get("service_time", 0.0) + duration
             self._record(item, duration, elapsed)
-            yield self.timeout(duration)
+            self.busy.increment(self.now)
+            if self._res is not None:
+                yield from self.hold(self._res, duration, priority=item.priority, item=item)
+            else:
+                yield self.timeout(duration)
+            self.busy.decrement(self.now)
             if drop:
                 self.dropped += 1
                 self.log("drop", item, level="info")
@@ -863,15 +905,21 @@ class ExternalCall(Component):
             new = not os.path.exists(path) or os.path.getsize(path) == 0
             self._record_fh = open(path, "a", encoding="utf-8")
             if new:
-                self._record_fh.write("component,kind,start,end,duration,wall,item_kind,item_id\n")
+                self._record_fh.write("component,kind,start,end,duration,wall,item_kind,item_id,seed\n")
         self._record_fh.write(f"{self.full_name},service,{self.now},{self.now + duration},{duration},{elapsed},"
-                              f"{item.kind},{item.id}\n")
+                              f"{item.kind},{item.id},{self.engine.seed}\n")
         self._record_fh.flush()
 
     def extra_stats(self, now):
-        return {"calls": self.calls, "failed": self.failed, "dropped": self.dropped, "errors": self.errors,
-                "service": self.service.summary(), "wall": self.wall.summary(),
-                "implementation": self._implementation()}
+        cap = int(self.param("concurrency") or 1)
+        d = {"calls": self.calls, "failed": self.failed, "dropped": self.dropped, "errors": self.errors,
+             "service": self.service.summary(), "wall": self.wall.summary(), "busy": self.busy.summary(now),
+             "utilization": self.busy.time_weighted_mean(now) / cap, "capacity": cap,
+             "resource": self.param("resource"), "timed_by": dict(self.timed_by),
+             "implementation": self._implementation()}
+        if now > self.busy.start:
+            d["throughput"] = self.out_count / (now - self.busy.start)
+        return d
 
     def _implementation(self) -> str:
         for k in ("python", "command", "url"):
@@ -889,7 +937,8 @@ def _import_callable(spec: str, owner: str):
     try:
         mod = importlib.import_module(mod_name)
     except ImportError as e:
-        raise ModelError(f"{owner}: cannot import {mod_name!r}: {e}") from None
+        raise ModelError(f"{owner}: cannot import {mod_name!r}: {e}. The module must be importable from the "
+                         f"current directory or PYTHONPATH (cwd: {__import__('os').getcwd()})") from None
     fn = mod
     for part in attr.split("."):
         fn = getattr(fn, part, None)

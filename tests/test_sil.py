@@ -375,3 +375,154 @@ def test_sil5_mcp_swap_component_and_compare_swap(tmp_path):
         s.swap_component(mid, "nobody", impl)
     with pytest.raises(ToolError, match="implementation must be a dict"):
         s.swap_component(mid, "step", "python real.py")
+
+
+# -- fixes from the cold-drive agent round on the feature (2026-12-22)
+
+
+def _batch_line(**ext) -> Model:
+    """source -> batch -> step -> sink: the real code receives batches."""
+    from proxim.components.basic import Batch
+    m = Model("batched")
+    m.add(Source("src", interarrival=1.0, kind="ev", count=6, size=2, attrs={"tenant": "a"}))
+    m.add(Batch("batch", size=3))
+    m.add(ExternalCall("step", **ext))
+    m.add(Sink("done", keep_items=True))
+    m.connect("src", "batch")
+    m.connect("batch", "step")
+    m.connect("step", "done")
+    return m
+
+
+def test_round_request_carries_batch_members_and_integers():
+    m = _batch_line(command=worker("--mode", "echo", "--duration", 0))
+    r = m.run(duration=100, seed=1)
+    req = r.components["done"]["items"][0]["attrs"]["result"]
+    assert req["item"]["count"] == 3 and len(req["item"]["children"]) == 3
+    assert req["item"]["children"][0]["kind"] == "ev" and req["item"]["children"][0]["attrs"] == {"tenant": "a"}
+    assert req["item"]["children"][0]["size"] == 2 and isinstance(req["item"]["children"][0]["size"], int)
+    assert isinstance(req["item"]["priority"], int)
+
+
+def test_round_in_process_callable_may_take_the_request_too():
+    seen = []
+
+    def two(item, request):
+        seen.append((item.kind, request["now"]))
+        return {"duration": 1}
+
+    line_model(fn=two).run(duration=100, seed=1)
+    assert seen[0][0] == "job" and seen[0][1] == pytest.approx(10.0)
+
+
+def test_round_swap_keeps_resource_and_capacity_and_reports_utilization():
+    import yaml
+    text = STUB_YAML.replace("type: Server, params: {service_time: 3 s}",
+                             "type: Server, params: {service_time: 3 s, capacity: 2, resource: lock}")
+    text = text.replace("name: stubbed\n", "name: stubbed\nresources:\n  lock: {kind: counted, capacity: 1}\n")
+    base = Model.from_dict(yaml.safe_load(text))
+    real = base.swap("step", {"command": worker("--mode", "double", "--duration", 20)})
+    d = {c["name"]: c for c in real.to_dict()["components"]}["step"]
+    assert d["params"]["resource"] == "lock" and d["params"]["concurrency"] == 2
+    r = real.run(duration=100, seed=1)
+    st = r.components["step"]
+    assert st["resource"] == "lock" and 0 < st["utilization"] <= 1
+    assert r.resources["lock"]["utilization"] > 0.5                    # the real code contends for the lock
+    from proxim import analysis
+    assert any(b["component"] == "step" for b in analysis.bottlenecks(r))  # and shows up as a bottleneck
+
+
+def test_round_saturated_real_code_is_flagged():
+    from proxim import analysis
+    m = Model("sat")
+    m.add(Source("src", interarrival=1.0, kind="job", count=40))
+    m.add(ExternalCall("step", command=worker("--mode", "double", "--duration", 3)))
+    m.add(Sink("done"))
+    m.connect("src", "step")
+    m.connect("step", "done")
+    r = m.run(duration=60, seed=1)
+    assert r.components["step"]["utilization"] > 0.9
+    assert analysis.bottlenecks(r)[0]["component"] == "step"
+    assert any(i["component"] == "step" for i in analysis.stability(r))
+
+
+def test_round_report_has_a_real_code_section_and_wall_clock_warning():
+    from proxim import analysis
+    r = line_model(command=worker("--mode", "sleep", "--sleep", 0.0)).run(duration=100, seed=1)
+    text = analysis.report(r)
+    assert "## Real code in the loop" in text and "| step |" in text and "6 wall" in text
+    assert any(w["kind"] == "wall_clock_timing" for w in analysis.warnings(r))
+    ok = line_model(command=worker("--mode", "double", "--duration", 2)).run(duration=100, seed=1)
+    assert not any(w["kind"] == "wall_clock_timing" for w in analysis.warnings(ok))
+    assert "6 reported" in analysis.report(ok)
+
+
+def test_round_swapping_a_source_or_mismatched_ports_is_rejected():
+    import yaml
+    base = Model.from_dict(yaml.safe_load(STUB_YAML))
+    with pytest.raises(ModelError, match="nothing feeds 'src'"):
+        base.swap("src", {"command": ["x"]})
+    with pytest.raises(ModelError, match="does not have"):
+        base.swap("step", {"type": "Source", "params": {"interarrival": 1}})
+
+
+def test_round_start_failure_and_exit_code_are_explained(tmp_path):
+    with pytest.raises(ModelError, match="could not start 'no-such-binary-xyz'"):
+        line_model(command=["no-such-binary-xyz", "a"]).run(duration=100, seed=1)
+    script = tmp_path / "crash.py"
+    script.write_text("import sys, json\nline = sys.stdin.readline()\nprint(json.dumps({'duration': 1}), flush=True)\n"
+                      "sys.stdin.readline()\nsys.exit(7)\n")
+    with pytest.raises(ModelError, match=r"exit 7"):
+        line_model(command=[sys.executable, str(script)]).run(duration=100, seed=1)
+
+
+def test_round_record_has_seed_column_and_cli_notes_appends(tmp_path, capsys):
+    csv_path = tmp_path / "calls.csv"
+    p = tmp_path / "stub.yaml"
+    p.write_text(STUB_YAML)
+    impl = json.dumps({"command": worker("--mode", "double", "--duration", 2), "record": str(csv_path)})
+    assert main(["run", str(p), "--duration", "100", "--seed", "5", "--swap", f"step={impl}", "--format", "json"]) == 0
+    capsys.readouterr()
+    header, first = csv_path.read_text().splitlines()[:2]
+    assert header.endswith(",seed") and first.endswith(",5")
+    assert main(["run", str(p), "--duration", "100", "--swap", f"step={impl}", "--format", "json"]) == 0
+    assert "already holds 6 rows" in capsys.readouterr().err
+
+
+def test_round_swap_flag_on_other_commands_and_saved_model_keeps_library(tmp_path, capsys):
+    p = tmp_path / "stub.yaml"
+    p.write_text(STUB_YAML)
+    impl = json.dumps({"command": worker("--mode", "double", "--duration", 2)})
+    assert main(["metrics", str(p), "--duration", "100", "--swap", f"step={impl}", "--filter", "step.calls"]) == 0
+    assert "components.step.calls" in capsys.readouterr().out
+    assert main(["sensitivity", str(p), "--duration", "100", "--replications", "2", "--no-parallel",
+                 "--objective", "items.job.latency.mean", "--swap", f"step={impl}", "--format", "json"]) == 0
+    capsys.readouterr()
+    # a model whose library is relative to its file keeps working after save() elsewhere
+    src = Path(__file__).parent.parent / "examples" / "home_projects.yaml"
+    m = Model.load(src)
+    out = tmp_path / "sub" / "moved.yaml"
+    out.parent.mkdir()
+    m.save(out)
+    assert Model.load(out).components.keys() == m.components.keys()
+
+
+def test_round_swap_report_explains_itself():
+    import yaml
+    base = Model.from_dict(yaml.safe_load(STUB_YAML))
+    res = swap_comparison(base, "step", {"command": worker("--mode", "fail-odd", "--duration", 2)},
+                          RunConfig(duration=100), replications=3, parallel=False)
+    assert res["real"]["replications"] == 3 and res["stub"]["failed"] == 0 and res["real"]["failed"] == 9
+    assert res["real"]["wall_mean"] is not None and res["notes"]
+    text = swap_report(res)
+    assert "per run" in text and "model error = (model - real) / real" in text
+    assert "| significant |" in text and "Verdict:" in text and "the stub failed 0" in text
+
+
+def test_round_mcp_summary_names_the_real_code(tmp_path):
+    s = Session(store_path=tmp_path / "s.sqlite", limits=Limits(max_duration=1e6, max_replications=10))
+    mid = s.import_model(STUB_YAML)["model_id"]
+    sw = s.swap_component(mid, "step", {"command": worker("--mode", "fail-odd", "--duration", 2)})
+    r = s.run(sw["model_id"], duration=100)
+    assert r["summary"]["real_code"]["step"]["failed"] == 3
+    assert r["summary"]["real_code"]["step"]["timed_by"]["reported"] == 3

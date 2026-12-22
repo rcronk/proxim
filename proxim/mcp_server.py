@@ -199,8 +199,8 @@ class Session:
         except (ModelError, KeyError) as e:
             raise ToolError(str(e)) from None
         mid = self._register_model(new, f"swap:{component}", derived_from=model_id, name=name)
-        return {"model_id": mid, "name": new.name, "derived_from": model_id, "component": component,
-                "implementation": new.components[component].to_dict() if component in new.components else implementation}
+        impl = Model._find_component_dict(new.to_dict()["components"], component.split("."), component)
+        return {"model_id": mid, "name": new.name, "derived_from": model_id, "component": component, "implementation": impl}
 
     @_guard
     def compare_swap(self, model_id: str, component: str, implementation: dict, replications: int = 3,
@@ -314,9 +314,18 @@ class Session:
         return {"result_id": rid, "model_id": model_id, "summary": self._summary(r)}
 
     def _summary(self, r: Results) -> dict:
-        return {"stop_reason": r.stop_reason, "end_time": r.end_time, "event_count": r.event_count,
-                "wall_seconds": round(r.wall_seconds, 3), "throughput": r.throughput, "items": r.items,
-                "bottlenecks": analysis.bottlenecks(r)[:5], "stability": analysis.stability(r)}
+        d = {"stop_reason": r.stop_reason, "end_time": r.end_time, "event_count": r.event_count,
+             "wall_seconds": round(r.wall_seconds, 3), "throughput": r.throughput, "items": r.items,
+             "bottlenecks": analysis.bottlenecks(r)[:5], "stability": analysis.stability(r)}
+        real = {n: {k: c.get(k) for k in ("implementation", "calls", "failed", "dropped", "errors", "utilization", "timed_by")}
+                | {"service": c.get("service"), "wall": c.get("wall")}
+                for n, c in r.components.items() if c.get("type") == "ExternalCall"}
+        if real:
+            d["real_code"] = real
+        warn = analysis.warnings(r)
+        if warn:
+            d["warnings"] = warn
+        return d
 
     @_guard
     def get_results(self, result_id: str, section: str | None = None) -> dict:

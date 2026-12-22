@@ -150,6 +150,7 @@ class Model:
         self.connections: list[Connection] = []
         self.resources: dict[str, dict[str, Any]] = {}
         self.library_dirs: list[str] = []
+        self.library_base: str | None = None      # where relative library_dirs were resolved from
 
     # -- building -----------------------------------------------------------
     def add(self, component: Component) -> Component:
@@ -410,6 +411,7 @@ class Model:
         if not isinstance(dirs, list):
             raise ModelError("'library' must be a list of directories")
         m.library_dirs = [str(x) for x in dirs]
+        m.library_base = str(Path(base_dir).resolve()) if base_dir else None
         if dirs:
             from .specs import default_library, Library, set_default_library
             root = Path(base_dir) if base_dir else Path.cwd()
@@ -443,8 +445,15 @@ class Model:
         return cls.from_dict(data, base_dir=base_dir)
 
     def save(self, path: str) -> None:
+        """Write the model as YAML; relative `library:` directories are rewritten relative to the new file."""
+        d = self.to_dict()
+        if self.library_dirs and self.library_base:
+            import os
+            new_dir = Path(path).resolve().parent
+            d["library"] = [x if os.path.isabs(x) else os.path.relpath(Path(self.library_base) / x, new_dir)
+                            for x in self.library_dirs]
         with open(path, "w", encoding="utf-8") as f:
-            f.write(self.to_yaml())
+            f.write(yaml.safe_dump(d, sort_keys=False, default_flow_style=None))
 
     @classmethod
     def load(cls, path: str) -> "Model":
@@ -470,7 +479,7 @@ class Model:
                     "type" in value or {"command", "url", "python"} & set(value)):
                 # swap the component for another implementation; its connections stay (SIL-4)
                 comp = self._find_component_dict(d["components"], parts, path)
-                self._swap_component(comp, value, path)
+                self._swap_component(comp, value, path, d["connections"] if len(parts) == 1 else None)
                 continue
             if len(parts) < 2:
                 raise ModelError(f"override {path!r}: expected '<component>.<param>'")
@@ -510,22 +519,53 @@ class Model:
         return Model.from_dict(d)
 
     @staticmethod
-    def _swap_component(comp: dict, replacement: dict, full: str) -> None:
+    def _swap_component(comp: dict, replacement: dict, full: str, connections: list[dict] | None) -> None:
         """Replace a component's type and parameters in place, keeping its name and connections.
 
         `replacement` is `{type: ..., params: {...}}`, or a shorthand `{command|url|python: ...}` that
         means an ExternalCall with those parameters (a real implementation standing in for the model).
+        An ExternalCall inherits the original's `resource` and its `capacity` (as `concurrency`) unless
+        the replacement sets them, so the system around the real code stays the modelled one. The
+        connections the component takes part in must fit the replacement's ports, and a replacement
+        with an input must have one connected (swapping a Source for real code would never run it).
         """
         rep = dict(replacement)
         if "type" not in rep:
             rep = {"type": "ExternalCall", "params": rep}
         if not registry.has(rep["type"]):
             raise ModelError(f"override {full!r}: unknown component type {rep['type']!r}; known: {registry.type_names()}")
+        rep["params"] = dict(rep.get("params") or {})
+        old_params = dict(comp.get("params") or {})
+        if rep["type"] == "ExternalCall":
+            if old_params.get("resource") is not None and "resource" not in rep["params"]:
+                rep["params"]["resource"] = old_params["resource"]
+            if old_params.get("capacity") is not None and "concurrency" not in rep["params"]:
+                rep["params"]["concurrency"] = old_params["capacity"]
         name = comp["name"]
+        if connections is not None:
+            cls = registry.get(rep["type"], rep.get("fidelity"))
+            if cls.type_name != "Composite":
+                ins, outs = set(cls.inputs), set(cls.outputs)
+                used_in, used_out = set(), set()
+                for c in connections:
+                    src, _, sp = str(c["from"]).partition(".")
+                    dst, _, dp = str(c["to"]).partition(".")
+                    if src == name:
+                        used_out.add(sp or "out")
+                    if dst == name:
+                        used_in.add(dp or "in")
+                    if src == name and (sp or "out") not in outs:
+                        raise ModelError(f"override {full!r}: {name!r} sends through port {sp or 'out'!r}, which "
+                                         f"{rep['type']} does not have (outputs: {sorted(outs)})")
+                    if dst == name and (dp or "in") not in ins:
+                        raise ModelError(f"override {full!r}: {name!r} receives on port {dp or 'in'!r}, which "
+                                         f"{rep['type']} does not have (inputs: {sorted(ins)})")
+                if ins and not used_in:
+                    raise ModelError(f"override {full!r}: nothing feeds {name!r} (it was a {comp.get('type')}), "
+                                     f"so a {rep['type']} there would never run; swap a component that receives items")
         comp.clear()
         comp.update(rep)
         comp["name"] = name
-        comp.setdefault("params", {})
 
     def swap(self, component: str, replacement: dict) -> "Model":
         """A copy of the model with `component` replaced by `replacement` (see `_swap_component`)."""

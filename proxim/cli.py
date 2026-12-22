@@ -74,12 +74,25 @@ def _parse_swaps(items: list[str] | None) -> dict[str, dict]:
     return out
 
 
-def cmd_run(a) -> int:
+def _load_model(a) -> Model:
+    """Load the command's model and apply its --override and --swap arguments, when the command has them."""
     m = Model.load(a.model)
-    overrides = _parse_overrides(a.override)
-    overrides.update(_parse_swaps(getattr(a, "swap", None)))
+    overrides = _parse_overrides(getattr(a, "override", None))
+    swaps = _parse_swaps(getattr(a, "swap", None))
+    for name, spec in swaps.items():
+        rec = spec.get("record") if isinstance(spec, dict) else None
+        if rec and Path(rec).exists() and Path(rec).stat().st_size > 0:
+            n = max(0, sum(1 for _ in open(rec, encoding="utf-8")) - 1)
+            print(f"note: {name}: appending real calls to {rec}, which already holds {n} rows; "
+                  f"delete it first to record this code version alone", file=sys.stderr)
+    overrides.update(swaps)
     if overrides:
         m = m.with_overrides(overrides)
+    return m
+
+
+def cmd_run(a) -> int:
+    m = _load_model(a)
     r = m.run(duration=a.duration, seed=a.seed, warmup=a.warmup, items=a.items, log_level=a.log_level,
               realtime_factor=a.realtime_factor)
     if a.log:
@@ -103,7 +116,7 @@ def cmd_report(a) -> int:
 
 
 def cmd_experiment(a) -> int:
-    m = Model.load(a.model)
+    m = _load_model(a)
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     scenarios: list[Scenario] = []
     for sw in a.sweep or []:
@@ -150,7 +163,7 @@ def cmd_swap_compare(a) -> int:
 
 
 def cmd_sensitivity(a) -> int:
-    m = Model.load(a.model)
+    m = _load_model(a)
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     res = analysis.sensitivity(m, cfg, a.objective, not a.maximize, a.replications, a.speedup, a.capacity_delta,
                                parallel=not a.no_parallel, base_seed=a.seed)
@@ -178,7 +191,7 @@ def cmd_sensitivity(a) -> int:
 
 
 def cmd_optimize(a) -> int:
-    m = Model.load(a.model)
+    m = _load_model(a)
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     space = _val(a.space)
     objective: Any = a.objective
@@ -258,7 +271,7 @@ def _parse_metric_map(items: list[str] | None) -> dict | None:
 
 def cmd_compare(a) -> int:
     from .validation import compare_to_measurements, metric_map_for
-    m = Model.load(a.model)
+    m = _load_model(a)
     run = MeasurementRun.load(a.run)
     r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level="off", log_max_rows=0)
     from .validation import no_match_message
@@ -289,7 +302,7 @@ def cmd_metrics(a) -> int:
     if a.model.endswith(".json"):
         r = Results.from_dict(json.loads(Path(a.model).read_text(encoding="utf-8")))
     else:
-        m = Model.load(a.model)
+        m = _load_model(a)
         r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level="off", log_max_rows=0)
     flat = r.metrics_flat(max_depth=5)
     rows = {k: v for k, v in flat.items() if not a.filter or any(f in k for f in a.filter)}
@@ -331,7 +344,7 @@ def _parse_space(items: list[str]) -> dict:
 
 def cmd_calibrate(a) -> int:
     from .validation import calibrate
-    m = Model.load(a.model)
+    m = _load_model(a)
     run = MeasurementRun.load(a.run)
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     store = ResultsStore(a.store) if a.store else None
@@ -363,6 +376,14 @@ def cmd_calibrate(a) -> int:
             print(f"\nscore before calibration: {bscore:.3f}" if bscore is not None else "")
             print(f"score after calibration (mean abs relative error): {score:.3f}"
                   + ("" if res.get("improved") else "  <- no improvement"))
+            residual = [(path, row["relative_error"]) for path, row in (cmp.get("metrics") or {}).items()
+                        if row.get("relative_error") is not None and abs(row["relative_error"]) > 0.25]
+            if residual and any(isinstance(v, dict) and set(v) == {"scale"} for v in (best.get("overrides") or {}).values()):
+                worst = max(residual, key=lambda t: abs(t[1]))
+                print(f"\nnote: {worst[0]} is still {worst[1]:+.0%} off. A scale stretches the stub's distribution without "
+                      f"changing its shape; when the measured spread differs from the stub's (for example a constant real "
+                      f"duration against a fitted lognormal), build the stub from the measurements instead: "
+                      f"`proxim propose {a.run}` or `--space path=low:high` to replace the distribution.")
         else:
             print("\nscore after calibration: none of the mapped metrics had a measured value")
         _print_warnings(cmp)
@@ -488,6 +509,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("experiment", help="replications, sweeps and scenario comparison")
     p.add_argument("model")
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     run_args(p)
     p.add_argument("--replications", type=int, default=5)
     p.add_argument("--sweep", action="append", help="path=v1,v2,... (repeatable)")
@@ -511,6 +533,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("sensitivity", help="rank components by effect on an objective")
     p.add_argument("model")
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     run_args(p)
     p.add_argument("--objective", required=True)
     p.add_argument("--maximize", action="store_true")
@@ -523,6 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("optimize", help="search a parameter space")
     p.add_argument("model")
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     run_args(p)
     p.add_argument("--objective", required=True, help="metric path or {expr: ...}")
     p.add_argument("--space", required=True, help="YAML/JSON: {path: {type: int, low: 1, high: 8}}")
@@ -557,6 +581,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("compare", help="compare one run against a measurement run (VAL-1)")
     p.add_argument("model")
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     p.add_argument("run", help="measurement run JSON from `proxim import`")
     run_args(p)
     p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat> (repeatable); "
@@ -566,6 +591,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("calibrate", help="adjust parameters within bounds to reproduce a measurement run (VAL-2)")
     p.add_argument("model")
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     p.add_argument("run", help="measurement run JSON from `proxim import`")
     run_args(p)
     p.add_argument("--space", action="append", required=True,
@@ -584,6 +610,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("metrics", help="list every metric path of a run with its value and unit")
     p.add_argument("model", help="model YAML to run, or a results JSON written by `proxim run --save`")
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     run_args(p)
     p.add_argument("--filter", action="append", help="only paths containing this text (repeatable)")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")

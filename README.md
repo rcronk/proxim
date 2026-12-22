@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 252 tests).
+and each is traced to a test (`uv run pytest`, 263 tests).
 
 ## Install
 
@@ -362,7 +362,8 @@ The real implementation can be a subprocess that reads one JSON request per line
 and answers one JSON line on stdout (`examples/real_step.py` is a template), an HTTP endpoint
 that takes the request as a POST, an importable `module:function`, or, from Python, any
 callable. The request carries the component name, the simulated time and the item (id,
-kind, size, attributes, path so far); the response may set `attrs` (merged into the item),
+kind, size, attributes, path so far, and for a batch its `children` with their attributes and
+`count`); the response may set `attrs` (merged into the item),
 `duration` (the simulated service time, so fast code can model slow work and the run stays
 faster than real time), `port` or `fail` (route to `failed`), `drop`, or `result`. Without
 a reported duration the call's own wall-clock time is used, divided by the pacing factor
@@ -372,11 +373,11 @@ code's decisions.
 ```bash
 # one run with the real code in place of brain_run
 uv run proxim run examples/home_projects.yaml --duration "7 d" \
-    --swap 'brain_run={command: [python, examples/real_step.py]}'
+    --swap 'brain_run={command: [python3, examples/real_step.py]}'
 
 # the stub and the real code on the same seeds: component error and system-level differences
 uv run proxim swap-compare examples/home_projects.yaml --duration "7 d" --replications 3 \
-    --swap 'brain_run={command: [python, examples/real_step.py], record: real_calls.csv}'
+    --swap 'brain_run={command: [python3, examples/real_step.py], record: real_calls.csv}'
 
 # refit the stub from what the real code actually did
 uv run proxim import csv real_calls.csv --out real_calls.json
@@ -384,13 +385,30 @@ uv run proxim calibrate examples/home_projects.yaml real_calls.json --space brai
 ```
 
 The swap is an ordinary override, so `--scenario 'real:brain_run={command: [...]}'` puts
-the real code in one arm of an experiment, and `{type: Delay, params: {...}}` in the same
-place puts any other component type there. `record:` appends one CSV row per real call
-(component, start, end, duration, wall time) in the format `proxim import csv` reads, which
-closes the loop at component level: the stub is calibrated from the real code it replaced.
-From MCP, `swap_component` derives a model with the real piece and `compare_swap` runs the
-paired comparison. Errors in the real code stop the run with the item that triggered them
-(`on_error: fail` routes such items to `failed` instead), and `timeout` bounds one call.
+the real code in one arm of an experiment, `--swap` is accepted by `run`, `experiment`,
+`sensitivity`, `optimize`, `compare`, `calibrate` and `metrics`, a component inside a
+Composite is addressed as `pipeline.stage2`, a bare string (`--swap 'step=python3 real.py'`)
+is a shell command, and `{type: Delay, params: {...}}` in the same place puts any other
+component type there. The real code inherits the stub's `resource` and `capacity` (as
+`concurrency`) unless the swap sets them, so it contends for the same locks the model did;
+swapping a Source, or a component whose connections use ports the replacement lacks, is
+rejected. The run report gains a "Real code in the loop" section (calls, failures, errors,
+service and wall times, how each call was timed), the real component has a utilization and
+takes part in bottleneck and stability analysis, and a run warns when the real code reported
+no `duration` so its service time came from a sub-millisecond wall clock.
+
+`record:` appends one CSV row per real call (component, kind, start, end, duration, wall,
+item kind, item id, seed) in the format `proxim import csv` reads, which closes the loop at
+component level: the stub is calibrated from the real code it replaced. The file is appended
+to, so several replications and runs accumulate; the CLI says so when the file already has
+rows, and `calibrate` points at `proxim propose` when a scale alone cannot fit the stub's shape
+to the recorded durations. From MCP, `swap_component` derives a model with the real piece,
+`run` summaries carry a `real_code` block, and `compare_swap` runs the paired comparison with
+the stub's and the real code's failure counts side by side. Errors in the real code stop the
+run with the item that triggered them (`on_error: fail` routes such items to `failed` instead
+and, with `timeout`, the timeout becomes that call's service time). In-process callables
+(`fn`, `python:`) receive the Item object, or `(item, request)` when they take two arguments,
+so one handler can serve both the subprocess and the in-process form.
 
 ## Design notes
 

@@ -162,7 +162,7 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
 
 
 _TIME_BLOCKS = {"latency", "service", "wait", "duration", "turnaround", "job_latency", "batch_age", "delay", "period",
-                "overhead", "waiting"}
+                "overhead", "waiting", "wall", "busy"}
 _STAT_KEYS = {"mean", "std", "min", "max", "p50", "p90", "p95", "p99", "ci_low", "ci_high", "median"}
 
 
@@ -190,6 +190,14 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
     params = _component_params(r)
     source_kinds = _source_kinds(r, params)
     for name, c in r.components.items():
+        if c.get("type") == "ExternalCall" and (c.get("timed_by") or {}).get("wall", 0) and c.get("calls"):
+            mean = (c.get("service") or {}).get("mean")
+            if mean is not None and mean < 0.01:
+                out.append({"kind": "wall_clock_timing", "component": name, "severity": "warning",
+                            "message": f"{name}: {c['timed_by']['wall']} of {c['calls']} real calls took their service time from "
+                                       f"the wall clock (mean {_f(mean, 'time')}) because the response had no 'duration'; "
+                                       f"under virtual time that makes the real code nearly free. Report a duration, "
+                                       f"set timing: model with a duration, or pace the run with --realtime-factor"})
         if c.get("type") == "Source" and c.get("generated", 0) == 0:
             ia = params.get(name, {}).get("interarrival")
             hint = f"; mean interarrival {_f(_mean_of(ia), 'time')}" if _mean_of(ia) is not None else ""
@@ -379,6 +387,18 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                      str(c.get("out_count", "")), str(c.get("dropped", 0))])
     lines += [_table(["component", "type", "utilization", "queue mean", "queue max", "wait mean", "wait p95", "in", "out",
                       "dropped"], rows), ""]
+    real = {n: c for n, c in r.components.items() if c.get("type") == "ExternalCall"}
+    if real:
+        lines += ["## Real code in the loop", ""]
+        rows = []
+        for name, c in real.items():
+            sv, wl, tb = c.get("service") or {}, c.get("wall") or {}, c.get("timed_by") or {}
+            timing = ", ".join(f"{v} {k}" for k, v in tb.items() if v) or "-"
+            rows.append([name, str(c.get("implementation", "")), str(c.get("calls", 0)), str(c.get("failed", 0)),
+                         str(c.get("dropped", 0)), str(c.get("errors", 0)), _f(sv.get("mean"), "time"), _f(sv.get("p50"), "time"),
+                         _f(sv.get("p95"), "time"), _f(wl.get("mean"), "time"), _f(wl.get("max"), "time"), timing])
+        lines += [_table(["component", "implementation", "calls", "failed", "dropped", "errors", "service mean", "p50", "p95",
+                          "wall mean", "wall max", "timing"], rows), ""]
     if r.resources:
         lines += ["## Resources", ""]
         rows = [[name, res.get("kind", ""), _f(res.get("capacity", res.get("rate"))), _f(res.get("utilization")),

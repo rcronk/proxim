@@ -490,6 +490,31 @@ reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round
 | SIL-7 errors | Done. `on_error: raise|fail`, `timeout`; components gained a `finish()` hook so the subprocess is closed when the run ends. |
 | SIL-8 hardware-in-the-loop | Not started (May). |
 
+### Changes from the cold-drive agent round on software-in-the-loop (2026-12-22)
+
+A fresh agent drove the feature from the README alone (CLI, HTTP, python forms, MCP
+Session, breakage cases) and reported 16 friction points; all are fixed with tests in
+`tests/test_sil.py`.
+
+| Finding | Change |
+|---|---|
+| A batch reached the real code as `size 0, attrs {}`; the work it carried was invisible | The request lists the batch's `children` (id, kind, size, attrs, created) and `count`; integral numbers are integers. |
+| The swap silently dropped the stub's `resource` and `capacity` | An ExternalCall inherits them (`resource`, `capacity` as `concurrency`) unless the swap sets them, and holds the resource for the service time. |
+| A saturated real component never appeared in bottlenecks or stability | ExternalCall reports `utilization`, `busy`, `throughput`; it ranks with the others. |
+| The default report hid what the real code did | "Real code in the loop" section: implementation, calls, failed, dropped, errors, service and wall statistics, how calls were timed. MCP `run` summaries carry `real_code` and run warnings. |
+| README used `python`, which many systems lack | `python3` in README and template; a command that cannot start says so and suggests an absolute path or `python3`. |
+| swap-compare's "model error" and count rows were unexplained; totals were not labelled | Definition printed; totals shown with per-run figures; the stub's failures and drops next to the real code's; wall mean and max of real calls. |
+| No verdict on whether the system changed | `significant` column and a verdict line, including "too few replications to resolve". |
+| `record:` CSV had no seed column and appended silently | `seed` column; the CLI notes when the file already holds rows. |
+| `calibrate` could not say the residual was structural | When a scale leaves a metric more than 25% off, the output says a scale keeps the stub's shape and points at `proxim propose` or a distribution replacement. |
+| `python:` form gets an Item, not the request; import error silent on PYTHONPATH | Documented; callables with two parameters get `(item, request)`; the import error names the cwd and PYTHONPATH. |
+| `timing: auto` without a reported duration made the real code free | Run warning `wall_clock_timing` when wall-timed calls average under 10 ms; report shows how calls were timed. |
+| Exit code `None` on a mid-run crash | The process is waited on before reporting; message points at its stderr. |
+| Swapping a Source produced nothing silently | Rejected: a replacement with inputs must be fed, and connections must fit its ports. |
+| `--swap` only on `run`; a saved swapped model lost its library | `--swap` on experiment, sensitivity, optimize, compare, calibrate, metrics; `Model.save` rewrites relative `library:` paths for the new location. |
+| Undocumented string form, dotted names, timeout semantics; `wall` metrics without a unit; nested swap returned the raw dict | Documented; `wall` and `busy` are time metrics; `swap_component` returns the resolved component for dotted names too. |
+| MCP `run` summary silent about the real component | `real_code` block in the summary. |
+
 ## 9. Decision log (2026-12-21)
 
 | Topic | Decision |

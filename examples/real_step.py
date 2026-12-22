@@ -6,13 +6,15 @@ one JSON line on stdout. Everything else in the model stays simulated, so you ca
 file, rerun, and watch how your code behaves inside the whole system before it exists for real.
 
     uv run proxim run examples/home_projects.yaml --duration "7 d" \
-        --swap 'brain_run={command: [python, examples/real_step.py]}'
+        --swap 'brain_run={command: [python3, examples/real_step.py]}'
     uv run proxim swap-compare examples/home_projects.yaml --duration "7 d" --replications 3 \
-        --swap 'brain_run={command: [python, examples/real_step.py], record: real_calls.csv}'
+        --swap 'brain_run={command: [python3, examples/real_step.py], record: real_calls.csv}'
 
 Request:  {"component": "brain_run", "seq": 12, "now": 86412.5,
-           "item": {"id": 40, "kind": "run", "created": 86000.0, "priority": 0, "size": 3,
-                    "attrs": {...}, "path": ["events", "droplet_sync", "brain_poll", "brain_run"]}}
+           "item": {"id": 40, "kind": "run", "created": 86000.0, "priority": 0, "size": 0,
+                    "attrs": {...}, "path": ["events", "droplet_sync", "brain_poll", "brain_run"],
+                    "count": 3, "children": [{"id": 37, "kind": "event", "size": 0, "attrs": {...}, "created": ...}, ...]}}
+          count is 1 and children is [] for a plain item; a batch (as brain_run receives) lists its members
 Response: any JSON. A dict may carry
     "duration": 42            simulated service time in seconds ("30 s", "2 min" also work);
                               leave it out and the call's own wall-clock time is used
@@ -28,9 +30,10 @@ import sys
 def handle(request: dict) -> dict:
     item = request["item"]
     # --- your real logic goes here -------------------------------------------------------
-    # e.g. call the function under development with item["attrs"], measure or estimate its cost
-    n = item.get("size") or 1
-    return {"duration": 10 + 5 * n, "attrs": {"processed_by": "real_step.py"}}
+    # e.g. call the function under development on item["children"] (the events in this run),
+    # measure or estimate its cost, and report it as the simulated duration
+    n = item.get("count") or 1
+    return {"duration": 10 + 5 * n, "attrs": {"processed_by": "real_step.py", "events": n}}
     # ------------------------------------------------------------------------------------
 
 
