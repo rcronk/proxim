@@ -1,2 +1,2 @@
-# procsim
+# proxim
 Process Simulator

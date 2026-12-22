@@ -1,0 +1,302 @@
+# proxim Requirements
+
+Status: draft v1, 2026-12-21. Decisions recorded in the log at the end.
+
+## 1. Vision
+
+proxim is a process and system simulator with an AI agent as a first-class user.
+A person or an agent describes a real system (a CI/CD pipeline, a storage stack, a
+network, an assembly line) as a graph of components. Each component's behavior is
+parameterized from a spec sheet or from measurements taken on the real thing. The
+simulator runs the system in virtual time, reports statistics, ranks bottlenecks,
+and supports controlled experiments. An agent uses it to find optimizations
+safely, applies them to the real system, measures again, and closes the loop.
+
+The core loop the tool must support end to end:
+
+    observe real system -> import measurements -> build calibrated model
+    -> validate model against reality -> experiment / optimize in simulation
+    -> recommend changes with expected gain and uncertainty
+    -> apply to real system -> measure -> compare predicted vs actual -> recalibrate
+
+## 2. Goals and non-goals
+
+Goals
+- Cross-domain component model: a disk, a bus, a build runner, and a human
+  packing station are the same kind of object (ports, behavior, parameters).
+- Spec-driven and measurement-driven parameterization with provenance.
+- Deterministic, seedable, fast virtual-time simulation; optional wall-clock pacing.
+- Statistically sound experiments: replications, confidence intervals, comparisons.
+- Bottleneck and sensitivity analysis as built-in outputs.
+- An MCP server so any agent can build, run, analyze, and optimize without code.
+- A versioned library of reusable component specs.
+
+Non-goals (v1)
+- Protocol- or cycle-accurate hardware simulation (MQSim, gem5, ns-3 own that).
+- A GUI. Visualization is charts and reports, not an editor.
+- Continuous-time physics (Modelica territory). Fluid-flow approximations are fine.
+- Replacing the discrete-event engine. proxim builds on SimPy; a Rust backend
+  (NeXosim) is a later option gated on measured need.
+
+## 3. Users
+
+- Engineer: writes Python or YAML, runs from the CLI, reads reports.
+- AI agent: drives everything through MCP tools; never needs to write Python.
+  Every capability available in Python must be reachable through MCP with
+  structured (JSON) inputs and outputs.
+
+## 4. Core concepts
+
+- Component: a unit of behavior with named input and output ports, parameters,
+  state, and collected metrics. Atomic or composite.
+- Composite: a component whose behavior is an internal topology of components,
+  with some internal ports exposed as its own.
+- Port: typed endpoint. Connections join an output port to an input port, with
+  an optional queue (capacity, discipline).
+- Item: the thing that flows (a job, an I/O request, a packet, a box). Carries
+  attributes (size, priority, creation time, path history).
+- Resource: a shared capacity constraint a component acquires during work.
+- Spec: a data file giving a component's parameters, each a constant or a
+  distribution, with units and provenance.
+- Model: a topology of components plus workload sources. Serializable to YAML.
+- Scenario: a model plus a set of parameter overrides.
+- Experiment: one or more scenarios, each run as N seeded replications.
+- Distribution: a sampling rule. May be conditional on item or component state.
+
+## 5. Functional requirements
+
+IDs are stable for test traceability. "Must" is v1; "Should" is v1 if cheap,
+else v2; "May" is later.
+
+### 5.1 Engine (ENG)
+
+- ENG-1 Must run on a virtual clock using a discrete-event core (SimPy).
+- ENG-2 Must be deterministic: same model, same seeds, same output, bit for bit.
+- ENG-3 Must support a wall-clock pacing mode with a configurable speed factor
+  (1.0 = real time, 0 = as fast as possible).
+- ENG-4 Must stop on any of: simulated duration, item count completed, wall
+  time, or a user predicate.
+- ENG-5 Must support a warm-up period excluded from statistics.
+- ENG-6 Must expose a stepping API (advance to next event, advance to time t)
+  for interactive and agent use.
+- ENG-7 Should allow an external adapter component whose behavior is a real
+  system call (HTTP, subprocess) used under pacing mode. Full
+  hardware-in-the-loop is a May.
+- ENG-8 Must run hundreds of components and 10M events in minutes on a laptop.
+- ENG-9 Must emit a structured event log (JSON lines) with per-event time,
+  component, item, and kind, filterable by level.
+
+### 5.2 Components and topology (CMP)
+
+- CMP-1 Must define atomic components as Python classes with declared ports,
+  parameters (with units and defaults), and a behavior coroutine.
+- CMP-2 Must support composite components built from an internal topology,
+  nestable to any depth, with exposed ports.
+- CMP-3 Must support fidelity levels: a spec may ship several behavior models
+  for the same component type (e.g. `statistical`, `detailed`) sharing one
+  port interface; the model selects which to use per component.
+- CMP-4 Must support connections with queues: unbounded or bounded capacity,
+  FIFO, LIFO, priority, and random disciplines; blocking or drop on full.
+- CMP-5 Must provide routing components: fan-out (broadcast, round-robin,
+  random, weighted, least-loaded), fan-in (merge), conditional routing on
+  item attributes, split and join (fork a job into parallel sub-items and
+  rejoin when all complete).
+- CMP-6 Must provide a DAG workload component: an item carries a dependency
+  graph of steps, each step dispatched to a component when its predecessors
+  finish. This is the CI/CD pipeline primitive.
+- CMP-7 Must provide base component types: Source (arrival process), Sink,
+  Server (delay with resource use), Queue, Batch, Delay, Router variants,
+  Resource types in 5.3.
+- CMP-8 Must serialize any model to and from YAML with no information loss.
+- CMP-9 Must validate a model before running: unconnected required ports,
+  unit mismatches, unknown parameters, cycles where disallowed.
+
+### 5.3 Resources (RES)
+
+- RES-1 Must: exclusive resource (one holder).
+- RES-2 Must: counted resource (N slots).
+- RES-3 Must: processor-sharing resource. Capacity is divided among current
+  users; a user's work rate changes when others join or leave. Used for
+  buses, links, shared CPUs.
+- RES-4 Must: priority queues on every resource; preemption as an option
+  (preempt-resume and preempt-restart).
+- RES-5 Must record utilization, queue length, and wait time per resource.
+
+### 5.4 Distributions and randomness (DST)
+
+- DST-1 Must support: constant, uniform, normal (optionally truncated),
+  lognormal, exponential, gamma, Weibull, triangular, Erlang, discrete
+  choice with weights, and empirical (histogram or raw sample set).
+- DST-2 Must support conditional distributions: a parameter expressed as a
+  function of item attributes or component state (e.g. transfer time =
+  size / bandwidth + latency; latency as a function of queue depth).
+  Expressed as a small safe expression language in YAML, or Python callables.
+- DST-3 Must support fitting an empirical sample to the standard families and
+  reporting goodness of fit, so imported data can become a named
+  distribution with parameters.
+- DST-4 Must use independent seeded random streams per component so changing
+  one component does not perturb another's samples (common random numbers).
+- DST-5 Must carry units on every quantity (seconds, bytes, items) and
+  convert or reject mismatches.
+
+### 5.5 Specs and component library (LIB)
+
+- LIB-1 Must define a spec file schema (YAML, JSON Schema validated) with:
+  component type, behavior model per fidelity, parameters as values or
+  distributions, units, and provenance.
+- LIB-2 Provenance must record source type (`datasheet`, `measurement`,
+  `estimate`), a URL or measurement run ID, date, and author.
+- LIB-3 Must ship a starter library covering the first vertical: CI runner
+  types (hosted sizes, self-hosted), job step archetypes (checkout, cache
+  restore, build, test, upload artifact, deploy), queue/dispatch behavior,
+  and artifact storage. Storage (HDD, SATA/NVMe SSD, SATA/NVMe bus) and
+  network (link, switch) specs are Should.
+- LIB-4 Must let a user or agent add a spec at runtime from parameters or
+  from imported measurements, and save it to the library.
+- LIB-5 Should support spec inheritance (a specific SSD model extends a
+  generic NVMe SSD).
+
+### 5.6 Characterization importers (IMP)
+
+Each importer produces a measurement run (raw samples with metadata) and a
+proposed spec via DST-3.
+
+- IMP-1 Must: GitHub Actions and GitLab CI job APIs. Pull per-job and per-step
+  durations, queue wait, runner label, concurrency, outcome. Also accept an
+  exported JSON file so no network is needed in tests.
+- IMP-2 Must: generic CSV of (component, start, end[, size][, attributes]).
+- IMP-3 Should: fio JSON output (latency percentiles and histograms, IOPS,
+  bandwidth per queue depth and block size) and blktrace.
+- IMP-4 Should: iperf3 JSON and ping output for link bandwidth and latency.
+- IMP-5 Must report the fit: sample count, chosen family, parameters, and
+  goodness of fit, and keep the raw samples for empirical use.
+
+### 5.7 Experiments and statistics (EXP)
+
+- EXP-1 Must run a scenario as N replications with distinct seeds and report
+  mean, standard deviation, and confidence intervals per metric.
+- EXP-2 Must run parameter sweeps (grid and list) producing a results table.
+- EXP-3 Must compare scenarios with paired statistics using common random
+  numbers, reporting the difference with a confidence interval.
+- EXP-4 Must include a built-in optimizer over declared parameter ranges with
+  a user-chosen objective. v1: random search and Bayesian optimization
+  (via an existing library). Objectives may be any reported metric or a
+  weighted combination with constraints.
+- EXP-5 Must run replications in parallel across processes.
+- EXP-6 Must persist experiment results (parquet or SQLite) with the full
+  model and seeds so any result is reproducible.
+
+### 5.8 Analysis and reporting (ANA)
+
+- ANA-1 Must report per component: utilization, queue length over time,
+  wait time distribution, throughput, items dropped or blocked.
+- ANA-2 Must report end to end per item class: latency p50/p90/p95/p99,
+  throughput, work in progress over time.
+- ANA-3 Must rank bottlenecks by utilization and by sensitivity: for each
+  component, the change in the objective metric when it is made X% faster
+  or given one more unit of capacity, computed by automatic experiments.
+- ANA-4 Must compute critical path for DAG items: which step chain
+  determined total time, aggregated across items.
+- ANA-5 Must produce a machine-readable report (JSON) and a human one
+  (Markdown with charts as PNG or HTML).
+- ANA-6 Should flag unstable systems (arrival rate exceeding service
+  capacity, queues growing without bound).
+
+### 5.9 Validation loop (VAL)
+
+- VAL-1 Must compare a model's predicted metrics against a measurement run of
+  the real system and report the error per metric.
+- VAL-2 Must support calibration: adjust chosen parameters within bounds to
+  minimize that error, using the optimizer from EXP-4.
+- VAL-3 Must record predictions made before a real-world change and, after a
+  new measurement is imported, report predicted versus actual.
+- VAL-4 Should track calibration history per spec so drift is visible.
+
+### 5.10 MCP server (MCP)
+
+- MCP-1 Must expose, at minimum: list_component_types, list_specs, get_spec,
+  create_spec, import_measurements, create_model, add_component,
+  connect, set_parameter, validate_model, run, run_experiment, optimize,
+  get_results, compare_scenarios, analyze_bottlenecks, critical_path,
+  validate_against_measurements, explain (natural-language-ready summary
+  of a result with the numbers behind it).
+- MCP-2 All inputs and outputs must be JSON Schema documented. Errors must be
+  actionable (what was wrong, what is allowed).
+- MCP-3 Must be stateful across a session (models and results referenced by
+  ID) and able to save and load sessions.
+- MCP-4 Must enforce bounds so an agent cannot start an unbounded run:
+  configurable limits on simulated time, events, replications, wall time.
+- MCP-5 Should also be exposed as a CLI with identical JSON in and out.
+
+### 5.11 Python API and CLI (API)
+
+- API-1 Must offer a Python API that is the single implementation; MCP and CLI
+  are thin layers over it.
+- API-2 Must offer a CLI: validate, run, experiment, import, report.
+
+## 6. Non-functional requirements
+
+- NFR-1 Python 3.12+. Dependencies: simpy, numpy, scipy, pydantic, pyyaml,
+  an MCP SDK, an optimization library. Keep the core light; importers and
+  charts as optional extras.
+- NFR-2 Test-driven: every requirement ID maps to at least one test. Unit
+  tests for components use the stepping API with fixed seeds. Statistical
+  tests assert on confidence intervals, not point values.
+- NFR-3 Determinism verified by a golden test: fixed model and seed produce a
+  known digest of the event log.
+- NFR-4 Performance budget tracked by a benchmark model in CI; regressions
+  over 20% fail.
+- NFR-5 License MIT.
+- NFR-6 Engine isolation: nothing outside the engine package imports SimPy
+  directly, so a second backend can be added.
+- NFR-7 The existing thread-based prototype is replaced, not extended.
+
+## 7. Roadmap
+
+- v0.1 Engine, atomic components, Source/Server/Sink/Queue, standard
+  distributions, counted and exclusive resources, YAML model, CLI run,
+  JSON report. Golden determinism test.
+- v0.2 Composite components, routing, split/join, DAG workload, processor
+  sharing and preemption, conditional distributions, units.
+- v0.3 Spec schema and starter CI/CD library, CSV and GitHub Actions
+  importers, distribution fitting.
+- v0.4 Experiments: replications, sweeps, paired comparison, parallel runs,
+  persistence. Bottleneck ranking and sensitivity, critical path.
+- v0.5 MCP server over the full API, session persistence, run bounds.
+- v0.6 Optimizer, calibration, validation loop with predicted-vs-actual.
+- v0.7 Storage and network specs and importers (fio, blktrace, iperf),
+  wall-clock pacing, external adapter component.
+- Later: NeXosim backend, hardware-in-the-loop, GUI.
+
+## 8. Open questions
+
+- Expression language for conditional distributions: a restricted Python
+  subset via `ast` whitelist, or a tiny purpose-built grammar? Leaning
+  restricted Python for familiarity.
+- Result storage: SQLite (zero deps, queryable) vs parquet (analysis-friendly).
+  Leaning SQLite with a parquet export.
+- Optimizer library: Optuna is the pragmatic choice; confirm license and
+  footprint.
+- Name: `proxim`, chosen 2026-12-21. Free on PyPI at that date (procsim was taken by a BPMN simulator).
+
+## 9. Decision log (2026-12-21)
+
+| Topic | Decision |
+|---|---|
+| First vertical | CI/CD pipelines, with real data from the user's own pipelines |
+| Fidelity | Pluggable per component; statistical first |
+| Time | Virtual clock, optional wall-clock pacing, external adapters later |
+| Users | Engineer via Python/YAML/CLI; AI agents via MCP; no GUI in v1 |
+| Specs | Data files with provenance; behavior in code, parameters in data |
+| Importers | GitHub/GitLab CI, fio+blktrace, iperf/ping, generic CSV |
+| Outputs | Utilization/queues/waits, latency percentiles, bottlenecks+sensitivity, critical path |
+| Optimization | Experiment framework and built-in optimizer, both in v1 |
+| Scale | Hundreds of components, ~10M events per run |
+| Hierarchy | Composite components in v1 |
+| Resources | Exclusive, counted, processor-sharing, priority/preemption |
+| Language | Python on SimPy; Rust (NeXosim) only on measured need |
+| AI interface | MCP server as a first-class surface |
+| AI loop | Tool runs experiments and search; agent reasons, recommends, closes loop with real-world measurements |
+| Distributions | Full standard set, empirical, conditional on state |
+| License | MIT |
+| Name | proxim (procsim was taken on PyPI; "proxy of the real system", "proximate") |
