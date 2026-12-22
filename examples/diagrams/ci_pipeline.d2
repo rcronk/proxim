@@ -1,0 +1,47 @@
+direction: right
+title: "ci-pipeline" {near: top-center; shape: text; style.font-size: 20}
+commits: "commits  (Source)\ninterarrival: exponential, mean 6 min\nsize: lognormal 80 MB ±30 MB\nkinds: job" {
+  shape: oval
+}
+pipeline: "pipeline  (Pipeline)\nsteps: checkout → restore_cache · lint → build\n  → test · upload → deploy\nkinds: step\nin 2108" {
+  shape: rectangle
+}
+dispatch: "dispatch  (Delay)\nspec ci/dispatch-delay\ndelay: lognormal 15 s ±10 s\nin 1848" {
+  shape: rectangle
+}
+route: "route  (FanOut)\npolicy: by_attr\nattr: runner\ndefault: runners\nin 1846" {
+  shape: rectangle
+}
+runners: "runners  (Server)\nspec ci/github-hosted-2core\ncapacity: 4\nutil 73% · wait p95 4.154 min · in 1584 · bottleneck #1" {
+  shape: rectangle
+  style.fill: "#f3d250"
+  style.stroke: "#c0392b"
+  style.stroke-width: 3
+}
+deployer: "deployer  (Server)\nspec ci/self-hosted-runner\nutil 39% · wait p95 3.055 min · in 262" {
+  shape: rectangle
+  style.fill: "#9bd09b"
+}
+done: "done  (Sink)\nkinds: job\nin 262" {
+  shape: page
+}
+commits -> pipeline: "265 items" {style.animated: true}
+pipeline -> dispatch: "steps → in · 1848 items" {style.animated: true}
+dispatch -> route: "1846 items" {style.animated: true}
+route -> runners: "runners → in · 1584 items / avg queue 1.0, max 11" {style.animated: true}
+route -> deployer: "deployer → in · 262 items / avg queue 0.1, max 3" {style.animated: true}
+runners -> pipeline: "from runners · → done · 1581 items" {style.animated: true; style.stroke-dash: 5; style.stroke: "#b08a2e"}
+deployer -> pipeline: "from deployer · → done · 262 items" {style.animated: true; style.stroke-dash: 5; style.stroke: "#b08a2e"}
+pipeline -> done: "262 items" {style.animated: true}
+legend_: |md
+  **Legend**  
+  job: circle #0072B2  
+  step: square #E69F00  
+  fill: green &lt;50% · yellow &lt;80% · orange &lt;95% · red ≥95% utilization; red outline = busiest  
+| {near: bottom-right}
+notes_: |md
+  **Notes**  
+  1. runners: busiest component: utilization 73%, queue mean 1.0, wait p95 4.154 min  
+  2. pipeline: most common critical path: checkout → restore_cache → build → test → deploy  
+  3. done: 262 job: latency mean 21.91 min, p95 32.52 min  
+| {near: bottom-left}

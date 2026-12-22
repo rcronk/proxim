@@ -1,0 +1,90 @@
+direction: right
+title: "home-projects-loop" {near: top-center; shape: text; style.font-size: 20}
+phone_capture: "phone_capture  (Source)\nspec home-projects/events\ninterarrival: empirical n=334, mean 2.078 h\nburst: empirical n=335, mean 2.149\n24 h profile, peak at 13:00\nkinds: event" {
+  shape: oval
+}
+phone_to_droplet: "phone_to_droplet  (Server)\nspec home-projects/droplet-https\nservice_time: empirical n=40, mean 234.9 ms\ncapacity: 100\nutil 0% · in 62" {
+  shape: rectangle
+  style.fill: "#9bd09b"
+}
+droplet_commit: "droplet_commit  (Server)\nspec home-projects/droplet-commit\nservice_time: empirical n=839, mean 23.94 s\ncapacity: 100\nutil 0% · in 62" {
+  shape: rectangle
+  style.fill: "#9bd09b"
+}
+droplet_push: "droplet_push  (Delay)\ndelay: lognormal 2 s ±1 s\nin 62" {
+  shape: rectangle
+}
+pending: "pending  (Merge)\nin 62" {
+  shape: rectangle
+}
+brain_poll: "brain_poll  (Poller)\nspec home-projects/brain-poll\nperiod: 5 min\noverhead: 30 s\nmode: batch\nuptime: exponential, mean 9.6 d\ndowntime: empirical n=3, mean 4.151 h\nkind: run\nkinds: run\nwait p95 5.112 min · in 62" {
+  shape: rectangle
+}
+brain_run: "brain_run  (Server)\nspec home-projects/apply-inbox\nservice_time: empirical n=220, mean 26.88 s\nfailure: 0.0045\nutil 1% · in 24" {
+  shape: rectangle
+  style.fill: "#9bd09b"
+}
+unbatch_failed: "unbatch_failed  (Unbatch)" {
+  shape: rectangle
+}
+wait_for_next_event: "wait_for_next_event  (Delay)\ndelay: exponential, mean 58 min" {
+  shape: rectangle
+}
+brain_push: "brain_push  (Delay)\ndelay: lognormal 4 s ±1.5 s\nin 24" {
+  shape: rectangle
+}
+unbatch: "unbatch  (Unbatch)\nin 24" {
+  shape: rectangle
+}
+droplet_sync: "droplet_sync  (Poller)\nspec home-projects/droplet-sync\nperiod: 5.033 min\noverhead: 1.7 s\nkinds: batch\nwait p95 4.507 min · in 62" {
+  shape: rectangle
+}
+phone_refresh: "phone_refresh  (Delay)\nspec home-projects/phone-refresh\ndelay: uniform 0 s to 4 s\nin 62" {
+  shape: rectangle
+}
+phone: "phone  (Sink)\nkinds: event\nin 62" {
+  shape: page
+}
+briefing_schedule: "briefing_schedule  (Source)\nspec home-projects/briefing-schedule\ninterarrival: 1 d\nschedule: 07:07\nkinds: briefing" {
+  shape: oval
+}
+briefing_run: "briefing_run  (Server)\nspec home-projects/briefing-morning\nservice_time: lognormal 3.083 min ±2.104 min\nutil 0% · in 1" {
+  shape: rectangle
+  style.fill: "#9bd09b"
+}
+briefing_done: "briefing_done  (Sink)\nkinds: briefing\nin 1" {
+  shape: page
+}
+res_run_lock: "run_lock (resource)\nexclusive (one holder at a time)\nutil 1%" {shape: hexagon; style.stroke-dash: 3; style.fill: "#9bd09b"}
+brain_run -- res_run_lock: {style.stroke-dash: 2}
+briefing_run -- res_run_lock: {style.stroke-dash: 2}
+phone_capture -> phone_to_droplet: "62 items" {style.animated: true}
+phone_to_droplet -> droplet_commit: "62 items" {style.animated: true}
+droplet_commit -> droplet_push: "62 items" {style.animated: true}
+droplet_push -> pending: "→ new · 62 items" {style.animated: true}
+pending -> brain_poll: "62 items / avg queue 0.1, max 15" {style.animated: true}
+brain_poll -> brain_run: "24 items" {style.animated: true}
+brain_run -> brain_push: "24 items" {style.animated: true}
+brain_run -> unbatch_failed: "failed → in · 0 items" {style.animated: true}
+unbatch_failed -> wait_for_next_event: "0 items" {style.animated: true}
+wait_for_next_event -> pending: "from wait_for_next_event · → retry · 0 items" {style.animated: true; style.stroke-dash: 5; style.stroke: "#b08a2e"}
+brain_push -> unbatch: "24 items" {style.animated: true}
+unbatch -> droplet_sync: "62 items / avg queue 0.1, max 15" {style.animated: true}
+droplet_sync -> phone_refresh: "62 items" {style.animated: true}
+phone_refresh -> phone: "62 items" {style.animated: true}
+briefing_schedule -> briefing_run: "1 items" {style.animated: true}
+briefing_run -> briefing_done: "1 items" {style.animated: true}
+legend_: |md
+  **Legend**  
+  event: circle #0072B2  
+  run: square #E69F00  
+  batch: diamond #009E73  
+  briefing: triangle #CC79A7  
+  fill: green &lt;50% · yellow &lt;80% · orange &lt;95% · red ≥95% utilization; red outline = busiest  
+| {near: bottom-right}
+notes_: |md
+  **Notes**  
+  1. brain_poll: no component is busy; items wait here for the next poll: mean 2.824 min, p95 5.425 min  
+  2. phone: 62 event: latency mean 4.897 min, p95 10.23 min  
+  3. briefing_done: 1 briefing: latency mean 3.514 min, p95 3.514 min  
+| {near: bottom-left}

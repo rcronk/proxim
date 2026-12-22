@@ -436,7 +436,9 @@ last animated item appears and the command says so (pick a `--window`). Items st
 at the end stay on screen. Use the HTML page for exploring, the SVG for embedding.
 
 [examples/diagrams/](examples/diagrams/) holds the loop model and the CI model drawn from a
-run, and the packing line's structure.
+run, the packing line's structure, the CI model as Mermaid and as a SMIL animation, and all
+three models as D2 (`d2 --layout elk examples/diagrams/ci_pipeline.d2 ci.svg`, or paste one
+into https://play.d2lang.com).
 
 ## Real code in the loop
 

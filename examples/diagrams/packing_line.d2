@@ -1,0 +1,44 @@
+direction: right
+title: "packing-line" {near: top-center; shape: text; style.font-size: 20}
+orders: "orders  (Source)\ninterarrival: exponential, mean 20 s\nkinds: order" {
+  shape: oval
+}
+pack: "pack  (Server)\nservice_time: lognormal 50 s ±15 s\ncapacity: 3\nutil 83% · wait p95 2.018 min · in 4306 · bottleneck #1" {
+  shape: rectangle
+  style.fill: "#f6a04d"
+  style.stroke: "#c0392b"
+  style.stroke-width: 3
+}
+n_label: "label  (Server)\nservice_time: triangular 8 s/12 s/20 s\nutil 66% · wait p95 16.48 s · in 4303 · bottleneck #2" {
+  shape: rectangle
+  style.fill: "#f3d250"
+}
+palletize: "palletize  (Batch)\nsize: 20\ntimeout: 15 min\nkind: pallet\nkinds: pallet\nin 4302" {
+  shape: rectangle
+}
+move: "move  (Server)\nservice_time: normal 3.003 min ±40 s\nutil 43% · in 215" {
+  shape: rectangle
+  style.fill: "#9bd09b"
+}
+shipped: "shipped  (Sink)\nkinds: pallet, order\nin 214" {
+  shape: page
+}
+res_forklift: "forklift (resource)\nexclusive (one holder at a time)\nutil 43%" {shape: hexagon; style.stroke-dash: 3; style.fill: "#9bd09b"}
+move -- res_forklift: {style.stroke-dash: 2}
+orders -> pack: "4306 items / avg queue 1.7, max 20 / cap 50 (blocks)" {style.animated: true}
+pack -> n_label: "4303 items / avg queue 0.2, max 3" {style.animated: true}
+n_label -> palletize: "4302 items" {style.animated: true}
+palletize -> move: "215 items" {style.animated: true}
+move -> shipped: "214 items" {style.animated: true}
+legend_: |md
+  **Legend**  
+  order: circle #0072B2  
+  pallet: square #E69F00  
+  fill: green &lt;50% · yellow &lt;80% · orange &lt;95% · red ≥95% utilization; red outline = busiest  
+| {near: bottom-right}
+notes_: |md
+  **Notes**  
+  1. pack: busiest component: utilization 83%, queue mean 1.7, wait p95 2.018 min  
+  2. shipped: 214 pallet: latency mean 2.893 min, p95 3.961 min  
+  3. shipped: 4280 order: latency mean 7.777 min, p95 11.36 min  
+| {near: bottom-left}
