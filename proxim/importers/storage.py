@@ -67,7 +67,10 @@ _BLK_RE = re.compile(r"^\s*(\d+),(\d+)\s+\d+\s+\d+\s+(\d+\.\d+)\s+\d+\s+([A-Za-z
 _BLK_RANGE_RE = re.compile(r"\s+(\d+)\s*\+\s*(\d+)(.*)$")
 _BLK_SPLIT_RE = re.compile(r"\s+(\d+)\s*(?:\+\s*\d+\s*)?/\s*(\d+)")
 _BLK_ERROR_RE = re.compile(r"\[(-?\d+)\]\s*$")
-_BLK_SUMMARY_RE = re.compile(r"^(?:CPU\d+|Total) \((.+)\):")
+_BLK_SUMMARY_RE = re.compile(r"^(CPU\d+|Total|Events) \((.+)\):")
+_BLK_PROCESS_RE = re.compile(r"^\S.* \(\d+\)\s*$")       # a per-process block of `blkparse -s`
+_BLK_SECTOR_ONLY_RE = re.compile(r"\s+(\d+)\s+\[")        # "C  WS 327649536 [0]": a sector and no size
+_BLK_BYTES_RE = re.compile(r"\s+\d+\s+(?:\(|\[)")        # "D   R 36 [sdparm]": a passthrough command
 SECTOR_BYTES = 512  # blktrace counts 512-byte sectors whatever the device's block size
 
 
@@ -111,7 +114,7 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
     (`merges`), requests the device gave back (`requeues`: the record runs from the issue that stuck, and its wait
     reaches up to that issue), splits (`splits`: the remainder's second Q is not a new arrival and waits from the
     original Q), flushes (`flushes`: they have no location and no record, though a write that carries a preflush
-    waits for it), completions with an error (`errors`), completions of requests issued before the trace began
+    waits for it), SCSI commands passed through the queue (`passthrough`), completions with an error (`errors`), completions of requests issued before the trace began
     (`completions_without_dispatch`), requests still in the device at the end (`dispatched_never_completed`),
     and non-event lines ahead of the summary (`lines_skipped`). A stacked device that never issues to hardware
     (device-mapper, md: it shows Q and C only) is listed in `devices_without_dispatch` and left out; the same
@@ -136,8 +139,10 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
         t = _BLK_SUMMARY_RE.match(line)
         if t:
             in_summary = True
-            if line.startswith("Total") and t.group(1) not in totals:
-                totals.append(t.group(1))
+            if t.group(2) not in totals:      # the same name heads the per-CPU, Total and Events blocks
+                totals.append(t.group(2))
+        elif _BLK_PROCESS_RE.match(line):
+            in_summary = True
         elif line.strip() and not in_summary:
             skipped += 1
     if not events:
@@ -161,7 +166,7 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
     stats = {d: {"first": None, "last": 0.0, "in_flight": 0, "peak": 0, "area": 0.0, "since": 0.0,
                  "arrivals": [], "issues": [], "orphans": 0, "recs": []} for d in devs}
     flush_seen = {"Q": 0, "D": 0, "C": 0}
-    merges = requeues = splits = errors = 0
+    merges = requeues = splits = errors = passthrough = 0
 
     def held(st: dict, t: float, delta: int) -> None:
         st["area"] += st["in_flight"] * (t - st["since"])
@@ -176,12 +181,21 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
             x = _BLK_SPLIT_RE.match(rest)
             if x and direction:
                 splits += 1
-                q = queued.get((dev, int(x.group(1)), direction))
-                split_q[(dev, int(x.group(2)), direction)] = q[-1] if q else None
+                whole = (dev, int(x.group(1)), direction)
+                q = queued.get(whole)       # a remainder that is split again has no Q of its own on older kernels
+                split_q[(dev, int(x.group(2)), direction)] = q[-1] if q else split_q.get(whole)
             continue
+        if sector is None and act == "C" and direction is not None:
+            only = _BLK_SECTOR_ONLY_RE.match(rest)
+            if only:                       # the last completion of a flush sequence, or a bio completing on md
+                key = (dev, int(only.group(1)), direction)
+                if issued.get(key):
+                    sector = key[1]        # completes what is still issued there; otherwise it is not a request
         if sector is None or direction is None:
-            if act in flush_seen and "F" in rwbs:   # a flush: no location (or, as "FN 0 + 0", no data)
-                flush_seen[act] += 1
+            if act in flush_seen and "F" in rwbs and (direction is None or sector is None and not _BLK_SECTOR_ONLY_RE.match(rest)):
+                flush_seen[act] += 1       # a flush: no location (or, as "FN 0 + 0", no data)
+            elif act == "D" and "F" not in rwbs and _BLK_BYTES_RE.match(rest):
+                passthrough += 1           # a SCSI command sent through the queue: a byte count, no sector range
             continue
         if act not in ("Q", "G", "I", "D", "C", "M", "F", "R"):   # remap notes, sleeps, bounces
             continue
@@ -209,7 +223,7 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
             if first is not None:
                 queued.setdefault(key, []).append(first)
         elif act == "D":
-            q_time = queued[key].pop(0) if queued.get(key) else None
+            q_time = queued[key].pop(0) if queued.get(key) else split_q.pop(key, None)
             issued.setdefault(key, []).append([t, q_time, blocks, 0, False])
             st["issues"].append(t)
             held(st, t, +1)
@@ -234,6 +248,8 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
             if e[3] < e[2]:                # completed in parts: wait for the rest
                 partial[(dev, sector + blocks, direction)] = (home, e)
                 continue
+            if e not in issued.get(home, ()):      # already taken back by a requeue (or the input is spliced)
+                continue
             issued[home].remove(e)
             held(st, t, -1)
             if e[4]:
@@ -243,13 +259,17 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
             wait = round(d_time - q_time, 9) if q_time is not None and q_time <= d_time else None
             st["recs"].append((direction, d_time, t, wait, float(e[2] * SECTOR_BYTES)))
     active = [d for d in devs if stats[d]["recs"]]
+    if not active and events and not any(stats[d]["issues"] for d in devs) and any(e[2] == "C" for e in events):
+        raise ImportError_(f"blktrace: no device in the trace ({', '.join(devs)}) issued a request (D), though requests "
+                           f"completed. A stacked device (md, device-mapper) queues and completes but never issues to "
+                           f"hardware: trace the disks under it. Otherwise capture the issue action as well")
     if not active:
         raise ImportError_(f"blktrace: {len(events)} event lines, but no request was both issued (D) and completed (C); "
                            f"capture the issue and complete actions (blktrace's default mask has them)")
     stacked = [d for d in devs if not stats[d]["issues"]]
     run = MeasurementRun(source="blktrace", metadata={
         "time_base": "relative", "devices": {d: names[d] for d in devs}, "events": len(events), "lines_skipped": skipped,
-        "merges": merges, "requeues": requeues, "splits": splits, "flushes": max(flush_seen.values()), "errors": errors,
+        "merges": merges, "requeues": requeues, "splits": splits, "flushes": max(flush_seen.values()), "passthrough": passthrough, "errors": errors,
         "completions_without_dispatch": sum(stats[d]["orphans"] for d in devs if d not in stacked),
         "dispatched_never_completed": sum(len(v) for v in issued.values()),
         "devices_without_dispatch": stacked,

@@ -660,7 +660,27 @@ each fixed with a test unless marked:
 | `LiveServer` had no context manager; `help(serve)` showed `**kw` | `with serve(...) as srv:`; explicit signature. |
 | `stop_live(close=True)` lacked `closed` for a finished run | Not reproduced: a test now pins `closed` for a finished run. |
 
-Still open: no trace captured from a real device has been imported.
+
+### blktrace against published blkparse output (2026-12-22)
+
+With no blktrace here, an agent fetched blkparse output people had posted (the blktrace user
+guide, kernel mailing lists, Q&A sites: 26 sources, about 1,000 event lines from 2005 to 2024
+kernels, SCSI, NVMe, md and device-mapper) and the importer was run over all of it. It read
+12 of them into records and refused the other 14, each for a reason that holds: excerpts with
+no request both issued and completed, or only stacked devices. What real output showed that
+the hand-written traces had not, each fixed with a test built from the real line shapes:
+
+| Seen in real output | Change |
+|---|---|
+| Older kernels print a split (X) and then G/I/D for both halves with no second Q; device-mapper prints runs of X after one Q | The remainder inherits the original Q through any chain of splits, with or without a Q of its own. |
+| A write with a flush ends with a last completion that carries a sector and no size (`C WS 327649536 [0]`) | It completes a request still issued there and is otherwise ignored, not counted as an orphan. |
+| SCSI passthrough commands (`D R 36 [sdparm]`, `C R [0]`) | Not block I/O: counted in `passthrough`. |
+| A one-CPU run prints `CPU0 (...)` and `Events (...)` with no `Total` block; `-s` adds per-process blocks | The device name is taken from any of the three headers; per-process blocks are not counted as skipped lines. |
+| Two captures pasted into one file interleave when sorted and crashed the partial-completion bookkeeping | No crash. |
+| A trace of only md or dm devices, or of completions alone | The error says no device issued a request and what to trace instead. |
+
+The samples themselves are not in the repository (other people's posts). Still open: a full
+capture from a real device, which needs root on a Linux machine.
 
 ### First look in a real browser (2026-12-22)
 

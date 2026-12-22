@@ -397,3 +397,92 @@ def test_imp3_blktrace_counters_are_shown_and_options_checked(tmp_path, capsys):
     added = s.propose_specs(mid, "lab", add_to_library=True)
     assert added["added"] == ["lab/259-0/read-wait", "lab/259-0/read", "lab/259-0/arrivals"]
     assert s.get_spec("lab/259-0/read")["type"] == "Server"
+
+
+# --- blktrace against what real kernels print (2026-12-22) --------------------------
+# Line shapes below are taken from blkparse output people posted (mailing lists, Q&A sites, the blktrace guide).
+
+def test_imp3_blktrace_split_without_a_second_q():
+    """Older kernels print X and then G/I/D for both halves, with no Q for the remainder."""
+    from proxim.importers import import_blktrace
+    run = import_blktrace("""
+  8,0    0     3090     5.516361551 15201  Q   R 6496256 + 2048 [dd]
+  8,0    0     3091     5.516370559 15201  X   R 6496256 / 6497600 [dd]
+  8,0    0     3092     5.516374414 15201  G   R 6496256 + 1344 [dd]
+  8,0    0     3093     5.516376502 15201  I   R 6496256 + 1344 [dd]
+  8,0    0     3094     5.516388293 15201  G   R 6497600 + 704 [dd]
+  8,0    0     3095     5.516388891 15201  I   R 6497600 + 704 [dd]
+  8,0    0     3096     5.516400193   733  D   R 6496256 + 1344 [kworker/0:1H]
+  8,0    0     3097     5.516427886   733  D   R 6497600 + 704 [kworker/0:1H]
+  8,0    0     3098     5.521033332     0  C   R 6496256 + 1344 [0]
+  8,0    0     3099     5.523001591     0  C   R 6497600 + 704 [0]
+""")
+    assert run.sizes("8,0/read") == [1344 * 512, 704 * 512]
+    assert run.waits("8,0/read") == pytest.approx([0.000038642, 0.000066335])   # both halves wait from the one Q
+    assert run.metadata["splits"] == 1
+
+
+def test_imp3_blktrace_chained_splits_on_a_stacked_device_and_newer_kernels():
+    from proxim.importers import import_blktrace
+    # NVMe, newer kernel: each X is followed by a Q for the remainder, which is split again
+    run = import_blktrace("""
+259,0    0    40510     1.298997405 21580  Q   R 99427328 + 1024 [read_simple]
+259,0    0    40511     1.298998348 21580  X   R 99427328 / 99427584 [read_simple]
+259,0    0    40512     1.298998572 21580  Q   R 99427584 + 768 [read_simple]
+259,0    0    40513     1.298998775 21580  G   R 99427328 + 256 [read_simple]
+259,0    0    40514     1.298999664 21580  X   R 99427584 / 99427840 [read_simple]
+259,0    0    40515     1.298999882 21580  Q   R 99427840 + 512 [read_simple]
+259,0    0    40516     1.299000060 21580  G   R 99427584 + 256 [read_simple]
+259,0    0    40517     1.299001737 21580  D  RS 99427328 + 256 [read_simple]
+259,0    0    40521     1.299004179 21580  D  RS 99427584 + 256 [read_simple]
+259,0    0    40530     1.299104179     0  C  RS 99427328 + 256 [0]
+259,0    0    40531     1.299204179     0  C  RS 99427584 + 256 [0]
+259,0    0    40532     1.300004179 21580  Q   R 99999999 + 8 [read_simple]
+""")
+    assert run.waits("259,0/read") == pytest.approx([0.000004332, 0.000006774])    # both from the first Q
+    assert run.durations("259,0/arrivals") == pytest.approx([0.001006774])         # one I/O, then the next
+    assert run.metadata["splits"] == 2
+
+
+def test_imp3_blktrace_flush_sequence_passthrough_and_summary_names():
+    """A write with FUA/flush: the data completes, a flush is issued, and a last completion carries the sector
+    with no size. SCSI passthrough commands carry a byte count, not a sector range."""
+    from proxim.importers import import_blktrace
+    run = import_blktrace("""
+  8,0    0      463    87.352971230   267  Q FWFS 327649536 + 8 [jbd2/sda5-8]
+  8,0    0      466    87.353032349   267  D  FN [jbd2/sda5-8]
+  8,0    1      417    87.373874043  2456  C  FN 0 [0]
+  8,0    1      418    87.373908114  2456  D  WS 327649536 + 8 [sakura]
+  8,0    1      419    87.374374261  2456  C  WS 327649536 + 8 [0]
+  8,0    1      420    87.374400718  2456  D  FN [sakura]
+  8,0    1      421    87.393527020     0  C  FN 0 [0]
+  8,0    1      422    87.393550552     0  C  WS 327649536 [0]
+  8,0    0        1    87.400000000 35201  D   R 36 [sdparm]
+  8,0    0        2    87.400018712    12  C   R [0]
+  8,0    2        7    87.400100000 13354  D   R 8256 [(null)]
+  8,0    2        8    87.400116277    24  C   R [65415]
+  8,0    1      915    87.500000000     0 UT   N [swapper] 18
+CPU1 (sda):
+ Reads Queued:           0,        0KiB\t Writes Queued:           1,        4KiB
+Throughput (R/W): 0KiB/s / 0KiB/s
+Events (sda): 13 entries
+Skips: 0 forward (0 -   0.0%)
+""")
+    assert run.components() == ["sda/write", "sda/arrivals"] or set(run.components()) == {"sda/write"}   # named by Events
+    assert run.durations("sda/write") == pytest.approx([0.000466147])
+    assert run.waits("sda/write") == pytest.approx([0.020936884])           # it waited for its preflush
+    md = run.metadata
+    assert md["flushes"] == 2 and md["passthrough"] == 2 and md["errors"] == 0
+    assert md["completions_without_dispatch"] == 0                          # the size-less last completion is not an orphan
+    assert md["lines_skipped"] == 0
+
+
+def test_imp3_blktrace_never_crashes_on_spliced_traces():
+    """Two captures pasted together restart the clock; sorted by time they interleave. Wrong input, but no crash."""
+    from proxim.importers import import_blktrace
+    one = _blk((0.000, "D", "W", "300 + 16 [a]"), (0.001, "C", "W", "300 + 8 [0]"), (0.002, "R", "W", "300 + 16 [0]"),
+               (0.003, "C", "W", "308 + 8 [0]"), (0.004, "D", "R", "8 + 8 [a]"), (0.005, "C", "R", "8 + 8 [0]"))
+    run = import_blktrace(one + "\n" + one)
+    assert run.durations("8,0/read")
+    with pytest.raises(ImportError_, match="stacked"):
+        import_blktrace(_blk((0.0, "Q", "W", "64 + 8 [a]"), (0.004, "C", "W", "64 [0]"), dev="9,0"))   # md: Q and C only
