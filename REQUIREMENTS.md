@@ -521,7 +521,37 @@ reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round
 | VIS-4 item kind icons | Done: Okabe-Ito colours, six shapes, legend. |
 | VIS-5 animation | Done: `animation_html` replays create/send/receive/complete/fail/drop rows from a trace-level log; Source `create` rows now carry `item_kind` (golden digest updated deliberately). Not yet watched in a browser by the author: the script passes `node --check` and the DOM logic is exercised only by structure tests. |
 | VIS-6 CLI and MCP | Done: `proxim diagram` (svg/dot/png/html, `--results`, `--animate`, `--window`), MCP `diagram` and `animate`. |
-| VIS-7 PNG, wrapping, live view | PNG done through the `png` extra; wrapping and live view not started. |
+| VIS-7 PNG, wrapping, live view | PNG done through the `png` extra; long chains fold into rows (`--max-columns`); live view not started. |
+
+### Changes from the cold-drive agent round on diagrams (2026-12-22)
+
+A fresh agent drew the four example models, looked at the rendered pictures, read the
+animation data and script, and drove the MCP tools; it reported 28 points. Fixed:
+
+| Finding | Change |
+|---|---|
+| Animation drew every queued item at the origin: `send` targets are port-qualified (`runners.in`) and never matched a node | Targets are resolved to the component; items wait to the left of it and the corner count shows waiting · in service (checked headlessly with jsdom: CI run mid-way shows runners 1 waiting · 4 busy). |
+| Items made inside the run (pipeline steps, batches, poller runs) had no kind and were grey | Their kind comes from the component that made them (Pipeline → step, Batch/Poller → their `kind`). |
+| `--window` with `--max-events` crashed; the cap was applied before the window; a window outside the run gave a traceback naming a flag `diagram` lacks | Window first, then the cap; one-line errors; the page and the command say what fraction of the run is embedded. |
+| A windowed replay opened empty with the clock at 0 | The state at the window start is embedded (items already in flight); the clock shows absolute simulated time. |
+| Speed slider could not go slow enough for microsecond models | The range is derived from the replayed span: the whole span in twenty minutes to in three seconds. |
+| MCP `animate` reported the un-windowed row count | Returns rows animated, rows in the window, the interval, the coverage of the run and a warning when truncated. |
+| Results JSON without a model, `--window 1h`, `--out x.pdf` gave tracebacks or silent SVG | Clean messages; PDF is pointed at `--format dot` and Graphviz. |
+| A sink's note blended item kinds | One note per kind at each sink. |
+| Edge labels clipped by node boxes | Wider column gap, two-line labels on a white backing, placed in the gap. |
+| Feedback loops ran off the canvas and were indistinguishable | Right margin reserved; each loop at its own depth, labelled with its source. |
+| Sinks sat mid-picture | Sinks go to the last column. |
+| Shared resources were invisible (the loop's `run_lock` is the run's #1 bottleneck) | Resource pills under the graph, dotted links to holders, utilization colour and the #1 badge when the resource is the bottleneck; a note names the holders. |
+| A Pipeline's DAG was a truncated string | The steps are drawn as a small DAG inside the box, the most common critical path highlighted and listed in a note. |
+| FanOut/Batch/ProcessorSharingServer parameters missing | Required parameters are always shown (policy, attr, weights, rate, size, kind, timeout, uptime, downtime, schedule). |
+| Parameter summaries misleading (`~` on integers, `size: constant ~0 B`, no spread) | Constants print plain, zero sizes are dropped, normal/lognormal show mean ± std, uniform and triangular their bounds, empirical its n and mean; the spec name is a line on the box instead of a note. |
+| #3 badge on an idle component; legend boilerplate | Ranks 2 and 3 need 50% utilization; legend lines appear only when they apply. |
+| Wide models unreadable | Chains fold into rows after `--max-columns` (default 8), with edges routed through the gap between rows. |
+| Tokens jumped instead of moving; poll ticks invisible | Tokens glide between slots; a Poller's box flashes on each tick. |
+| No Composite YAML example in the README | Added under Model YAML. |
+
+Not changed: `4 KiB` prints as `4.096 KB` (decimal units throughout); PNG stays CLI-only; the
+exposed-port mapping of a Composite is not drawn.
 
 ### Software-in-the-loop (2026-12-22, use case stated in full)
 

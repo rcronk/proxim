@@ -91,7 +91,7 @@ def test_vis2_results_color_utilization_and_mark_bottlenecks(ci):
     assert ">#1</text>" in svg
     assert util_color(r.components[busiest]["utilization"]) in svg
     assert util_color(None) == "#eef2f6" and util_color(0.97) == "#e4572e" and util_color(0.3) == "#9bd09b"
-    assert re.search(r"queue [\d.]+ avg, \d+ max", svg)           # queue stats on an edge
+    assert re.search(r"avg queue [\d.]+, max \d+", svg)           # queue stats on an edge
     widths = {float(w) for w in re.findall(r'stroke-width="([\d.]+)" marker-end', svg)}
     assert len(widths) > 1                                            # edge width follows flow
     assert "util " in svg and "wait p95" in svg
@@ -103,21 +103,23 @@ def test_vis2_results_color_utilization_and_mark_bottlenecks(ci):
 def test_vis3_static_notes_show_specs_profiles_and_distribution_shapes(loop):
     m, _ = loop
     svg = render_svg(m)
-    assert "built from spec home-projects/" in svg
-    assert "arrivals follow a 24-hour profile" in svg
-    assert "has modelled downtime" in svg
-    assert "interarrival: empirical" in svg and "n=" in svg
-    assert "service_time: lognormal ~" in svg and "period: constant ~5 min" in svg
+    assert "spec home-projects/" in svg
+    assert "24 h profile, peak at" in svg
+    assert "goes down: up" in svg
+    assert "interarrival: empirical n=" in svg
+    assert "service_time: lognormal 3.083 min" in svg and "period: 5 min" in svg
+    assert "share resource run_lock" in svg and 'data-resource="run_lock"' in svg
     g = build_graph(m)
     glyphs = {d for n in g.nodes.values() for _, d in n.lines if d}
-    assert {"empirical", "lognormal", "constant"} <= glyphs
+    assert {"empirical", "lognormal", "exponential"} <= glyphs
 
 
 def test_vis3_run_notes_carry_warnings_bottlenecks_and_latency(ci, loop):
     m, r = ci
     svg = render_svg(m, r)
     assert "busiest component: utilization" in svg
-    assert "completed; latency mean" in svg
+    assert "job: latency mean" in svg
+    assert "most common critical path:" in svg
     m2, r2 = loop
     svg2 = render_svg(m2, r2)
     assert "percentiles are unreliable" in svg2 or "wait here for the next poll" in svg2
@@ -162,15 +164,30 @@ def test_vis5_animation_embeds_diagram_and_events(ci):
     assert any(e.get("kind") == "job" for e in data["events"] if e["k"] == "create")
     assert set(data["nodes"]) == set(m.components)
     assert data["kinds"]["job"][0].startswith("#")
-    windowed = json.loads(re.search(r"const D = (.*?);\n", animation_html(m, r, window=(3600, 7200))).group(1))
+    stats = {}
+    windowed = json.loads(re.search(r"const D = (.*?);\n", animation_html(m, r, window=(3600, 7200), stats=stats)).group(1))
     assert all(3600 <= e["t"] <= 7200 for e in windowed["events"])
+    assert windowed["t0"] == 3600 and windowed["initial"], "the window opens with the items already in flight"
+    assert stats["rows_animated"] == len(windowed["events"]) and not stats["truncated"]
+    # send targets are components, not ports; in-run items (pipeline steps) have a kind
+    assert all(e["to"] in m.components for e in data["events"] if e["k"] == "send")
+    first = {}
+    for e in data["events"]:
+        if e["i"] is not None and e["i"] not in first:
+            first[e["i"]] = e
+    assert any(e.get("kind") == "step" for e in first.values() if e["k"] == "send")
+    capped = {}
+    animation_html(m, r, max_rows=300, stats=capped)
+    assert capped["truncated"] and capped["rows_animated"] == 300 and capped["coverage"] < 0.5
 
 
 def test_vis5_animation_needs_a_trace_log(ci):
     m, _ = ci
     r = m.run(duration="1 h", seed=1, log_level="info")
-    with pytest.raises(ValueError, match="log_level='trace'"):
+    with pytest.raises(ValueError, match="trace-level logging"):
         animation_html(m, r)
+    with pytest.raises(ValueError, match="no events between"):
+        animation_html(m, ci[1], window=(10 * 3600, 11 * 3600))
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")

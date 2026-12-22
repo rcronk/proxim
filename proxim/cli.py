@@ -114,7 +114,10 @@ def cmd_diagram(a) -> int:
     """Draw a model (SVG, DOT or an HTML animation), colored from a run when results are given or made."""
     from . import diagram
     if a.model.endswith(".json"):
-        r = Results.from_dict(json.loads(Path(a.model).read_text(encoding="utf-8")))
+        data = json.loads(Path(a.model).read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or "components" not in data or "model" not in data:
+            raise ProximError(f"{a.model} is not a results JSON saved with `proxim run --save`")
+        r = Results.from_dict(data)
         if not r.model_dict:
             raise ProximError("this results JSON carries no model; save it with `proxim run --save` or give the model YAML")
         m = Model.from_dict(r.model_dict)
@@ -126,24 +129,38 @@ def cmd_diagram(a) -> int:
         elif a.duration or a.items:
             level = "trace" if a.animate else "off"
             r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level=level,
-                      log_max_rows=a.max_events if a.animate else 0)
+                      log_max_rows=None if a.animate else 0)
+            print(f"ran {m.name}: duration {a.duration or '-'}, warmup {a.warmup or 0}, seed {a.seed}, "
+                  f"{r.event_count} events", file=sys.stderr)
     out = a.out
     fmt = a.format or (Path(out).suffix.lstrip(".").lower() if out else "svg")
+    if fmt not in ("svg", "dot", "png", "html"):
+        raise ProximError(f"cannot write {fmt!r}: use .svg, .dot, .png or .html (Graphviz makes PDF from --format dot)")
     if a.animate or fmt == "html":
         if r is None:
             raise ProximError("an animation needs a run: give --duration (or --items), or a results JSON saved with --log-level trace")
         window = None
         if a.window:
+            if ":" not in a.window:
+                raise ProximError("--window must be START:END, e.g. '1 h:3 h'")
             lo, hi = a.window.split(":", 1)
             window = (float(to_base(lo, "time")), float(to_base(hi, "time")))
-        text = diagram.animation_html(m, r, title=a.title, max_rows=a.max_events, window=window)
+        stats: dict = {}
+        try:
+            text = diagram.animation_html(m, r, title=a.title, max_rows=a.max_events, window=window, stats=stats)
+        except diagram.AnimationError as e:
+            raise ProximError(str(e)) from None
+        if stats.get("truncated"):
+            print(f"note: the page embeds the first {stats['rows_animated']} of {stats['rows_in_window']} events "
+                  f"({stats['coverage']:.1%} of the run, up to t = {stats['t1']:.6g} s); use --window to pick an interval "
+                  f"or raise --max-events", file=sys.stderr)
         fmt = "html"
     elif fmt == "dot":
         text = diagram.to_dot(m, r)
     elif fmt == "png":
         text = None
     else:
-        text = diagram.render_svg(m, r, title=a.title)
+        text = diagram.render_svg(m, r, title=a.title, max_columns=a.max_columns)
         fmt = "svg"
     if fmt == "png":
         try:
@@ -152,7 +169,7 @@ def cmd_diagram(a) -> int:
             raise ProximError("PNG output needs cairosvg: pip install cairosvg (or write .svg)") from None
         if not out:
             raise ProximError("PNG output needs --out FILE.png")
-        cairosvg.svg2png(bytestring=diagram.render_svg(m, r, title=a.title).encode(), write_to=out, output_width=a.width)
+        cairosvg.svg2png(bytestring=diagram.render_svg(m, r, title=a.title, max_columns=a.max_columns).encode(), write_to=out, output_width=a.width)
         print(f"wrote {out}", file=sys.stderr)
         return 0
     if out:
@@ -565,8 +582,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["svg", "dot", "png", "html"], default=None)
     p.add_argument("--animate", action="store_true", help="HTML animation replaying the run's event log (needs a run)")
     p.add_argument("--window", default=None, metavar="START:END", help="animate only this simulated interval, e.g. '1 h:3 h'")
-    p.add_argument("--max-events", type=int, default=40_000, help="event rows kept for the animation")
+    p.add_argument("--max-events", type=int, default=40_000, help="event rows embedded in the animation (the first N in the window)")
     p.add_argument("--width", type=int, default=2000, help="PNG width in pixels")
+    p.add_argument("--max-columns", type=int, default=8, help="fold the picture into rows after this many columns")
     p.add_argument("--title", default=None)
     p.set_defaults(fn=cmd_diagram)
 

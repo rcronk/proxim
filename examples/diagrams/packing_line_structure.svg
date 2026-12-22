@@ -1,69 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1908" height="310" viewBox="0 0 1908 310" font-family="Inter, Helvetica, Arial, sans-serif" font-size="12">
+<svg xmlns="http://www.w3.org/2000/svg" width="2518" height="389" viewBox="0 0 2518 389" font-family="Inter, Helvetica, Arial, sans-serif" font-size="12">
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#5b6b7b"/></marker><marker id="arrow-back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#b08a2e"/></marker></defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="24" y="30" font-size="17" font-weight="600" fill="#1f2d3d">packing-line</text>
 <text x="24" y="46" fill="#6b7a89">model structure (run it and pass the results for utilization, queues and bottlenecks)</text>
-<path d="M254.0 110.0 C302.0 110.0 302.0 110.0 350.0 110.0" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="orders|pack"/>
-<rect x="273.4" y="93.0" width="39.6" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="293.2" y="103.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">cap 50</text>
-<path d="M580.0 110.0 C628.0 110.0 628.0 110.0 676.0 110.0" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="pack|label"/>
-<path d="M906.0 110.0 C954.0 110.0 954.0 110.0 1002.0 110.0" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="label|palletize"/>
-<path d="M1232.0 110.0 C1280.0 110.0 1280.0 110.0 1328.0 110.0" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="palletize|move"/>
-<path d="M1558.0 110.0 C1606.0 110.0 1606.0 110.0 1654.0 110.0" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="move|shipped"/>
-<g data-node="orders"><rect x="24" y="64.0" width="230" height="92" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
-<path d="M34 72.0 L47 79.0 L34 86.0 Z" fill="#1f2d3d"/>
-<text x="54" y="83.0" font-weight="600" fill="#1f2d3d">orders</text>
-<text x="246" y="150.0" text-anchor="end" fill="#6b7a89" font-size="10">Source</text>
-<path d="M34 90.0 Q38 102.0 56 101.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
-<text x="64" y="100.0" fill="#2f3f4f" font-size="11">interarrival: exponential ~20 s</text>
-<line x1="45" y1="117.0" x2="45" y2="105.0" stroke="#4a5a6a" stroke-width="2"/>
-<text x="64" y="115.0" fill="#2f3f4f" font-size="11">size: constant ~0 B</text>
+<path d="M1919.0 148.0 C1919.0 185.0 1919.0 185.0 1919.0 215.0" fill="none" stroke="#8a6d3b" stroke-width="1.2" stroke-dasharray="2 3"/>
+<path d="M294.0 117.5 C379.0 117.5 379.0 117.5 464.0 117.5" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="orders|pack"/>
+<rect x="333.0" y="104.0" width="92.0" height="15" fill="#ffffff" fill-opacity="0.9" rx="2"/>
+<text x="379.0" y="115.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">cap 50 (blocks)</text>
+<path d="M734.0 117.5 C819.0 117.5 819.0 117.5 904.0 117.5" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="pack|label"/>
+<path d="M1174.0 117.5 C1259.0 117.5 1259.0 117.5 1344.0 117.5" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="label|palletize"/>
+<path d="M1614.0 117.5 C1699.0 117.5 1699.0 117.5 1784.0 117.5" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="palletize|move"/>
+<path d="M2054.0 117.5 C2139.0 117.5 2139.0 117.5 2224.0 117.5" fill="none" stroke="#5b6b7b" stroke-width="1.4" marker-end="url(#arrow)" data-edge="move|shipped"/>
+<g data-node="orders"><rect x="24" y="79.0" width="270" height="77" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
+<path d="M34 87.0 L47 94.0 L34 101.0 Z" fill="#1f2d3d"/>
+<text x="54" y="98.0" font-weight="600" fill="#1f2d3d">orders</text>
+<text x="286" y="150.0" text-anchor="end" fill="#6b7a89" font-size="10">Source</text>
+<path d="M34 105.0 Q38 117.0 56 116.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="64" y="115.0" fill="#2f3f4f" font-size="11">interarrival: exponential, mean 20 s</text>
 <circle cx="39" cy="127.0" r="5" fill="#0072B2"/>
 <text x="48" y="130.0" fill="#2f3f4f" font-size="10.5">order</text>
 </g>
-<g data-node="pack"><rect x="350" y="72.0" width="230" height="76" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
-<circle cx="366" cy="87.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="372.0" y1="87.0" x2="374.5" y2="87.0" stroke="#1f2d3d" stroke-width="2"/><line x1="369.0" y1="92.2" x2="370.2" y2="94.4" stroke="#1f2d3d" stroke-width="2"/><line x1="363.0" y1="92.2" x2="361.8" y2="94.4" stroke="#1f2d3d" stroke-width="2"/><line x1="360.0" y1="87.0" x2="357.5" y2="87.0" stroke="#1f2d3d" stroke-width="2"/><line x1="363.0" y1="81.8" x2="361.8" y2="79.6" stroke="#1f2d3d" stroke-width="2"/><line x1="369.0" y1="81.8" x2="370.2" y2="79.6" stroke="#1f2d3d" stroke-width="2"/>
-<text x="380" y="91.0" font-weight="600" fill="#1f2d3d">pack</text>
-<text x="572" y="142.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
-<path d="M358 110.0 C362 110.0 363 98.0 366 98.0 C370 98.0 372 109.0 384 110.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
-<text x="390" y="108.0" fill="#2f3f4f" font-size="11">service_time: lognormal ~50 s</text>
-<line x1="371" y1="125.0" x2="371" y2="113.0" stroke="#4a5a6a" stroke-width="2"/>
-<text x="390" y="123.0" fill="#2f3f4f" font-size="11">capacity: constant ~3</text>
+<g data-node="pack"><rect x="464" y="79.5" width="270" height="76" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="480" cy="94.5" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="486.0" y1="94.5" x2="488.5" y2="94.5" stroke="#1f2d3d" stroke-width="2"/><line x1="483.0" y1="99.7" x2="484.2" y2="101.9" stroke="#1f2d3d" stroke-width="2"/><line x1="477.0" y1="99.7" x2="475.8" y2="101.9" stroke="#1f2d3d" stroke-width="2"/><line x1="474.0" y1="94.5" x2="471.5" y2="94.5" stroke="#1f2d3d" stroke-width="2"/><line x1="477.0" y1="89.3" x2="475.8" y2="87.1" stroke="#1f2d3d" stroke-width="2"/><line x1="483.0" y1="89.3" x2="484.2" y2="87.1" stroke="#1f2d3d" stroke-width="2"/>
+<text x="494" y="98.5" font-weight="600" fill="#1f2d3d">pack</text>
+<text x="726" y="149.5" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
+<path d="M472 117.5 C476 117.5 477 105.5 480 105.5 C484 105.5 486 116.5 498 117.5" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="504" y="115.5" fill="#2f3f4f" font-size="11">service_time: lognormal 50 s ±15 s</text>
+
+<text x="474" y="130.5" fill="#2f3f4f" font-size="11">capacity: 3</text>
 </g>
-<g data-node="label"><rect x="676" y="72.0" width="230" height="76" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
-<circle cx="692" cy="87.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="698.0" y1="87.0" x2="700.5" y2="87.0" stroke="#1f2d3d" stroke-width="2"/><line x1="695.0" y1="92.2" x2="696.2" y2="94.4" stroke="#1f2d3d" stroke-width="2"/><line x1="689.0" y1="92.2" x2="687.8" y2="94.4" stroke="#1f2d3d" stroke-width="2"/><line x1="686.0" y1="87.0" x2="683.5" y2="87.0" stroke="#1f2d3d" stroke-width="2"/><line x1="689.0" y1="81.8" x2="687.8" y2="79.6" stroke="#1f2d3d" stroke-width="2"/><line x1="695.0" y1="81.8" x2="696.2" y2="79.6" stroke="#1f2d3d" stroke-width="2"/>
-<text x="706" y="91.0" font-weight="600" fill="#1f2d3d">label</text>
-<text x="898" y="142.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
-<path d="M686 110.0 L694 98.0 L708 110.0 Z" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
-<text x="716" y="108.0" fill="#2f3f4f" font-size="11">service_time: triangular ~13.33 s</text>
-<line x1="697" y1="125.0" x2="697" y2="113.0" stroke="#4a5a6a" stroke-width="2"/>
-<text x="716" y="123.0" fill="#2f3f4f" font-size="11">capacity: constant ~1</text>
+<g data-node="label"><rect x="904" y="87.0" width="270" height="61" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="920" cy="102.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="926.0" y1="102.0" x2="928.5" y2="102.0" stroke="#1f2d3d" stroke-width="2"/><line x1="923.0" y1="107.2" x2="924.2" y2="109.4" stroke="#1f2d3d" stroke-width="2"/><line x1="917.0" y1="107.2" x2="915.8" y2="109.4" stroke="#1f2d3d" stroke-width="2"/><line x1="914.0" y1="102.0" x2="911.5" y2="102.0" stroke="#1f2d3d" stroke-width="2"/><line x1="917.0" y1="96.8" x2="915.8" y2="94.6" stroke="#1f2d3d" stroke-width="2"/><line x1="923.0" y1="96.8" x2="924.2" y2="94.6" stroke="#1f2d3d" stroke-width="2"/>
+<text x="934" y="106.0" font-weight="600" fill="#1f2d3d">label</text>
+<text x="1166" y="142.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
+<path d="M914 125.0 L922 113.0 L936 125.0 Z" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="944" y="123.0" fill="#2f3f4f" font-size="11">service_time: triangular 8 s/12 s/20 s</text>
 </g>
-<g data-node="palletize"><rect x="1002" y="72.0" width="230" height="76" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
-<path d="M1011 82.0 L1018 87.0 L1011 92.0 M1018 87.0 L1025 87.0" fill="none" stroke="#1f2d3d" stroke-width="2"/>
-<text x="1032" y="91.0" font-weight="600" fill="#1f2d3d">palletize</text>
-<text x="1224" y="142.0" text-anchor="end" fill="#6b7a89" font-size="10">Batch</text>
-<line x1="1023" y1="110.0" x2="1023" y2="98.0" stroke="#4a5a6a" stroke-width="2"/>
-<text x="1042" y="108.0" fill="#2f3f4f" font-size="11">size: constant ~20</text>
-<line x1="1023" y1="125.0" x2="1023" y2="113.0" stroke="#4a5a6a" stroke-width="2"/>
-<text x="1042" y="123.0" fill="#2f3f4f" font-size="11">timeout: constant ~15 min</text>
+<g data-node="palletize"><rect x="1344" y="64.0" width="270" height="107" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
+<path d="M1353 74.0 L1360 79.0 L1353 84.0 M1360 79.0 L1367 79.0" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="1374" y="83.0" font-weight="600" fill="#1f2d3d">palletize</text>
+<text x="1606" y="165.0" text-anchor="end" fill="#6b7a89" font-size="10">Batch</text>
+
+<text x="1354" y="100.0" fill="#2f3f4f" font-size="11">size: 20</text>
+
+<text x="1354" y="115.0" fill="#2f3f4f" font-size="11">timeout: 15 min</text>
+
+<text x="1354" y="130.0" fill="#2f3f4f" font-size="11">kind: pallet</text>
+<rect x="1354" y="137.0" width="10" height="10" fill="#E69F00"/>
+<text x="1368" y="145.0" fill="#2f3f4f" font-size="10.5">pallet</text>
 </g>
-<g data-node="move"><rect x="1328" y="72.0" width="230" height="76" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
-<circle cx="1344" cy="87.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="1350.0" y1="87.0" x2="1352.5" y2="87.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1347.0" y1="92.2" x2="1348.2" y2="94.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1341.0" y1="92.2" x2="1339.8" y2="94.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1338.0" y1="87.0" x2="1335.5" y2="87.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1341.0" y1="81.8" x2="1339.8" y2="79.6" stroke="#1f2d3d" stroke-width="2"/><line x1="1347.0" y1="81.8" x2="1348.2" y2="79.6" stroke="#1f2d3d" stroke-width="2"/>
-<text x="1358" y="91.0" font-weight="600" fill="#1f2d3d">move</text>
-<text x="1550" y="142.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
-<path d="M1336 110.0 C1345 110.0 1345 98.0 1349 98.0 C1353 98.0 1353 110.0 1362 110.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
-<text x="1368" y="108.0" fill="#2f3f4f" font-size="11">service_time: normal ~3.003 min</text>
-<line x1="1349" y1="125.0" x2="1349" y2="113.0" stroke="#4a5a6a" stroke-width="2"/>
-<text x="1368" y="123.0" fill="#2f3f4f" font-size="11">capacity: constant ~1</text>
+<g data-node="move"><rect x="1784" y="87.0" width="270" height="61" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="1800" cy="102.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="1806.0" y1="102.0" x2="1808.5" y2="102.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1803.0" y1="107.2" x2="1804.2" y2="109.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1797.0" y1="107.2" x2="1795.8" y2="109.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1794.0" y1="102.0" x2="1791.5" y2="102.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1797.0" y1="96.8" x2="1795.8" y2="94.6" stroke="#1f2d3d" stroke-width="2"/><line x1="1803.0" y1="96.8" x2="1804.2" y2="94.6" stroke="#1f2d3d" stroke-width="2"/>
+<text x="1814" y="106.0" font-weight="600" fill="#1f2d3d">move</text>
+<text x="2046" y="142.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
+<path d="M1792 125.0 C1801 125.0 1801 113.0 1805 113.0 C1809 113.0 1809 125.0 1818 125.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="1824" y="123.0" fill="#2f3f4f" font-size="11">service_time: normal 3.003 min ±40 s</text>
 </g>
-<g data-node="shipped"><rect x="1654" y="79.5" width="230" height="61" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
-<rect x="1663" y="87.5" width="14" height="14" fill="none" stroke="#1f2d3d" stroke-width="2"/><circle cx="1670" cy="94.5" r="3" fill="#1f2d3d"/>
-<text x="1684" y="98.5" font-weight="600" fill="#1f2d3d">shipped</text>
-<text x="1876" y="134.5" text-anchor="end" fill="#6b7a89" font-size="10">Sink</text>
+<g data-node="shipped"><rect x="2224" y="87.0" width="270" height="61" rx="7" fill="#f3f6f9" stroke="#1f2d3d" stroke-width="1.2"/>
+<rect x="2233" y="95.0" width="14" height="14" fill="none" stroke="#1f2d3d" stroke-width="2"/><circle cx="2240" cy="102.0" r="3" fill="#1f2d3d"/>
+<text x="2254" y="106.0" font-weight="600" fill="#1f2d3d">shipped</text>
+<text x="2486" y="142.0" text-anchor="end" fill="#6b7a89" font-size="10">Sink</text>
 </g>
-<text x="24" y="226.0" font-weight="600" fill="#1f2d3d">Legend</text>
-<text x="24" y="244.0" fill="#2f3f4f" font-size="11">dashed amber edge: feedback (items going back upstream); small sketches show each parameter's distribution shape</text>
-<text x="24" y="262.0" fill="#2f3f4f" font-size="11">item kinds:</text>
-<circle cx="99" cy="258.0" r="5" fill="#0072B2"/>
-<text x="108" y="262.0" fill="#2f3f4f" font-size="11">order</text>
+<g data-resource="forklift"><rect x="1767.5" y="215.0" width="303.0" height="40" rx="20" fill="#fbf7ee" stroke="#8a6d3b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="1781.5" y="232.0" font-weight="600" fill="#1f2d3d">forklift <tspan font-weight="400" fill="#6b7a89" font-size="10">resource</tspan></text>
+<text x="1781.5" y="247.0" fill="#2f3f4f" font-size="10.5">exclusive (one holder at a time)</text>
+</g>
+<text x="24" y="305.0" font-weight="600" fill="#1f2d3d">Legend</text>
+<text x="24" y="323.0" fill="#2f3f4f" font-size="11">sketches show each parameter&#x27;s distribution shape; dotted lines: shared resources and their holders</text>
+<text x="24" y="341.0" fill="#2f3f4f" font-size="11">item kinds:</text>
+<circle cx="99" cy="337.0" r="5" fill="#0072B2"/>
+<text x="108" y="341.0" fill="#2f3f4f" font-size="11">order</text>
+<rect x="149.0" y="332.0" width="10" height="10" fill="#E69F00"/>
+<text x="163.0" y="341.0" fill="#2f3f4f" font-size="11">pallet</text>
 </svg>

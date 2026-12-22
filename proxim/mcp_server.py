@@ -363,12 +363,14 @@ class Session:
     @_guard
     def diagram(self, model_id: str, result_id: str | None = None, format: str = "svg", title: str | None = None,
                 out: str | None = None) -> dict:
-        """Draw the model as a layered left-to-right diagram: SVG (default) or Graphviz DOT. With a result_id the
-        components are colored by utilization, the busiest get a red #1/#2/#3 badge, edges are weighted by flow and
-        labelled with queue lengths, and numbered notes carry warnings, stability flags, the real-code components and
-        end-to-end latencies. Item kinds have their own icon and colour; small sketches show each parameter's
-        distribution shape. Use it to check that the model is the system you meant, and to show where it backs up.
-        `out` writes the file and returns its path instead of the text."""
+        """Draw the model as a layered left-to-right diagram: SVG (default) or Graphviz DOT (PNG is CLI-only). Shared
+        resources are drawn under the graph with dotted links to their holders; a Pipeline shows its step DAG. With a
+        result_id the components are colored by utilization, the busiest get a red #1/#2/#3 badge, edges are weighted
+        by flow and labelled with queue lengths, and numbered notes carry warnings, stability flags, the busiest
+        component's evidence, real-code components, per-kind latencies and the pipeline's critical path. Item kinds
+        have their own icon and colour; small sketches show each parameter's distribution shape. Use it to check
+        that the model is the system you meant, and to show where it backs up. `out` writes the file and returns its
+        path instead of the text (an SVG is tens of KB)."""
         from . import diagram as _dg
         m = self._model(model_id)
         r = self._results(result_id) if result_id else None
@@ -386,15 +388,16 @@ class Session:
                 max_events: int = 40_000, out: str | None = None, title: str | None = None,
                 window: list | None = None) -> dict:
         """Run the model with trace logging and return a self-contained HTML page that replays the run on the
-        diagram: items move along the edges as tokens (shape and colour by kind), pile up at queues, nodes darken
-        with items in service, with play/pause, speed and a time scrubber. `out` writes the file (recommended: the
-        page embeds the event rows) and returns its path; `window` [start, end] in seconds or unit strings limits
-        the replayed interval; max_events caps the rows kept."""
+        diagram: items are tokens (shape and colour by kind) that wait to the left of a component and sit inside it
+        while in service, nodes darken with load, with play/pause, speed and a time scrubber. `out` writes the file
+        (recommended: the page embeds the event rows, hundreds of KB) and returns its path; `window` [start, end]
+        in seconds or unit strings replays one interval, opening with the items already in flight; max_events caps
+        the rows embedded (the first N in the window) and the response says how much of the run that covers."""
         from . import diagram as _dg
         m = self._model(model_id)
         cfg = self._config(duration, warmup, items, max_events)
         r = m.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, max_events=cfg.max_events,
-                  wall_time=cfg.wall_time, log_level="trace", log_max_rows=max_events)
+                  wall_time=cfg.wall_time, log_level="trace", log_max_rows=None)
         rid = self._id("r")
         self.results[rid] = r
         win = None
@@ -402,9 +405,17 @@ class Session:
             if len(window) != 2:
                 raise ToolError("window must be [start, end]")
             win = (float(to_base(window[0], "time")), float(to_base(window[1], "time")))
-        html_text = _dg.animation_html(m, r, title=title, max_rows=max_events, window=win)
-        res = {"model_id": model_id, "result_id": rid, "events": r.event_count,
-               "rows_animated": min(max_events, len(r.event_log.rows())), "bytes": len(html_text)}
+        stats: dict = {}
+        try:
+            html_text = _dg.animation_html(m, r, title=title, max_rows=max_events, window=win, stats=stats)
+        except _dg.AnimationError as e:
+            raise ToolError(str(e)) from None
+        res = {"model_id": model_id, "result_id": rid, "events": r.event_count, "rows_animated": stats["rows_animated"],
+               "rows_in_window": stats["rows_in_window"], "interval": [stats["t0"], stats["t1"]],
+               "coverage_of_run": round(stats["coverage"], 4), "truncated": stats["truncated"], "bytes": len(html_text)}
+        if stats["truncated"]:
+            res["warnings"] = [f"only the first {stats['rows_animated']} events of the window are embedded "
+                               f"({stats['coverage']:.1%} of the run); pass a narrower window or a higher max_events"]
         if out:
             Path(out).write_text(html_text, encoding="utf-8")
             res["path"] = str(Path(out).resolve())

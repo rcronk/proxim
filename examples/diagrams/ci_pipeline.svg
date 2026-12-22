@@ -1,98 +1,118 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1582" height="482" viewBox="0 0 1582 482" font-family="Inter, Helvetica, Arial, sans-serif" font-size="12">
+<svg xmlns="http://www.w3.org/2000/svg" width="2578" height="506" viewBox="0 0 2578 506" font-family="Inter, Helvetica, Arial, sans-serif" font-size="12">
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#5b6b7b"/></marker><marker id="arrow-back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#b08a2e"/></marker></defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="24" y="30" font-size="17" font-weight="600" fill="#1f2d3d">ci-pipeline</text>
 <text x="24" y="46" fill="#6b7a89">components colored by utilization; edge width by flow; numbered notes below</text>
-<path d="M254.0 162.0 C302.0 162.0 302.0 174.5 350.0 174.5" fill="none" stroke="#5b6b7b" stroke-width="1.8" marker-end="url(#arrow)" data-edge="commits|pipeline"/>
-<rect x="281.8" y="149.0" width="22.8" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="293.2" y="159.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">206</text>
-<path d="M580.0 174.5 C628.0 174.5 628.0 101.5 676.0 101.5" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="pipeline|dispatch"/>
-<rect x="571.4" y="133.9" width="95.6" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="619.2" y="143.9" text-anchor="middle" fill="#4a5a6a" font-size="10.5">steps → in; 1448</text>
-<path d="M906.0 101.5 C954.0 101.5 954.0 162.0 1002.0 162.0" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="dispatch|route"/>
-<rect x="931.0" y="104.1" width="28.4" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="945.2" y="114.1" text-anchor="middle" fill="#4a5a6a" font-size="10.5">1448</text>
-<path d="M1232.0 174.5 C1280.0 174.5 1280.0 214.5 1328.0 214.5" fill="none" stroke="#5b6b7b" stroke-width="3.6" marker-end="url(#arrow)" data-edge="route|runners"/>
-<rect x="1153.4" y="170.4" width="235.6" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="1271.2" y="180.4" text-anchor="middle" fill="#4a5a6a" font-size="10.5">runners → in; 1243; queue 0.7 avg, 10 max</text>
-<path d="M1232.0 149.5 C1280.0 149.5 1280.0 109.5 1328.0 109.5" fill="none" stroke="#5b6b7b" stroke-width="1.8" marker-end="url(#arrow)" data-edge="route|deployer"/>
-<rect x="1156.2" y="119.6" width="230.0" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="1271.2" y="129.6" text-anchor="middle" fill="#4a5a6a" font-size="10.5">deployer → in; 208; queue 0.1 avg, 2 max</text>
-<path d="M1558.0 214.5 C1608.0 214.5 1608.0 284.0 1558.0 284.0 L350.0 284.0 C300.0 284.0 300.0 149.5 350.0 149.5" fill="none" stroke="#b08a2e" stroke-width="3.6" marker-end="url(#arrow-back)" stroke-dasharray="6 4" data-edge="runners|pipeline"/>
-<rect x="917.4" y="268.0" width="73.2" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="954.0" y="278.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">→ done; 1244</text>
-<path d="M1558.0 109.5 C1608.0 109.5 1608.0 300.0 1558.0 300.0 L350.0 300.0 C300.0 300.0 300.0 149.5 350.0 149.5" fill="none" stroke="#b08a2e" stroke-width="1.8" marker-end="url(#arrow-back)" stroke-dasharray="6 4" data-edge="deployer|pipeline"/>
-<rect x="920.2" y="284.0" width="67.6" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="954.0" y="294.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">→ done; 207</text>
-<path d="M580.0 149.5 C628.0 149.5 628.0 214.5 676.0 214.5" fill="none" stroke="#5b6b7b" stroke-width="1.8" marker-end="url(#arrow)" data-edge="pipeline|done"/>
-<rect x="607.8" y="153.5" width="22.8" height="13" fill="#ffffff" fill-opacity="0.85" rx="2"/><text x="619.2" y="163.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">207</text>
-<g data-node="commits"><rect x="24" y="109.0" width="230" height="106" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
-<path d="M34 117.0 L47 124.0 L34 131.0 Z" fill="#1f2d3d"/>
-<text x="54" y="128.0" font-weight="600" fill="#1f2d3d">commits</text>
-<text x="246" y="209.0" text-anchor="end" fill="#6b7a89" font-size="10">Source</text>
-<path d="M34 135.0 Q38 147.0 56 146.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
-<text x="64" y="145.0" fill="#2f3f4f" font-size="11">interarrival: exponential ~6 min</text>
-<path d="M32 162.0 C36 162.0 37 150.0 40 150.0 C44 150.0 46 161.0 58 162.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
-<text x="64" y="160.0" fill="#2f3f4f" font-size="11">size: lognormal ~80 MB</text>
-<circle cx="39" cy="172.0" r="5" fill="#0072B2"/>
-<text x="48" y="175.0" fill="#2f3f4f" font-size="10.5">job</text>
-<text x="34" y="191.0" fill="#1f2d3d" font-size="10.5">in 0</text>
+<path d="M294.0 166.0 C379.0 166.0 379.0 187.5 464.0 187.5" fill="none" stroke="#5b6b7b" stroke-width="1.8" marker-end="url(#arrow)" data-edge="commits|pipeline"/>
+<rect x="349.8" y="163.2" width="58.4" height="15" fill="#ffffff" fill-opacity="0.9" rx="2"/>
+<text x="379.0" y="174.2" text-anchor="middle" fill="#4a5a6a" font-size="10.5">206 items</text>
+<path d="M734.0 187.5 C819.0 187.5 819.0 166.0 904.0 166.0" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="pipeline|dispatch"/>
+<rect x="750.6" y="163.2" width="136.8" height="15" fill="#ffffff" fill-opacity="0.9" rx="2"/>
+<text x="819.0" y="174.2" text-anchor="middle" fill="#4a5a6a" font-size="10.5">steps → in · 1448 items</text>
+<path d="M1174.0 166.0 C1259.0 166.0 1259.0 166.0 1344.0 166.0" fill="none" stroke="#5b6b7b" stroke-width="4.0" marker-end="url(#arrow)" data-edge="dispatch|route"/>
+<rect x="1227.0" y="152.5" width="64.0" height="15" fill="#ffffff" fill-opacity="0.9" rx="2"/>
+<text x="1259.0" y="163.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">1448 items</text>
+<path d="M1614.0 183.5 C1699.0 183.5 1699.0 224.5 1784.0 224.5" fill="none" stroke="#5b6b7b" stroke-width="3.6" marker-end="url(#arrow)" data-edge="route|runners"/>
+<rect x="1625.0" y="184.0" width="148.0" height="28" fill="#ffffff" fill-opacity="0.9" rx="2"/>
+<text x="1699.0" y="195.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">runners → in · 1243 items</text>
+<text x="1699.0" y="208.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">avg queue 0.7, max 10</text>
+<path d="M1614.0 148.5 C1699.0 148.5 1699.0 107.5 1784.0 107.5" fill="none" stroke="#5b6b7b" stroke-width="1.8" marker-end="url(#arrow)" data-edge="route|deployer"/>
+<rect x="1625.0" y="108.0" width="148.0" height="28" fill="#ffffff" fill-opacity="0.9" rx="2"/>
+<text x="1699.0" y="119.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">deployer → in · 208 items</text>
+<text x="1699.0" y="132.0" text-anchor="middle" fill="#4a5a6a" font-size="10.5">avg queue 0.1, max 2</text>
+<path d="M2054.0 224.5 C2104.0 224.5 2104.0 320.0 2054.0 320.0 L464.0 320.0 C414.0 320.0 414.0 144.5 464.0 144.5" fill="none" stroke="#b08a2e" stroke-width="3.6" marker-end="url(#arrow-back)" stroke-dasharray="6 4" data-edge="runners|pipeline"/>
+<rect x="1159.8" y="306.5" width="198.4" height="15" fill="#ffffff" fill-opacity="0.9" rx="2"/>
+<text x="1259.0" y="317.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">from runners · → done · 1244 items</text>
+<path d="M2054.0 107.5 C2104.0 107.5 2104.0 304.0 2054.0 304.0 L464.0 304.0 C414.0 304.0 414.0 144.5 464.0 144.5" fill="none" stroke="#b08a2e" stroke-width="1.8" marker-end="url(#arrow-back)" stroke-dasharray="6 4" data-edge="deployer|pipeline"/>
+<rect x="1159.8" y="290.5" width="198.4" height="15" fill="#ffffff" fill-opacity="0.9" rx="2"/>
+<text x="1259.0" y="301.5" text-anchor="middle" fill="#4a5a6a" font-size="10.5">from deployer · → done · 207 items</text>
+<path d="M734.0 144.5 C1479.0 144.5 1479.0 166.0 2224.0 166.0" fill="none" stroke="#5b6b7b" stroke-width="1.8" marker-end="url(#arrow)" data-edge="pipeline|done"/>
+<rect x="1449.8" y="141.8" width="58.4" height="15" fill="#ffffff" fill-opacity="0.9" rx="2"/>
+<text x="1479.0" y="152.8" text-anchor="middle" fill="#4a5a6a" font-size="10.5">207 items</text>
+<g data-node="commits"><rect x="24" y="113.0" width="270" height="106" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<path d="M34 121.0 L47 128.0 L34 135.0 Z" fill="#1f2d3d"/>
+<text x="54" y="132.0" font-weight="600" fill="#1f2d3d">commits</text>
+<text x="286" y="213.0" text-anchor="end" fill="#6b7a89" font-size="10">Source</text>
+<path d="M34 139.0 Q38 151.0 56 150.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="64" y="149.0" fill="#2f3f4f" font-size="11">interarrival: exponential, mean 6 min</text>
+<path d="M32 166.0 C36 166.0 37 154.0 40 154.0 C44 154.0 46 165.0 58 166.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="64" y="164.0" fill="#2f3f4f" font-size="11">size: lognormal 80 MB ±30 MB</text>
+<circle cx="39" cy="176.0" r="5" fill="#0072B2"/>
+<text x="48" y="179.0" fill="#2f3f4f" font-size="10.5">job</text>
+<text x="34" y="195.0" fill="#1f2d3d" font-size="10.5">in 0</text>
 </g>
-<g data-node="pipeline"><rect x="350" y="124.5" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
-<rect x="358" y="136.5" width="4" height="6" fill="#1f2d3d"/><rect x="364" y="136.5" width="4" height="6" fill="#1f2d3d"/><rect x="370" y="136.5" width="4" height="6" fill="#1f2d3d"/><line x1="358" y1="139.5" x2="374" y2="139.5" stroke="#1f2d3d" stroke-width="1"/>
-<text x="380" y="143.5" font-weight="600" fill="#1f2d3d">pipeline</text>
-<text x="572" y="193.5" text-anchor="end" fill="#6b7a89" font-size="10">Pipeline</text>
+<g data-node="pipeline"><rect x="464" y="101.5" width="270" height="129" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<rect x="472" y="113.5" width="4" height="6" fill="#1f2d3d"/><rect x="478" y="113.5" width="4" height="6" fill="#1f2d3d"/><rect x="484" y="113.5" width="4" height="6" fill="#1f2d3d"/><line x1="472" y1="116.5" x2="488" y2="116.5" stroke="#1f2d3d" stroke-width="1"/>
+<text x="494" y="120.5" font-weight="600" fill="#1f2d3d">pipeline</text>
+<text x="726" y="224.5" text-anchor="end" fill="#6b7a89" font-size="10">Pipeline</text>
+<rect x="478.0" y="127.5" width="42.0" height="11" rx="2" fill="#fde2dd" stroke="#c0392b" stroke-width="1.4"/><text x="499.0" y="136.0" text-anchor="middle" font-size="8" fill="#1f2d3d">checko…</text><rect x="528.0" y="127.5" width="42.0" height="11" rx="2" fill="#fde2dd" stroke="#c0392b" stroke-width="1.4"/><text x="549.0" y="136.0" text-anchor="middle" font-size="8" fill="#1f2d3d">restor…</text><rect x="528.0" y="141.5" width="42.0" height="11" rx="2" fill="#ffffff" stroke="#7a8a9a" stroke-width="0.8"/><text x="549.0" y="150.0" text-anchor="middle" font-size="8" fill="#1f2d3d">lint</text><rect x="578.0" y="127.5" width="42.0" height="11" rx="2" fill="#fde2dd" stroke="#c0392b" stroke-width="1.4"/><text x="599.0" y="136.0" text-anchor="middle" font-size="8" fill="#1f2d3d">build</text><rect x="628.0" y="127.5" width="42.0" height="11" rx="2" fill="#fde2dd" stroke="#c0392b" stroke-width="1.4"/><text x="649.0" y="136.0" text-anchor="middle" font-size="8" fill="#1f2d3d">test</text><rect x="628.0" y="141.5" width="42.0" height="11" rx="2" fill="#ffffff" stroke="#7a8a9a" stroke-width="0.8"/><text x="649.0" y="150.0" text-anchor="middle" font-size="8" fill="#1f2d3d">upload</text><rect x="678.0" y="127.5" width="42.0" height="11" rx="2" fill="#fde2dd" stroke="#c0392b" stroke-width="1.4"/><text x="699.0" y="136.0" text-anchor="middle" font-size="8" fill="#1f2d3d">deploy</text><line x1="520.0" y1="133.0" x2="528.0" y2="133.0" stroke="#7a8a9a" stroke-width="0.7"/><line x1="520.0" y1="133.0" x2="528.0" y2="147.0" stroke="#7a8a9a" stroke-width="0.7"/><line x1="570.0" y1="133.0" x2="578.0" y2="133.0" stroke="#7a8a9a" stroke-width="0.7"/><line x1="620.0" y1="133.0" x2="628.0" y2="133.0" stroke="#7a8a9a" stroke-width="0.7"/><line x1="620.0" y1="133.0" x2="628.0" y2="147.0" stroke="#7a8a9a" stroke-width="0.7"/><line x1="670.0" y1="133.0" x2="678.0" y2="133.0" stroke="#7a8a9a" stroke-width="0.7"/><line x1="570.0" y1="147.0" x2="678.0" y2="133.0" stroke="#7a8a9a" stroke-width="0.7"/><line x1="670.0" y1="147.0" x2="678.0" y2="133.0" stroke="#7a8a9a" stroke-width="0.7"/>
+<rect x="474" y="167.5" width="10" height="10" fill="#E69F00"/>
+<text x="488" y="175.5" fill="#2f3f4f" font-size="10.5">step</text>
+<text x="474" y="191.5" fill="#1f2d3d" font-size="10.5">in 1657</text>
+<circle cx="462" cy="231.5" r="9" fill="#1f2d3d"/><text x="462" y="235.0" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">2</text>
+</g>
+<g data-node="dispatch"><rect x="904" y="122.5" width="270" height="87" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="920" cy="137.5" r="7" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M920 133.5 L920 137.5 L923 139.5" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="934" y="141.5" font-weight="600" fill="#1f2d3d">dispatch</text>
+<text x="1166" y="203.5" text-anchor="end" fill="#6b7a89" font-size="10">Delay</text>
+<text x="914" y="154.5" fill="#6b7a89" font-size="10">spec ci/dispatch-delay</text>
+<path d="M912 172.5 C916 172.5 917 160.5 920 160.5 C924 160.5 926 171.5 938 172.5" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
+<text x="944" y="170.5" fill="#2f3f4f" font-size="11">delay: lognormal 15 s ±10 s</text>
+<text x="914" y="185.5" fill="#1f2d3d" font-size="10.5">in 1448</text>
+</g>
+<g data-node="route"><rect x="1344" y="113.5" width="270" height="105" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<path d="M1353 128.5 L1360 128.5 M1360 128.5 L1367 123.5 M1360 128.5 L1367 133.5" fill="none" stroke="#1f2d3d" stroke-width="2"/>
+<text x="1374" y="132.5" font-weight="600" fill="#1f2d3d">route</text>
+<text x="1606" y="212.5" text-anchor="end" fill="#6b7a89" font-size="10">FanOut</text>
 
-<text x="360" y="160.5" fill="#2f3f4f" font-size="11">7 steps: checkout, restore_cache, b…</text>
-<text x="360" y="175.5" fill="#1f2d3d" font-size="10.5">in 1657</text>
+<text x="1354" y="149.5" fill="#2f3f4f" font-size="11">policy: by_attr</text>
+
+<text x="1354" y="164.5" fill="#2f3f4f" font-size="11">attr: runner</text>
+
+<text x="1354" y="179.5" fill="#2f3f4f" font-size="11">default: runners</text>
+<text x="1354" y="194.5" fill="#1f2d3d" font-size="10.5">in 1448</text>
 </g>
-<g data-node="dispatch"><rect x="676" y="64.0" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
-<circle cx="692" cy="79.0" r="7" fill="none" stroke="#1f2d3d" stroke-width="2"/><path d="M692 75.0 L692 79.0 L695 81.0" fill="none" stroke="#1f2d3d" stroke-width="2"/>
-<text x="706" y="83.0" font-weight="600" fill="#1f2d3d">dispatch</text>
-<text x="898" y="133.0" text-anchor="end" fill="#6b7a89" font-size="10">Delay</text>
-<path d="M684 102.0 C688 102.0 689 90.0 692 90.0 C696 90.0 698 101.0 710 102.0" fill="none" stroke="#4a5a6a" stroke-width="1.5"/>
-<text x="716" y="100.0" fill="#2f3f4f" font-size="11">delay: lognormal ~15 s</text>
-<text x="686" y="115.0" fill="#1f2d3d" font-size="10.5">in 1448</text>
+<g data-node="runners"><rect x="1784" y="181.0" width="270" height="87" rx="7" fill="#f3d250" stroke="#c0392b" stroke-width="3"/>
+<circle cx="1800" cy="196.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="1806.0" y1="196.0" x2="1808.5" y2="196.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1803.0" y1="201.2" x2="1804.2" y2="203.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1797.0" y1="201.2" x2="1795.8" y2="203.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1794.0" y1="196.0" x2="1791.5" y2="196.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1797.0" y1="190.8" x2="1795.8" y2="188.6" stroke="#1f2d3d" stroke-width="2"/><line x1="1803.0" y1="190.8" x2="1804.2" y2="188.6" stroke="#1f2d3d" stroke-width="2"/>
+<text x="1814" y="200.0" font-weight="600" fill="#1f2d3d">runners</text>
+<text x="2046" y="262.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
+<text x="1794" y="213.0" fill="#6b7a89" font-size="10">spec ci/github-hosted-2core</text>
+
+<text x="1794" y="229.0" fill="#2f3f4f" font-size="11">capacity: 4</text>
+<text x="1794" y="244.0" fill="#1f2d3d" font-size="10.5">util 66% · wait p95 4.486 min ·…</text>
+<circle cx="2052" cy="179.0" r="10" fill="#c0392b"/><text x="2052" y="183.0" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">#1</text>
+<circle cx="1782" cy="269.0" r="9" fill="#1f2d3d"/><text x="1782" y="272.5" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">1</text>
 </g>
-<g data-node="route"><rect x="1002" y="124.5" width="230" height="75" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
-<path d="M1011 139.5 L1018 139.5 M1018 139.5 L1025 134.5 M1018 139.5 L1025 144.5" fill="none" stroke="#1f2d3d" stroke-width="2"/>
-<text x="1032" y="143.5" font-weight="600" fill="#1f2d3d">route</text>
-<text x="1224" y="193.5" text-anchor="end" fill="#6b7a89" font-size="10">FanOut</text>
-<text x="1012" y="160.5" fill="#1f2d3d" font-size="10.5">in 1448</text>
+<g data-node="deployer"><rect x="1784" y="64.0" width="270" height="87" rx="7" fill="#9bd09b" stroke="#1f2d3d" stroke-width="1.2"/>
+<circle cx="1800" cy="79.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="1806.0" y1="79.0" x2="1808.5" y2="79.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1803.0" y1="84.2" x2="1804.2" y2="86.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1797.0" y1="84.2" x2="1795.8" y2="86.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1794.0" y1="79.0" x2="1791.5" y2="79.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1797.0" y1="73.8" x2="1795.8" y2="71.6" stroke="#1f2d3d" stroke-width="2"/><line x1="1803.0" y1="73.8" x2="1804.2" y2="71.6" stroke="#1f2d3d" stroke-width="2"/>
+<text x="1814" y="83.0" font-weight="600" fill="#1f2d3d">deployer</text>
+<text x="2046" y="145.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
+<text x="1794" y="96.0" fill="#6b7a89" font-size="10">spec ci/self-hosted-runner</text>
+<text x="1794" y="112.0" fill="#1f2d3d" font-size="10.5">util 29% · wait p95 2.705 min ·…</text>
 </g>
-<g data-node="runners"><rect x="1328" y="177.0" width="230" height="75" rx="7" fill="#f3d250" stroke="#c0392b" stroke-width="3"/>
-<circle cx="1344" cy="192.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="1350.0" y1="192.0" x2="1352.5" y2="192.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1347.0" y1="197.2" x2="1348.2" y2="199.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1341.0" y1="197.2" x2="1339.8" y2="199.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1338.0" y1="192.0" x2="1335.5" y2="192.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1341.0" y1="186.8" x2="1339.8" y2="184.6" stroke="#1f2d3d" stroke-width="2"/><line x1="1347.0" y1="186.8" x2="1348.2" y2="184.6" stroke="#1f2d3d" stroke-width="2"/>
-<text x="1358" y="196.0" font-weight="600" fill="#1f2d3d">runners</text>
-<text x="1550" y="246.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
-<line x1="1349" y1="215.0" x2="1349" y2="203.0" stroke="#4a5a6a" stroke-width="2"/>
-<text x="1368" y="213.0" fill="#2f3f4f" font-size="11">capacity: constant ~4</text>
-<text x="1338" y="228.0" fill="#1f2d3d" font-size="10.5">util 66% · wait p95 4.486 min…</text>
-<circle cx="1556" cy="175.0" r="10" fill="#c0392b"/><text x="1556" y="179.0" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">#1</text>
-<circle cx="1326" cy="253.0" r="9" fill="#1f2d3d"/><text x="1326" y="256.5" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">1</text>
+<g data-node="done"><rect x="2224" y="120.5" width="270" height="91" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
+<rect x="2233" y="128.5" width="14" height="14" fill="none" stroke="#1f2d3d" stroke-width="2"/><circle cx="2240" cy="135.5" r="3" fill="#1f2d3d"/>
+<text x="2254" y="139.5" font-weight="600" fill="#1f2d3d">done</text>
+<text x="2486" y="205.5" text-anchor="end" fill="#6b7a89" font-size="10">Sink</text>
+<circle cx="2239" cy="153.5" r="5" fill="#0072B2"/>
+<text x="2248" y="156.5" fill="#2f3f4f" font-size="10.5">job</text>
+<text x="2234" y="172.5" fill="#1f2d3d" font-size="10.5">in 207</text>
+<circle cx="2222" cy="212.5" r="9" fill="#1f2d3d"/><text x="2222" y="216.0" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">3</text>
 </g>
-<g data-node="deployer"><rect x="1328" y="72.0" width="230" height="75" rx="7" fill="#9bd09b" stroke="#1f2d3d" stroke-width="1.2"/>
-<circle cx="1344" cy="87.0" r="5" fill="none" stroke="#1f2d3d" stroke-width="2"/><line x1="1350.0" y1="87.0" x2="1352.5" y2="87.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1347.0" y1="92.2" x2="1348.2" y2="94.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1341.0" y1="92.2" x2="1339.8" y2="94.4" stroke="#1f2d3d" stroke-width="2"/><line x1="1338.0" y1="87.0" x2="1335.5" y2="87.0" stroke="#1f2d3d" stroke-width="2"/><line x1="1341.0" y1="81.8" x2="1339.8" y2="79.6" stroke="#1f2d3d" stroke-width="2"/><line x1="1347.0" y1="81.8" x2="1348.2" y2="79.6" stroke="#1f2d3d" stroke-width="2"/>
-<text x="1358" y="91.0" font-weight="600" fill="#1f2d3d">deployer</text>
-<text x="1550" y="141.0" text-anchor="end" fill="#6b7a89" font-size="10">Server</text>
-<line x1="1349" y1="110.0" x2="1349" y2="98.0" stroke="#4a5a6a" stroke-width="2"/>
-<text x="1368" y="108.0" fill="#2f3f4f" font-size="11">capacity: constant ~1</text>
-<text x="1338" y="123.0" fill="#1f2d3d" font-size="10.5">util 29% · wait p95 2.705 min…</text>
-</g>
-<g data-node="done"><rect x="676" y="169.0" width="230" height="91" rx="7" fill="#eef2f6" stroke="#1f2d3d" stroke-width="1.2"/>
-<rect x="685" y="177.0" width="14" height="14" fill="none" stroke="#1f2d3d" stroke-width="2"/><circle cx="692" cy="184.0" r="3" fill="#1f2d3d"/>
-<text x="706" y="188.0" font-weight="600" fill="#1f2d3d">done</text>
-<text x="898" y="254.0" text-anchor="end" fill="#6b7a89" font-size="10">Sink</text>
-<circle cx="691" cy="202.0" r="5" fill="#0072B2"/>
-<text x="700" y="205.0" fill="#2f3f4f" font-size="10.5">job</text>
-<text x="686" y="221.0" fill="#1f2d3d" font-size="10.5">in 207</text>
-<circle cx="674" cy="261.0" r="9" fill="#1f2d3d"/><text x="674" y="264.5" text-anchor="middle" fill="#fff" font-size="10" font-weight="700">2</text>
-</g>
-<text x="24" y="362.0" font-weight="600" fill="#1f2d3d">Legend</text>
-<rect x="24" y="369.0" width="14" height="14" rx="3" fill="#9bd09b" stroke="#1f2d3d" stroke-width="0.8"/><text x="43" y="380.0" fill="#2f3f4f" font-size="11">idle under 50%</text>
-<rect x="142.8" y="369.0" width="14" height="14" rx="3" fill="#f3d250" stroke="#1f2d3d" stroke-width="0.8"/><text x="161.8" y="380.0" fill="#2f3f4f" font-size="11">50-80%</text>
-<rect x="212.0" y="369.0" width="14" height="14" rx="3" fill="#f6a04d" stroke="#1f2d3d" stroke-width="0.8"/><text x="231.0" y="380.0" fill="#2f3f4f" font-size="11">80-95%</text>
-<rect x="281.2" y="369.0" width="14" height="14" rx="3" fill="#e4572e" stroke="#1f2d3d" stroke-width="0.8"/><text x="300.2" y="380.0" fill="#2f3f4f" font-size="11">saturated</text>
-<rect x="369.0" y="369.0" width="14" height="14" rx="3" fill="#eef2f6" stroke="#1f2d3d" stroke-width="0.8"/><text x="388.0" y="380.0" fill="#2f3f4f" font-size="11">no utilization</text>
-<text x="497.8" y="380.0" fill="#2f3f4f" font-size="11">#1 red border: busiest component; dashed amber edge: feedback (items going back upstream)</text>
-<text x="24" y="398.0" fill="#2f3f4f" font-size="11">item kinds:</text>
-<circle cx="99" cy="394.0" r="5" fill="#0072B2"/>
-<text x="108" y="398.0" fill="#2f3f4f" font-size="11">job</text>
-<rect x="136.6" y="389.0" width="10" height="10" fill="#E69F00"/>
-<text x="150.6" y="398.0" fill="#2f3f4f" font-size="11">step</text>
-<text x="24" y="416.0" font-weight="600" fill="#1f2d3d">Notes</text>
-<circle cx="32" cy="430.0" r="8" fill="#1f2d3d"/><text x="32" y="433.5" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">1</text><text x="46" y="434.0" fill="#1f2d3d" font-size="11">runners: busiest component: utilization 66%, queue mean 0.7, wait p95 4.486 min</text>
-<circle cx="32" cy="448.0" r="8" fill="#1f2d3d"/><text x="32" y="451.5" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">2</text><text x="46" y="452.0" fill="#1f2d3d" font-size="11">done: 207 completed; latency mean 21.63 min, p95 35.43 min</text>
+<text x="24" y="350.0" font-weight="600" fill="#1f2d3d">Legend</text>
+<rect x="24" y="357.0" width="14" height="14" rx="3" fill="#9bd09b" stroke="#1f2d3d" stroke-width="0.8"/><text x="43" y="368.0" fill="#2f3f4f" font-size="11">idle under 50%</text>
+<rect x="142.8" y="357.0" width="14" height="14" rx="3" fill="#f3d250" stroke="#1f2d3d" stroke-width="0.8"/><text x="161.8" y="368.0" fill="#2f3f4f" font-size="11">50-80%</text>
+<rect x="212.0" y="357.0" width="14" height="14" rx="3" fill="#f6a04d" stroke="#1f2d3d" stroke-width="0.8"/><text x="231.0" y="368.0" fill="#2f3f4f" font-size="11">80-95%</text>
+<rect x="281.2" y="357.0" width="14" height="14" rx="3" fill="#e4572e" stroke="#1f2d3d" stroke-width="0.8"/><text x="300.2" y="368.0" fill="#2f3f4f" font-size="11">saturated</text>
+<rect x="369.0" y="357.0" width="14" height="14" rx="3" fill="#eef2f6" stroke="#1f2d3d" stroke-width="0.8"/><text x="388.0" y="368.0" fill="#2f3f4f" font-size="11">no utilization</text>
+<text x="497.8" y="368.0" fill="#2f3f4f" font-size="11">#1 red border: busiest; dashed amber edge: feedback (items going back upstream); sketches show each parameter&#x27;s distribution shape</text>
+<text x="24" y="386.0" fill="#2f3f4f" font-size="11">item kinds:</text>
+<circle cx="99" cy="382.0" r="5" fill="#0072B2"/>
+<text x="108" y="386.0" fill="#2f3f4f" font-size="11">job</text>
+<rect x="136.6" y="377.0" width="10" height="10" fill="#E69F00"/>
+<text x="150.6" y="386.0" fill="#2f3f4f" font-size="11">step</text>
+<text x="24" y="404.0" font-weight="600" fill="#1f2d3d">Notes</text>
+<circle cx="32" cy="418.0" r="8" fill="#1f2d3d"/><text x="32" y="421.5" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">1</text><text x="46" y="422.0" fill="#1f2d3d" font-size="11">runners: busiest component: utilization 66%, queue mean 0.7, wait p95 4.486 min</text>
+<circle cx="32" cy="436.0" r="8" fill="#1f2d3d"/><text x="32" y="439.5" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">2</text><text x="46" y="440.0" fill="#1f2d3d" font-size="11">pipeline: most common critical path: checkout → restore_cache → build → test → deploy</text>
+<circle cx="32" cy="454.0" r="8" fill="#1f2d3d"/><text x="32" y="457.5" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">3</text><text x="46" y="458.0" fill="#1f2d3d" font-size="11">done: 207 job: latency mean 21.63 min, p95 35.43 min</text>
 </svg>

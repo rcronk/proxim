@@ -174,6 +174,23 @@ rejected. Parameters may be constants, distributions, or expressions such as
 `{expr: "item.size / params.bandwidth + params.latency"}`, including conditional forms and
 sampling functions (`normal(...)`, `lognormal(...)`).
 
+A Composite is a component whose behaviour is an inner topology; its `inputs` and `outputs`
+map its own ports onto inner ports, and the rest of the model connects to it like any other
+component (inner components are addressed as `stage.a` in overrides and swaps):
+
+```yaml
+components:
+  - name: stage
+    type: Composite
+    inputs: {in: a.in}
+    outputs: {out: b.out}
+    components:
+      - {name: a, type: Server, params: {service_time: 1 s}}
+      - {name: b, type: Server, params: {service_time: 2 s}}
+    connections:
+      - {from: a, to: b}
+```
+
 ### Distributions and expressions in YAML
 
 A time, data or count parameter takes a number (base units), a unit string (`"30 s"`,
@@ -353,19 +370,23 @@ it with measurements taken afterwards. Predictions and experiments persist in SQ
 ## Diagrams and animation
 
 `proxim diagram MODEL` draws the model as a layered, left-to-right SVG: one box per component
-with a type icon, its name, the parameters that matter (interarrival, service time, delay,
-period, capacity, failure) each with a small sketch of the distribution's shape, the item
-kinds it produces or completes (each kind has its own icon and colour), composites as dashed
-groups, and feedback connections as dashed amber loops. That picture is for checking that the
-model is the system you meant before trusting any number from it.
+with a type icon, its name, the spec it came from, the parameters that matter (interarrival,
+service time, delay, period, capacity, failure, routing policy, uptime and downtime) each with a
+small sketch of the distribution's shape and its spread, the item kinds it produces or
+completes (each kind has its own icon and colour), a Pipeline's step DAG, composites as dashed
+groups, shared resources as pills under the graph with dotted links to the components that
+hold them, and feedback connections as dashed amber loops. Long chains fold into rows after
+eight columns (`--max-columns`). That picture is for checking that the model is the system
+you meant before trusting any number from it.
 
 Give it a run (`--duration`, `--results RUN.json`, or a results JSON saved by `proxim run
 --save`) and the diagram becomes a picture of the run: components are colored by utilization
-(green, yellow, orange, red), the busiest three carry a red #1/#2/#3 badge, edges are weighted
-by flow and labelled with queue lengths, and numbered notes under the diagram carry what the
-report would say: warnings, stability flags, the busiest component's queue and wait, the real
-code components, end-to-end latencies, and for a timer-bound system how long items wait for
-the next poll.
+(green, yellow, orange, red), the busiest carry a red #1/#2/#3 badge (a shared resource can
+be the #1), edges are weighted by flow and labelled with queue lengths and capacities, the
+pipeline's most common critical path is highlighted in its DAG, and numbered notes under the
+diagram carry what the report would say: warnings, stability flags, the busiest component's
+queue and wait, the real code components, latency per item kind at each sink, and for a
+timer-bound system how long items wait for the next poll.
 
 ```bash
 uv run proxim diagram examples/ci_pipeline.yaml --out ci.svg                       # structure
@@ -376,12 +397,16 @@ uv run proxim diagram examples/ci_pipeline.yaml --duration "8 h" --animate --out
 ```
 
 `--animate` writes a self-contained HTML page that replays the run's event log on the same
-diagram: items move along the edges as tokens (shape and colour by kind), pile up in front
-of the component they wait for, and the node darkens with the items in service; the corner
-of each node shows waiting · in service. Play, pause, change speed (simulated seconds per
-real second) and scrub through time. `--window "1 h:3 h"` replays one interval and
-`--max-events` caps the rows embedded. The MCP tools are `diagram` (svg or dot, optionally
-written to a file) and `animate` (runs the model with trace logging and writes the page).
+diagram: items are tokens (shape and colour by kind) that wait to the left of the component
+they are queued for, sit inside it while in service, and glide between the two; the node
+darkens with the items in service and its corner shows waiting · in service; a poller's box
+flashes when it fires. Play, pause, change speed (from the whole run in twenty minutes to
+the whole run in three seconds) and scrub through time. `--window "1 h:3 h"` replays one
+interval, opening with the items already in flight at its start, and `--max-events` caps
+the rows embedded (the first N in the window; the command says how much of the run that
+covers). A saved results JSON drives the animation only if it was saved from a run with
+`--log-level trace`. The MCP tools are `diagram` (svg or dot, optionally written to a file)
+and `animate` (runs the model with trace logging and writes the page).
 
 [examples/diagrams/](examples/diagrams/) holds the loop model and the CI model drawn from a
 run, and the packing line's structure.
