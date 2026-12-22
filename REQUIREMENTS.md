@@ -332,6 +332,18 @@ simulated rest. This refines ENG-7, which only named an "external adapter".
 
 ## 10. Implementation status of Should and May items (v1.0)
 
+Where it stands (2026-12-22, answering "is this tool useful yet?"): yes for three
+real systems. The home-projects loop is calibrated to the measured pickup wait (p50
+within 0.3%, p90 within 5%) and shows the timers, not the PC's uptime, set its
+latency; the CI model reproduces push-to-green and push-to-deployed and names the
+deploy timer as the lever; the saturated-disk model predicts held-out queue depths
+within 6% IOPS and 3% latency. Fresh agents complete the measure, model, experiment,
+calibrate loop through the CLI and through MCP without help, and a real program can
+now be swapped into a model and tuned there. Known limits: the loop's mean pickup wait
+is under-predicted (outage tail rests on three observations), the simulated apply-run
+count is 9.8 a day against 7.5 measured, and sparse-tail statistics (droplet commit
+p90) move between seeds.
+
 | Item | Status |
 |---|---|
 | ENG-7 external adapter | Superseded by SIL-1..7 (2026-12-22): `ExternalCall` takes a Python callable, an importable function, a JSON-lines subprocess or an HTTP endpoint, reports or measures timing, records calls; `Model.swap`, `proxim run --swap`, `proxim swap-compare`, MCP `swap_component` and `compare_swap`. Hardware-in-the-loop (SIL-8) remains a May. |
