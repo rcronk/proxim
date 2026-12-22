@@ -1,4 +1,4 @@
-"""Base component types (CMP-7): Source, Sink, Server, Delay, Queue, Batch, Unbatch, ExternalCall."""
+"""Base component types (CMP-7): Source, Sink, Server, Delay, Queue, Batch, Unbatch, Poller, ExternalCall."""
 from __future__ import annotations
 
 import time as _time
@@ -345,9 +345,119 @@ class Unbatch(Component):
         while True:
             b = yield self.receive("in")
             self.ctx.item_absorbed(b)
+            # Carry the stages the batch passed through into each child (closed entries only),
+            # so a latency breakdown attributes the batch's service to the children.
+            carried = [h for h in b.history if h[2] is not None]
             for child in b.children:
+                last = child.history[-1][0] if child.history else None
+                child.history.extend([list(h) for h in carried if not (h[0] == last and h[1] == h[2])])
                 child.enter(self.full_name, self.now)
                 yield self.send("out", child)
+
+
+@registry.register
+class Poller(Component):
+    """Releases queued items only at periodic ticks: a cron job, a sync timer, a polling loop.
+
+    Items that arrive between ticks wait for the next one. Each busy tick first pays
+    `overhead` (the fetch/compare cost), then releases every item that was waiting at
+    tick time, either individually or as one batch item (one run handles them all).
+    `uptime`/`downtime` make the poller intermittently unavailable (a PC that is off);
+    ticks that fall in a down period are skipped and the items keep waiting.
+    """
+    type_name = "Poller"
+    inputs = ["in"]
+    outputs = ["out"]
+    params = {
+        "period": Param("time", required=True, description="time between ticks (may be a distribution)"),
+        "offset": Param("time", default=0.0, description="time of the first tick"),
+        "overhead": Param("time", default=0.0, description="time spent per busy tick before releasing items"),
+        "mode": Param(kind="string", default="individual", choices=["individual", "batch"],
+                      description="release items one by one, or as a single batch item"),
+        "kind": Param(kind="string", default="batch", description="item kind for batch mode"),
+        "uptime": Param("time", description="time up before going down (enables availability modelling)"),
+        "downtime": Param("time", description="time down before coming back up"),
+    }
+
+    def setup(self):
+        self.ticks = 0
+        self.ticks_with_items = 0
+        self.ticks_skipped_down = 0
+        self.released = 0
+        self.batches = 0
+        self.up = True
+        self.up_monitor = LevelMonitor(self.now)
+        self.up_monitor.increment(self.now)
+
+    def reset_extra(self, now):
+        self.ticks = self.ticks_with_items = self.ticks_skipped_down = 0
+        self.released = self.batches = 0
+        self.up_monitor.reset(now)
+        if self.up:
+            self.up_monitor.increment(now)
+
+    def process(self):
+        if self.values.get("uptime") is not None and self.values.get("downtime") is not None:
+            self.engine.process(self._availability())
+        offset = self.param("offset") or 0.0
+        if offset > 0:
+            yield self.timeout(offset)
+        queue_port = self.in_ports["in"]
+        tick_at = self.now
+        while True:
+            self.ticks += 1
+            if not self.up:
+                self.ticks_skipped_down += 1
+                self.log("tick_down")
+            else:
+                q = queue_port.queue
+                n = len(q) if q is not None else 0
+                if n:
+                    self.ticks_with_items += 1
+                    self.log("tick", n=n)
+                    overhead = self.sample("overhead") or 0.0
+                    if overhead > 0:
+                        yield self.timeout(overhead)
+                    items = []
+                    for _ in range(n):
+                        items.append((yield self.receive("in")))
+                    if self.param("mode") == "batch":
+                        yield from self._release_batch(items)
+                    else:
+                        for it in items:
+                            self.released += 1
+                            yield self.send("out", it)
+            # Ticks stay on the schedule (cron-like); a long busy tick does not shift the next one.
+            tick_at += max(0.0, float(self.sample("period")))
+            yield self.timeout(max(0.0, tick_at - self.now))
+
+    def _release_batch(self, items):
+        b = self.ctx.new_item(kind=self.param("kind"), created=self.now, priority=min(i.priority for i in items),
+                              size=sum(i.size for i in items))
+        b.children = list(items)
+        for i in items:
+            i.exit(self.now)
+            i.parent = b
+        b.enter(self.full_name, self.now)
+        self.batches += 1
+        self.released += len(items)
+        yield self.send("out", b)
+
+    def _availability(self):
+        while True:
+            yield self.timeout(max(0.0, float(self.sample("uptime"))))
+            self.up = False
+            self.up_monitor.decrement(self.now)
+            self.log("down", level="info")
+            yield self.timeout(max(0.0, float(self.sample("downtime"))))
+            self.up = True
+            self.up_monitor.increment(self.now)
+            self.log("up", level="info")
+
+    def extra_stats(self, now):
+        return {"ticks": self.ticks, "ticks_with_items": self.ticks_with_items,
+                "ticks_skipped_down": self.ticks_skipped_down, "released": self.released, "batches": self.batches,
+                "availability": self.up_monitor.time_weighted_mean(now)}
 
 
 @registry.register

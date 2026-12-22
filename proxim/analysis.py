@@ -50,6 +50,7 @@ _KNOBS = {
     "Server": {"service_time": "scale", "capacity": "increment", "speed": "scale_up"},
     "ProcessorSharingServer": {"rate": "scale_up", "max_users": "increment"},
     "Delay": {"delay": "scale"},
+    "Poller": {"period": "scale", "overhead": "scale"},
     "Queue": {"capacity": "increment"},
     "resource:counted": {"capacity": "increment"},
     "resource:exclusive": {},
@@ -156,6 +157,52 @@ def critical_path(results: Results | dict) -> dict[str, Any]:
     return {name: c["critical_path"] for name, c in r.components.items() if "critical_path" in c}
 
 
+def latency_breakdown(results: Results | dict) -> dict[str, Any]:
+    """Attribute end-to-end latency to stages, per item kind (ANA-1 for latency-bound systems).
+
+    Uses items kept by sinks (`keep_items: true`). For each stage: mean time spent inside it
+    and mean time waiting in front of it (queue, or time carried inside a parent batch item).
+    `share` is the stage's fraction of mean end-to-end latency; stages are sorted by share.
+    """
+    r = _as_results(results)
+    per_kind: dict[str, dict[str, Any]] = {}
+    for c in r.components.values():
+        for it in c.get("items") or []:
+            kind = it["kind"]
+            agg = per_kind.setdefault(kind, {"n": 0, "latency": 0.0, "stages": {}, "order": []})
+            end = it.get("completed_at")
+            if end is None:
+                continue
+            agg["n"] += 1
+            agg["latency"] += end - it["created"]
+            prev_exit = it["created"]
+            for h in it["history"]:
+                st = agg["stages"].setdefault(h["component"], {"wait": 0.0, "in": 0.0, "n": 0})
+                if h["component"] not in agg["order"]:
+                    agg["order"].append(h["component"])
+                enter = h["enter"]
+                exit_ = h["exit"] if h["exit"] is not None else end
+                st["wait"] += max(0.0, enter - prev_exit)
+                st["in"] += max(0.0, exit_ - enter)
+                st["n"] += 1
+                prev_exit = exit_
+    out: dict[str, Any] = {}
+    for kind, agg in per_kind.items():
+        n = agg["n"]
+        if n == 0:
+            continue
+        mean_lat = agg["latency"] / n
+        stages = []
+        for name in agg["order"]:
+            st = agg["stages"][name]
+            mean_wait, mean_in = st["wait"] / n, st["in"] / n
+            stages.append({"stage": name, "mean_wait": mean_wait, "mean_in": mean_in, "visits": st["n"] / n,
+                           "share": ((mean_wait + mean_in) / mean_lat) if mean_lat > 0 else 0.0})
+        stages.sort(key=lambda s: -s["share"])
+        out[kind] = {"items": n, "mean_latency": mean_lat, "stages": stages}
+    return out
+
+
 def _f(v: Any, dim: str | None = None) -> str:
     if v is None:
         return "-"
@@ -182,9 +229,10 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
     bn = bottlenecks(r)
     st = stability(r)
     cp = critical_path(r)
+    lb = latency_breakdown(r)
     if fmt == "json":
         d = r.to_dict(compact=True)
-        d.update({"bottlenecks": bn, "stability": st, "critical_path": cp})
+        d.update({"bottlenecks": bn, "stability": st, "critical_path": cp, "latency_breakdown": lb})
         return json.dumps(d, indent=2, default=str)
     lines = [f"# {title or r.model}", ""]
     lines += ["## Run", "",
@@ -227,6 +275,15 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
         lines += [f"- **{i['severity']}** `{i['component']}` ({i['kind']}): {i['message']}" for i in st] + [""]
     else:
         lines += ["No stability problems detected.", ""]
+    if lb:
+        lines += ["## Latency breakdown", ""]
+        for kind, b in lb.items():
+            lines.append(f"**{kind}** ({b['items']} items, mean latency {_f(b['mean_latency'], 'time')}); "
+                         "wait = queue or time carried inside a batch, in = time inside the stage")
+            lines.append("")
+            lines += [_table(["stage", "share", "mean wait", "mean in"],
+                             [[s["stage"], f"{s['share']:.0%}", _f(s["mean_wait"], "time"), _f(s["mean_in"], "time")]
+                              for s in b["stages"]]), ""]
     if cp:
         lines += ["## Critical path", ""]
         for name, c in cp.items():

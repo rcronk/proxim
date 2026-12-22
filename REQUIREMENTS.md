@@ -294,6 +294,15 @@ proposed spec via DST-3.
 | MCP-5 CLI with identical JSON | Done for run, experiment, sensitivity, optimize, import, propose (`--format json`). |
 | NeXosim backend, GUI | Not started (Later). |
 
+### Additions after modelling a real latency-bound system (2026-12-21, home-projects loop)
+
+| Item | Status |
+|---|---|
+| CMP-7 `Poller` component | Added: periodic release on a fixed tick schedule with per-tick overhead, individual or batch release, and `uptime`/`downtime` availability. Needed for cron jobs, sync timers and polling loops, which dominate latency in low-utilization systems. |
+| ANA-1 latency breakdown | Added: `analysis.latency_breakdown` attributes end-to-end latency per stage (wait vs. time inside) from kept items; `Unbatch` carries the batch's stages into each child. Utilization-based bottleneck ranking says nothing useful when every component is under 1% busy. |
+| Scaling expression parameters | `with_overrides({path: {scale: f}})` now wraps an `{expr: ...}` value, so sensitivity and optimization work on expression-valued service times. |
+| Not yet modelled | Time-of-day arrival profiles (non-homogeneous Poisson sources), calendar-based schedules (`start` offsets stand in), explicit failure/retry paths (zero failed runs in the measured window). |
+
 ## 9. Decision log (2026-12-21)
 
 | Topic | Decision |

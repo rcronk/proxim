@@ -198,3 +198,15 @@ def test_parameter_listing_for_agents():
     assert cap["dimension"] == "count" and cap["value"] == 2
     assert registry.describe("Server")["params"]["capacity"]["dimension"] == "count"
     assert "Server" in [t["type"] for t in registry.list_types()]
+
+
+def test_overrides_can_scale_an_expression_parameter():
+    m = Model("expr-scale")
+    m.add(Source("a", interarrival=1.0, kind="x", count=100))
+    m.add(Server("s", service_time={"expr": "0.5 if random() < 0.5 else 0.5"}))
+    m.add(Sink("z"))
+    m.connect("a", "s"); m.connect("s", "z")
+    m2 = m.with_overrides({"s.service_time": {"scale": 2.0}})
+    r = m2.run(duration=200, seed=1)
+    assert r.components["s"]["service"]["mean"] == pytest.approx(1.0)
+    assert "expr" in m2.to_dict()["components"][1]["params"]["service_time"]

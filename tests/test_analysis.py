@@ -87,3 +87,31 @@ def test_markdown_and_json_reports():
     d = json.loads(js)
     assert d["bottlenecks"][0]["component"] == "slow"
     assert "stability" in d
+
+
+def test_latency_breakdown_attributes_time_to_stages():
+    from proxim.analysis import latency_breakdown
+    from proxim.components.basic import Delay
+    m = Model("lb")
+    m.add(Source("a", interarrival=1.0, kind="req", count=50))
+    m.add(Delay("d", delay=2.0))
+    m.add(Server("s", service_time=3.0))  # saturated: waits build up in front of it
+    m.add(Sink("z", keep_items=True))
+    m.connect("a", "d"); m.connect("d", "s"); m.connect("s", "z")
+    r = m.run(duration=1000, seed=1)
+    lb = latency_breakdown(r)
+    assert "req" in lb
+    rows = {row["stage"]: row for row in lb["req"]["stages"]}
+    assert rows["d"]["mean_in"] == pytest.approx(2.0)
+    assert rows["s"]["mean_in"] == pytest.approx(3.0)
+    assert rows["s"]["mean_wait"] > 10          # queueing in front of the slow server
+    assert rows["s"]["share"] > rows["d"]["share"]
+    assert lb["req"]["stages"][0]["stage"] == "s"  # sorted by share
+    assert lb["req"]["mean_latency"] == pytest.approx(r.items["req"]["latency"]["mean"], rel=1e-6)
+    assert "Latency breakdown" in report(r)
+
+
+def test_latency_breakdown_without_kept_items_is_empty():
+    r = two_stage().run(duration=100, seed=1)
+    from proxim.analysis import latency_breakdown
+    assert latency_breakdown(r) == {}

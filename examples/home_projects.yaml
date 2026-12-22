@@ -1,0 +1,76 @@
+# The home-projects event loop: a phone captures an event in the web app on a
+# cloud droplet; the droplet commits and pushes it; a PC ("the brain") polls
+# every five minutes, runs the apply-inbox job (a code-only fold, or a model
+# call) under an exclusive run lock shared with the scheduled morning briefing,
+# pushes the result; the droplet's five-minute sync timer pulls it; the phone
+# sees it on its next refresh.
+#
+# Run durations come from the brain's own logs (briefings/cost.jsonl and the
+# history of state/apply-status.json, 2026-12-03 .. 2026-12-20, 200 runs):
+#   code-only apply   25% of runs   median 11 s, p90 17 s, max 21 s
+#   model apply       75% of runs   median 30 s, mean 33 s, p90 45 s, max 95 s
+#   morning briefing  daily 07:07   mean 119 s, p90 132 s
+# Event arrivals: ~25 inbox commits/day over the last month (bursty).
+# Network hops and git push/pull costs are estimates (provenance: estimate).
+# Try: proxim run examples/home_projects.yaml --duration "14 d" --warmup "1 d"
+name: home-projects-loop
+description: phone -> droplet web app -> git -> brain 5-min poll -> apply run -> git -> droplet 5-min sync -> phone
+resources:
+  run_lock: {kind: exclusive}          # briefing.sh and apply-inbox.sh share one lock on the brain
+components:
+  - name: phone_capture
+    type: Source
+    params:
+      interarrival: {dist: exponential, mean: 55 min}   # ~25 events/day
+      kind: event
+      attrs: {user: {dist: choice, values: [robert, kari], weights: [0.6, 0.4]}}
+  - name: phone_to_droplet          # HTTPS over LTE/Wi-Fi to the droplet
+    type: Delay
+    params: {delay: {dist: lognormal, mean: 0.6 s, std: 0.3 s}}
+  - name: droplet_commit_push       # web app appends to inbox.md, commits, pushes (1 vCPU)
+    type: Server
+    params: {capacity: 1, service_time: {dist: lognormal, mean: 3 s, std: 1 s}}
+  - name: brain_poll                # HomeProjectsBriefing-Poll: every 5 min, git fetch, run if new events
+    type: Poller
+    params: {period: 5 min, offset: 0 s, overhead: 4 s, mode: batch, kind: run}
+  - name: brain_run                 # apply-inbox.sh under the run lock
+    type: Server
+    params:
+      resource: run_lock
+      service_time: {expr: "triangular(8, 11, 21) if random() < 0.25 else lognormal(33, 12)"}
+  - name: brain_push                # commit + push status and results
+    type: Delay
+    params: {delay: {dist: lognormal, mean: 4 s, std: 1.5 s}}
+  - name: unbatch
+    type: Unbatch
+  - name: droplet_sync              # home-projects-sync.timer: every 5 min, git pull
+    type: Poller
+    params: {period: 305 s, offset: 150 s, overhead: 5 s}   # OnUnitActiveSec=5min restarts after each pull, so it drifts
+  - name: phone_refresh             # the app polls every 4 s while a request is in flight
+    type: Delay
+    params: {delay: {dist: uniform, low: 0 s, high: 4 s}}
+  - name: phone
+    type: Sink
+    params: {keep_items: true, max_items: 20000}
+  # The scheduled morning briefing competes for the same run lock.
+  - name: briefing_schedule
+    type: Source
+    params: {interarrival: 24 h, start: 427 min, first_at_start: true, kind: briefing,
+             work: {dist: normal, mean: 119 s, std: 15 s, min: 80 s}}
+  - name: briefing_run
+    type: Server
+    params: {resource: run_lock}
+  - name: briefing_done
+    type: Sink
+connections:
+  - {from: phone_capture, to: phone_to_droplet}
+  - {from: phone_to_droplet, to: droplet_commit_push}
+  - {from: droplet_commit_push, to: brain_poll}
+  - {from: brain_poll, to: brain_run}
+  - {from: brain_run, to: brain_push}
+  - {from: brain_push, to: unbatch}
+  - {from: unbatch, to: droplet_sync}
+  - {from: droplet_sync, to: phone_refresh}
+  - {from: phone_refresh, to: phone}
+  - {from: briefing_schedule, to: briefing_run}
+  - {from: briefing_run, to: briefing_done}

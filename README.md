@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 174 tests).
+and each is traced to a test (`uv run pytest`, 180 tests).
 
 ## Install
 
@@ -69,6 +69,19 @@ uv run proxim specs list --prefix myrepo/
 
 The full loop as a script: [examples/closed_loop.py](examples/closed_loop.py).
 
+A latency-bound distributed system rather than a throughput-bound one, parameterized
+from a real system's logs: [examples/home_projects.yaml](examples/home_projects.yaml)
+(phone, cloud droplet, polling PC and the timers between them). Its report ends with a
+**latency breakdown** that attributes end-to-end latency to each stage, which is what
+finds the bottleneck when every component is nearly idle:
+
+```bash
+uv run proxim run examples/home_projects.yaml --duration "14 d" --warmup "1 d"
+uv run proxim experiment examples/home_projects.yaml --duration "28 d" --warmup "1 d" \
+    --scenario base --scenario "both_1min:brain_poll.period=60;droplet_sync.period=65" \
+    --metric items.event.latency.mean --metric items.event.latency.p95
+```
+
 ## Concepts
 
 | Term | Meaning |
@@ -94,6 +107,7 @@ The full loop as a script: [examples/closed_loop.py](examples/closed_loop.py).
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
 | Batch / Unbatch | in, out | Collect N items (or a timeout) into one batch item and release them again. |
+| Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off. |
 | FanOut | in, N outs | round_robin, random, weighted, least_loaded, broadcast, by_attr, rules (expressions). |
 | Merge | N ins, out | Forwards several inputs to one output. |
 | Split / Join | in, out | Fork an item into children and reassemble when all return. |

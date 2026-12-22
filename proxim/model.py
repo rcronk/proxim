@@ -453,6 +453,9 @@ class Model:
                     existing = dict(existing)
                     existing["factor"] = existing["factor"] * float(value["scale"])
                     params[param] = existing
+                elif isinstance(existing, dict) and "expr" in existing:
+                    # An expression is scaled by wrapping its source, so it stays an expression.
+                    params[param] = {"expr": f"({existing['expr']}) * {float(value['scale'])!r}"}
                 else:
                     params[param] = {"dist": "scaled", "base": existing, "factor": float(value["scale"])}
             else:

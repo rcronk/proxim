@@ -1,0 +1,78 @@
+"""CMP-7 (Poller): periodic polling release, batch mode, tick overhead and availability."""
+import pytest
+
+from proxim.model import Model
+from proxim.components.basic import Source, Sink, Server, Poller, Unbatch
+
+
+def chain(*comps, keep=True):
+    m = Model("poll")
+    names = []
+    for c in comps:
+        m.add(c)
+        names.append(c.name)
+    m.add(Sink("z", keep_items=keep))
+    names.append("z")
+    for a, b in zip(names, names[1:]):
+        m.connect(a, b)
+    return m
+
+
+def completions(r):
+    return sorted(i["completed_at"] for i in r.components["z"]["items"])
+
+
+def test_poller_releases_everything_at_the_next_tick():
+    # items at t = 1..6, period 5 -> released at 5 (t=1..4 and 5?) and 10
+    m = chain(Source("a", interarrival=1.0, count=6, kind="x"), Poller("p", period=5.0))
+    r = m.run(duration=20, seed=0)
+    # Items created at 1,2,3,4 wait for tick 5; items at 5 and 6 go at tick 10.
+    assert completions(r) == [5, 5, 5, 5, 10, 10]
+    p = r.components["p"]
+    assert p["type"] == "Poller" and p["ticks"] == 4 and p["ticks_with_items"] == 2
+    assert r.items["x"]["latency"]["mean"] == pytest.approx((4 + 3 + 2 + 1 + 5 + 4) / 6)
+
+
+def test_poller_offset_and_overhead_shift_release():
+    m = chain(Source("a", interarrival=1.0, count=2, kind="x"), Poller("p", period=5.0, offset=2.0, overhead=0.5))
+    r = m.run(duration=20, seed=0)
+    # ticks at 2, 7, 12 ...; items at 1 -> 2 + 0.5, at 2 -> arrives at tick time, released next tick 7 + 0.5
+    assert completions(r) == pytest.approx([2.5, 7.5])
+
+
+def test_poller_batch_mode_emits_one_batch_per_busy_tick():
+    m = chain(Source("a", interarrival=1.0, count=7, kind="x"), Poller("p", period=5.0, mode="batch", kind="run"),
+              Server("s", service_time=1.0), Unbatch("u"))
+    r = m.run(duration=30, seed=0)
+    assert r.items["x"]["completed"] == 7
+    assert r.components["p"]["batches"] == 2
+    assert r.components["s"]["in_count"] == 2
+    assert completions(r) == [6, 6, 6, 6, 11, 11, 11]
+
+
+def test_poller_skips_ticks_while_down():
+    # up for 10, down for 10: ticks at 15 are skipped, items wait for the tick at 20
+    m = chain(Source("a", interarrival=1.0, start=11.0, count=1, kind="x"),
+              Poller("p", period=5.0, uptime=10.0, downtime=10.0))
+    r = m.run(duration=40, seed=0)
+    assert completions(r) == [20]
+    p = r.components["p"]
+    assert p["availability"] == pytest.approx(0.5, abs=0.05)
+    assert p["ticks_skipped_down"] >= 1
+
+
+def test_poller_from_yaml_and_validation():
+    m = Model.from_yaml("""
+name: y
+components:
+  - {name: a, type: Source, params: {interarrival: 30 s, kind: ev}}
+  - {name: p, type: Poller, params: {period: 5 min, overhead: 3 s, mode: batch}}
+  - {name: u, type: Unbatch}
+  - {name: z, type: Sink}
+connections: [{from: a, to: p}, {from: p, to: u}, {from: u, to: z}]
+""")
+    assert m.validate() == []
+    r = m.run(duration="1 h", seed=1)
+    assert r.items["ev"]["completed"] > 100
+    assert r.items["ev"]["latency"]["mean"] == pytest.approx(150 + 3, rel=0.1)
+    assert "period" in {p["param"] for p in m.parameters() if p["component"] == "p"}
