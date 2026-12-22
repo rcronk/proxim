@@ -211,9 +211,14 @@ def _md(lines: list[str], width: int = 64) -> str:
     return "|md\n" + "\n".join("  " + l + "  " for l in esc) + "\n|"
 
 
-def to_d2(model: Model, results: Results | dict | None = None, title: str | None = None) -> str:
+def to_d2(model: Model, results: Results | dict | None = None, title: str | None = None, layout: str | None = None,
+          sketch: bool = False) -> str:
+    """D2 text. `layout` (dagre or elk) and `sketch` go into a `vars.d2-config` header so the playground,
+    the native CLI and `render_d2` all honour them."""
+    from .d2render import config_block
     g = _graph(model, results, title)
-    out = ["direction: right", f"title: {_d2s(g.title)} {{near: top-center; shape: text; style.font-size: 20}}"]
+    out = [config_block(layout, sketch).rstrip("\n")] if (layout or sketch) else []
+    out += ["direction: right", f"title: {_d2s(g.title)} {{near: top-center; shape: text; style.font-size: 20}}"]
 
     def path(name: str) -> str:
         return ".".join(_ident(p) for p in name.split("."))

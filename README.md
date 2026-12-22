@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 285 tests).
+and each is traced to a test (`uv run pytest`, 288 tests).
 
 ## Install
 
@@ -394,6 +394,7 @@ uv run proxim diagram examples/ci_pipeline.yaml --duration "24 h" --out ci.svg  
 uv run proxim diagram examples/ci_pipeline.yaml --duration "24 h" --out ci.png     # needs `pip install proxim[png]`
 uv run proxim diagram examples/ci_pipeline.yaml --format dot | dot -Tpdf > ci.pdf  # Graphviz
 uv run proxim diagram examples/ci_pipeline.yaml --duration "24 h" --out ci.mmd        # Mermaid, also .d2 .excalidraw .drawio
+uv run proxim diagram examples/ci_pipeline.yaml --duration "24 h" --render --layout elk --out ci_d2.svg   # drawn by D2
 uv run proxim diagram examples/ci_pipeline.yaml --duration "8 h" --animate --out ci.svg --seconds 30   # SMIL animation, no script
 uv run proxim diagram examples/ci_pipeline.yaml --duration "8 h" --animate --out ci.html
 ```
@@ -408,8 +409,9 @@ interval, opening with the items already in flight at its start, and `--max-even
 the rows embedded (the first N in the window; the command says how much of the run that
 covers). A saved results JSON drives the animation only if it was saved from a run with
 `--log-level trace` (the saved JSON then carries the event log). The MCP tools are `diagram` (svg, dot or a text format, optionally
-written to a file) and `animate` (runs the model with trace logging and writes the page, or
-with `format: svg` the SMIL animation).
+written to a file; with `format: d2`, `render: true`, `layout` and `sketch`) and `animate`
+(runs the model with trace logging and writes the page, or with `format: svg` the SMIL
+animation).
 
 **Text formats for other tools.** The same picture, with the same names, parameter lines,
 utilization colours, bottleneck outline, resources, dotted feedback edges and numbered
@@ -418,7 +420,11 @@ notes, can be written as text that other tools render or edit: `--format mermaid
 `d2` for D2, which does its own layout and can animate the flowing edges; `excalidraw`
 for a hand-drawn-style scene you can open and edit at excalidraw.com; `drawio` for
 diagrams.net, whose edges carry its flow animation. Excalidraw and draw.io take proxim's
-layout positions, so the picture matches the SVG; Mermaid and D2 lay out themselves. Every
+layout positions, so the picture matches the SVG; Mermaid and D2 lay out themselves. For D2,
+`--layout dagre|elk` and `--sketch` are written into the text as its `d2-config` block, and
+`--render` hands the text to a D2 engine you have installed and writes D2's SVG: the `d2`
+binary, the `d2-svg` command from `npm install -g @d2lang/d2`, or that package under a folder
+named by `PROXIM_D2_PACKAGE`. Without one, the error says how to get one. Every
 format carries the title, a legend (item kinds and the utilization colours) and the numbered
 notes; the pipeline's step DAG becomes a line (levels joined by →, parallel steps by ·) and
 the distribution sketches and kind icons become words. Component names that are keywords in

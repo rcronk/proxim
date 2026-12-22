@@ -324,6 +324,9 @@ up; an animation shows the flow and the pile-ups happening.
   wait, sit in service and vanish over a chosen replay length with a progress
   bar; counters and the scrubber stay HTML-only. Reachable from the CLI by
   `--format` or output extension and from MCP `diagram`/`animate(format=)`.
+  The D2 text Should carry its layout engine and sketch choice in D2's own
+  config block, and Should be renderable to D2's SVG through a D2 engine the
+  user has installed (binary or the JavaScript package), from CLI and MCP.
 
 ## 6. Non-functional requirements
 
@@ -604,6 +607,13 @@ docs alone. Everything it reported was fixed and tested:
     the group moves its parts; edges carry flowAnimation on bare models too.
 16. MCP responses add `items_animated`, `seconds`, `warnings`, and `omits` (what a text
     format cannot carry from the SVG).
+
+After seeing D2's own renderings (dagre suits the CI model, ELK the loop), the user asked for
+rendering through the D2 package: `proxim/d2render.py` finds `d2`, `d2-svg` or the
+`@d2lang/d2` package (PROXIM_D2_PACKAGE, cwd, npm global root), pipes the text through it and
+surfaces D2's compile errors; `--render`, `--layout`, `--sketch` on the CLI and `render`,
+`layout`, `sketch` on MCP `diagram`. Tested with a stand-in engine on PATH; the real-engine
+test runs only where one is installed.
 
 ### Software-in-the-loop (2026-12-22, use case stated in full)
 

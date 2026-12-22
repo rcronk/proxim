@@ -362,12 +362,15 @@ class Session:
 
     @_guard
     def diagram(self, model_id: str, result_id: str | None = None, format: str = "svg", title: str | None = None,
-                out: str | None = None) -> dict:
+                out: str | None = None, render: bool = False, layout: str | None = None, sketch: bool = False) -> dict:
         """Draw the model as a layered left-to-right diagram: SVG (default), Graphviz DOT, or a text format another
         tool renders or edits: `mermaid` (flowchart LR, for Markdown/GitHub/Notion), `d2` (D2 does its own layout),
         `excalidraw` (JSON scene with our positions, editable at excalidraw.com) or `drawio` (diagrams.net XML with our
         positions; edges carry flowAnimation). All carry the same names, parameter lines, utilization colours and
-        numbered notes as the SVG (PNG is CLI-only). Shared
+        numbered notes as the SVG (PNG is CLI-only). With format d2, `layout` (dagre or elk) and `sketch` are written
+        into the text, and `render: true` draws it with a D2 engine installed on this machine (the d2 binary, the
+        d2-svg command from `npm install -g @d2lang/d2`, or that package under PROXIM_D2_PACKAGE) and returns D2's
+        SVG; the response names the engine, or the error says how to install one. Shared
         resources are drawn under the graph with dotted links to their holders; a Pipeline shows its step DAG. With a
         result_id the components are colored by utilization, the busiest get a red #1/#2/#3 badge, edges are weighted
         by flow and labelled with queue lengths, and numbered notes carry warnings, stability flags, the busiest
@@ -380,14 +383,25 @@ class Session:
         r = self._results(result_id) if result_id else None
         if format not in ("svg", "dot") + _dx.FORMATS:
             raise ToolError(f"format must be one of svg, dot, {', '.join(_dx.FORMATS)} (use animate for a replay)")
+        if (render or layout or sketch) and format != "d2":
+            raise ToolError("render, layout and sketch apply to format d2 only")
+        res = {"model_id": model_id, "result_id": result_id, "format": format}
         if format == "dot":
             text = _dg.to_dot(m, r)
+        elif format == "d2":
+            text = _dx.to_d2(m, r, title=title, layout=layout, sketch=sketch)
+            if render:
+                from .d2render import render_d2
+                try:
+                    text, engine = render_d2(text, layout=layout, sketch=sketch)
+                except ProximError as e:
+                    raise ToolError(str(e)) from None
+                res.update({"format": "svg", "rendered_by": engine})
         elif format in _dx.FORMATS:
             text = getattr(_dx, "to_" + format)(m, r, title=title)
         else:
             text = _dg.render_svg(m, r, title=title)
-        res = {"model_id": model_id, "result_id": result_id, "format": format}
-        if format in _dx.OMITS:
+        if format in _dx.OMITS and not render:
             res["omits"] = _dx.OMITS[format]
         if out:
             Path(out).write_text(text, encoding="utf-8")

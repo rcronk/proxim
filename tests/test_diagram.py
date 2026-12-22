@@ -1,5 +1,6 @@
 """Diagrams and animation (VIS-1..VIS-6, VIS-8 text exports)."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -477,3 +478,71 @@ def test_vis8_mcp_diagram_text_formats_and_svg_animation(tmp_path):
     with pytest.raises(Exception, match="positive number"):
         s.animate(mid, duration="1 h", format="svg", seconds=0)
     assert s.diagram(mid, format="mermaid")["omits"]
+
+
+# -- VIS-8: rendering the D2 text with an installed D2 engine
+
+
+def test_vis8_d2_config_block_and_source_header():
+    from proxim.d2render import config_block
+    from proxim.errors import ProximError
+    assert config_block() == ""
+    blk = config_block("elk", sketch=True, theme=3)
+    assert blk.startswith("vars: {\n  d2-config: {") and "layout-engine: elk" in blk and "sketch: true" in blk and "theme-id: 3" in blk
+    with pytest.raises(ProximError, match="dagre, elk"):
+        config_block("neato")
+    m = Model.load(EXAMPLES / "packing_line.yaml")
+    text = to_d2(m, layout="elk", sketch=True)
+    assert text.startswith("vars: {") and "layout-engine: elk" in text and text.count("d2-config") == 1
+    assert "direction: right" in text
+
+
+def test_vis8_render_d2_uses_an_engine_on_path(tmp_path, monkeypatch):
+    """A stand-in `d2` on PATH shows the pipe: config header + source in, SVG out, errors surfaced."""
+    from proxim import d2render
+    from proxim.errors import ProximError
+    fake = tmp_path / "d2"
+    fake.write_text("#!/bin/sh\nt=$(cat)\ncase \"$t\" in *BOOM*) echo 'err: boom at 1:1' >&2; exit 1;; esac\n"
+                    "printf '<svg xmlns=\"http://www.w3.org/2000/svg\"><!--%s--></svg>' \"$t\"\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    assert d2render.find_renderer()[0] == "d2"
+    svg, engine = d2render.render_d2("a -> b\n", layout="elk", sketch=True)
+    assert engine == "d2" and svg.startswith("<svg") and "layout-engine: elk" in svg and "a -> b" in svg
+    svg2, _ = d2render.render_d2("vars: {\n  d2-config: {\n    layout-engine: dagre\n  }\n}\ndirection: right\na -> b\n", layout="elk")
+    assert svg2.count("d2-config") == 1 and "elk" not in svg2, "a source that already carries its config is not re-headed"
+    with pytest.raises(ProximError, match="boom at 1:1"):
+        d2render.render_d2("BOOM -> b\n")
+    # the CLI and the MCP tool go through the same pipe
+    m = str(EXAMPLES / "packing_line.yaml")
+    out = tmp_path / "r.svg"
+    assert main(["diagram", m, "--render", "--layout", "elk", "--out", str(out)]) == 0
+    assert out.read_text().startswith("<svg") and "pack" in out.read_text()
+    assert main(["diagram", m, "--render", "--format", "mermaid"]) != 0
+    s = Session(store_path=tmp_path / "s.sqlite", limits=Limits(max_duration=1e6, max_replications=10))
+    mid = s.import_model_file(m)["model_id"]
+    res = s.diagram(mid, format="d2", render=True, layout="elk")
+    assert res["format"] == "svg" and res["rendered_by"] == "d2" and res["content"].startswith("<svg") and "omits" not in res
+    with pytest.raises(Exception, match="format d2 only"):
+        s.diagram(mid, format="svg", render=True)
+
+
+def test_vis8_render_d2_says_how_to_install_when_nothing_is_found(tmp_path, monkeypatch, capsys):
+    from proxim import d2render
+    monkeypatch.setenv("PATH", str(tmp_path))           # no d2, d2-svg, node or npm
+    monkeypatch.delenv("PROXIM_D2_PACKAGE", raising=False)
+    assert d2render.find_renderer() is None
+    assert main(["diagram", str(EXAMPLES / "packing_line.yaml"), "--render", "--out", str(tmp_path / "x.svg")]) != 0
+    assert "npm install -g @d2lang/d2" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(__import__("proxim.d2render", fromlist=["find_renderer"]).find_renderer() is None,
+                    reason="no D2 engine installed")
+def test_vis8_render_d2_with_the_real_engine(tmp_path):
+    import xml.etree.ElementTree as ET
+    m = Model.load(EXAMPLES / "ci_pipeline.yaml")
+    r = m.run(duration="2 h", seed=1)
+    from proxim.d2render import render_d2
+    svg, engine = render_d2(to_d2(m, r, layout="elk"))
+    root = ET.fromstring(svg)
+    assert root.tag.endswith("svg") and "runners" in svg and "#c0392b" in svg

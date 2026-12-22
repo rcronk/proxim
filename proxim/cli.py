@@ -136,6 +136,12 @@ def cmd_diagram(a) -> int:
     fmt = EXT_FORMATS.get(a.format, a.format) if a.format else None
     if fmt and ext_fmt and ext_fmt in DIAGRAM_FORMATS and ext_fmt != fmt:
         print(f"note: writing {fmt} into a .{ext} file (--format wins over the extension)", file=sys.stderr)
+    if a.render:
+        if fmt not in (None, "d2", "svg"):
+            raise ProximError("--render draws the D2 export with a D2 engine and writes SVG: use --format d2 and a .svg output")
+        fmt = "d2"
+    if a.layout and not (a.render or fmt == "d2"):
+        print("note: --layout and --sketch only apply to the d2 format", file=sys.stderr)
     fmt = fmt or ext_fmt or ("html" if a.animate else "svg")
     if fmt not in DIAGRAM_FORMATS:
         raise ProximError(f"cannot write {fmt!r}: formats are {', '.join(DIAGRAM_FORMATS)} "
@@ -202,6 +208,13 @@ def cmd_diagram(a) -> int:
                   f"{format_quantity(stats['t0'], 'time')} to {format_quantity(stats['t1'], 'time')})", file=sys.stderr)
     elif fmt == "dot":
         text = diagram.to_dot(m, r)
+    elif fmt == "d2":
+        text = diagram_export.to_d2(m, r, title=a.title, layout=a.layout, sketch=a.sketch)
+        if a.render:
+            from .d2render import render_d2
+            text, engine = render_d2(text, layout=a.layout, sketch=a.sketch)
+            print(f"rendered with {engine}", file=sys.stderr)
+            fmt = "svg"
     elif fmt in diagram_export.FORMATS:
         text = getattr(diagram_export, "to_" + fmt)(m, r, title=a.title)
     elif fmt == "png":
@@ -633,6 +646,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--animate", action="store_true",
                    help="replay the run's event log: an HTML page (default, interactive) or, with a .svg output, an SVG animated by SMIL with no script")
     p.add_argument("--seconds", default=None, help="length of the SMIL SVG replay in real seconds (default 30; units allowed)")
+    p.add_argument("--render", action="store_true",
+                   help="with the d2 format: draw it with a D2 engine you have installed (d2, d2-svg or the @d2lang/d2 package) and write SVG")
+    p.add_argument("--layout", choices=["dagre", "elk"], default=None, help="D2 layout engine (written into the D2 text)")
+    p.add_argument("--sketch", action="store_true", help="D2 hand-drawn style (written into the D2 text)")
     p.add_argument("--window", default=None, metavar="START:END", help="animate only this simulated interval, e.g. '1 h:3 h'")
     p.add_argument("--max-events", type=int, default=40_000, help="event rows embedded in the animation (the first N in the window)")
     p.add_argument("--width", type=int, default=2000, help="PNG width in pixels")
