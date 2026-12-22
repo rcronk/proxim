@@ -486,3 +486,72 @@ def test_imp3_blktrace_never_crashes_on_spliced_traces():
     assert run.durations("8,0/read")
     with pytest.raises(ImportError_, match="stacked"):
         import_blktrace(_blk((0.0, "Q", "W", "64 + 8 [a]"), (0.004, "C", "W", "64 [0]"), dev="9,0"))   # md: Q and C only
+
+
+def test_imp3_blktrace_process_filter_isolates_a_workload(tmp_path, capsys):
+    """Seen on a real capture: a QD1 fio run shared the disk with journal and writeback bursts, which put 266
+    requests in the device at once and long writes in the latency tail. `processes` keeps one workload's requests."""
+    from proxim.importers import import_blktrace
+    from proxim.cli import main
+    from proxim.mcp_server import Session
+    rows = []
+    for i in range(20):                                   # fio: one read at a time, 1 ms apart
+        t = i * 0.001
+        rows += [(t, "Q", "R", f"{1000 + 8 * i} + 8 [fio]"), (t + 0.00001, "D", "R", f"{1000 + 8 * i} + 8 [fio]"),
+                 (t + 0.0002, "C", "R", f"{1000 + 8 * i} + 8 [0]")]
+    for j in range(6):                                    # a writeback burst: six long writes at once, issued by a kworker
+        rows += [(0.0051 + j * 1e-6, "Q", "W", f"{900000 + 512 * j} + 512 [jbd2/sdd-8]"),
+                 (0.0052 + j * 1e-6, "D", "W", f"{900000 + 512 * j} + 512 [kworker/3:1H]"),
+                 (0.0152 + j * 1e-6, "C", "W", f"{900000 + 512 * j} + 512 [0]")]
+    text = _blk(*sorted(rows))
+    everything = import_blktrace(text)
+    assert everything.extras["8,0"]["queue_depth"] >= 6 and len(everything.durations("8,0/write")) == 6
+    assert everything.metadata["processes_seen"] == {"fio": 20, "jbd2/sdd-8": 6}       # by who queued the request
+    run = import_blktrace(text, processes=["fio"])
+    assert set(run.components()) == {"8,0/read", "8,0/arrivals"}
+    e = run.extras["8,0/read"]
+    assert e["queue_depth"] == 1 and e["device_peak_in_flight"] >= 6 and e["total_ios"] == 20
+    assert len(run.durations("8,0/arrivals")) == 19
+    assert run.metadata["processes"] == ["fio"] and run.metadata["requests_of_other_processes"] == 6
+    assert len(import_blktrace(text, processes=["jbd2/*"]).durations("8,0/write")) == 6   # shell-style patterns
+    with pytest.raises(ImportError_, match="fio, jbd2/sdd-8"):
+        import_blktrace(text, processes=["dd"])                                         # names what is there
+    trace = tmp_path / "t.txt"
+    trace.write_text(text)
+    assert main(["import", "blktrace", str(trace), "--process", "fio", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["summary"]["8,0/read"]["queue_depth"] == 1
+    assert main(["import", "fio", str(FIX / "fio.json"), "--process", "fio"]) == 2
+    capsys.readouterr()
+    s = Session(store_path=tmp_path / "s.sqlite")
+    m = s.import_measurements("blktrace", str(trace), options={"processes": ["fio"]})
+    assert m["components"] == ["8,0/read", "8,0/arrivals"]
+
+
+def test_imp3_blktrace_reads_a_capture_from_a_real_device():
+    """tests/fixtures/blkparse_real.txt: the first 400 requests of a 2026-12-22 capture of a WSL2 virtual disk
+    (kernel 6.18, blktrace 2.0.0) under `fio --rw=randrw --rwmixread=70 --bs=4k --iodepth=8 --direct=1`, other
+    processes' lines removed. On the whole capture the importer's request counts equalled fio's own to the request
+    (134,669 reads, 57,599 writes) and the kept requests peaked at fio's queue depth of 8."""
+    from proxim.importers import import_blktrace
+    run = import_blktrace(FIX / "blkparse_real.txt", processes=["fio"])
+    assert set(run.components()) == {"sdd", "sdd/read", "sdd/write", "sdd/arrivals"}
+    assert len(run.durations("sdd")) == 400 and run.extras["sdd"]["queue_depth"] == 8
+    assert 0.6 < run.extras["sdd"]["read_fraction"] < 0.8
+    assert 60e-6 < np.median(run.durations("sdd/read")) < 300e-6 and max(run.waits("sdd")) < 1e-3
+    md = run.metadata
+    assert md["completions_without_dispatch"] == 0 and md["dispatched_never_completed"] == 0 and md["lines_skipped"] == 0
+    assert md["processes_seen"] == {"fio": 400} and md["devices"] == {"8,48": "sdd"}
+
+
+def test_val1_block_layer_wait_is_negligible_beside_the_service_time():
+    """On the real capture the queue-to-issue time was a steady 2.5 us in front of a 150 us read; a model with no
+    queueing says 0, and that is not a 100% miss."""
+    from proxim.validation import compare_to_measurements
+    run = MeasurementRun(source="test")
+    for i in range(50):
+        run.add("disk", duration=150e-6, wait=2.5e-6)
+    results = {"model": "m", "components": {"disk": {"type": "Server", "service": {"mean": 152e-6, "count": 50},
+                                                     "wait": {"mean": 0.0, "count": 50}}}}
+    cmp = compare_to_measurements(results, run, {"components.disk.wait.mean": ("disk", "wait", "mean"),
+                                                 "components.disk.service.mean": ("disk", "duration", "mean")})
+    assert cmp["metrics"]["components.disk.wait.mean"]["negligible"] is True and cmp["score"] < 0.02

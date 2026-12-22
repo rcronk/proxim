@@ -658,7 +658,8 @@ class Session:
         arrival row's gap feeds a Source spec), size and attributes; options {columns: {component: ..., duration: ...}}
         renames columns. blktrace takes the text `blkparse` prints (not the binary trace): per device and direction
         the time in the device (D to C) as duration, the queue time (Q to D) as wait, and the arrival gaps; options
-        {devices: {"8,0": "sda"}} names devices. describe_measurements shows the result."""
+        {devices: {"8,0": "sda"}, processes: ["fio"]} names devices and keeps only the requests those processes
+        queued (other programs, journal and writeback share a real disk; metadata.processes_seen lists them). describe_measurements shows the result."""
         options = options or {}
         if kind == "csv":
             run = import_csv(source, **options)
@@ -672,9 +673,10 @@ class Session:
         elif kind == "fio":
             run = import_fio(source)
         elif kind == "blktrace":
-            unknown = sorted(set(options) - {"devices"})
+            unknown = sorted(set(options) - {"devices", "processes"})
             if unknown:
-                raise ToolError(f"blktrace takes one option, devices ({{\"8,0\": \"sda\"}}); not {', '.join(unknown)}")
+                raise ToolError(f"blktrace takes the options devices ({{\"8,0\": \"sda\"}}) and processes "
+                                f"([\"fio\"]); not {', '.join(unknown)}")
             run = import_blktrace(source, **options)
         elif kind == "iperf3":
             run = import_iperf3(source)

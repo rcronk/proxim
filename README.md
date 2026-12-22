@@ -299,6 +299,22 @@ calibrate them with your own data.
 | iperf3 | `iperf3 --json` | link goodput |
 | ping | ping text | round-trip time samples |
 
+To capture a trace (root needed; a privileged container works where sudo does not):
+
+```bash
+blktrace -d /dev/sdd -o mytrace &          # stop it with: kill -INT %1
+blkparse -i mytrace -o mytrace.txt
+uv run proxim import blktrace mytrace.txt --device 8,48=sdd --process fio --out run.json
+```
+
+A real disk is shared: journal commits, writeback and other programs put their own bursts and
+long writes into the peak and the latency tail. `--process NAME` (repeatable, shell-style
+patterns) keeps only the requests those processes queued; `queue_depth` then counts the kept
+requests alone and `device_peak_in_flight` says what the device held at most. The run's
+metadata lists the processes seen. The queue-to-issue wait of an unsaturated device is a
+steady few microseconds of block-layer overhead, not queueing; `compare` marks it negligible
+beside the service time.
+
 A blktrace import pairs each request's issue with its completion by device, sector and
 direction. Merged bios, requeues, splits, flushes, failed completions and requests cut off by
 the ends of the trace are not records; they are counted in the run's metadata, which

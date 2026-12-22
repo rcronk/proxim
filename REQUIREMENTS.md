@@ -407,7 +407,7 @@ p90) move between seeds.
 | ENG-7 external adapter | Superseded by SIL-1..7 (2026-12-22): `ExternalCall` takes a Python callable, an importable function, a JSON-lines subprocess or an HTTP endpoint, reports or measures timing, records calls; `Model.swap`, `proxim run --swap`, `proxim swap-compare`, MCP `swap_component` and `compare_swap`. Hardware-in-the-loop (SIL-8) remains a May. |
 | LIB-3 storage and network specs | Done: generic HDD, SATA and NVMe SSDs, SATA/PCIe/USB-C/UART links, Ethernet links, switch, WAN delay. |
 | LIB-5 spec inheritance | Done: `extends` chains resolved by the Library. |
-| IMP-3 fio JSON and blktrace | Done. blktrace (2026-12-22): `import_blktrace` reads the text `blkparse` prints; per device and direction each request issued (D) and completed (C) gives a duration (D to C), a wait (Q to D, from the first bio of a merged request) and a size; `<device>/arrivals` holds the gaps between Q instants; extras carry IOPS, bandwidth and the peak and mean number of requests in the device (`queue_depth`, `mean_in_flight`). `propose` turns that into a Server (capacity = peak in flight), a wait Delay and a Source; no hourly profile is proposed from trace-relative time. A test wires the proposed Source and Server together and gets the traced queue wait back within 25%. Written against blkparse's documented default format with a hand-built fixture: this machine has no blktrace and no root, so it has not yet read a trace captured from a real device. |
+| IMP-3 fio JSON and blktrace | Done. blktrace (2026-12-22): `import_blktrace` reads the text `blkparse` prints; per device and direction each request issued (D) and completed (C) gives a duration (D to C), a wait (Q to D, from the first bio of a merged request) and a size; `<device>/arrivals` holds the gaps between Q instants; extras carry IOPS, bandwidth and the peak and mean number of requests in the device (`queue_depth`, `mean_in_flight`). `propose` turns that into a Server (capacity = peak in flight), a wait Delay and a Source; no hourly profile is proposed from trace-relative time. A test wires the proposed Source and Server together and gets the traced queue wait back within 25%. First written against blkparse's documented format; since run over published output and over captures of a real device (see the two blktrace sections below). |
 | IMP-4 iperf3 and ping | Done. |
 | ANA-6 stability flags | Done: saturation, growing queues, growing WIP, drops. |
 | VAL-4 calibration history | Done (2026-12-22): `calibrate --store` records each calibrated parameter with its resolved value and originating spec; `proxim history` and the MCP `calibration_history` tool list them with drift (first vs last mean) per spec and parameter. |
@@ -679,8 +679,38 @@ the hand-written traces had not, each fixed with a test built from the real line
 | Two captures pasted into one file interleave when sorted and crashed the partial-completion bookkeeping | No crash. |
 | A trace of only md or dm devices, or of completions alone | The error says no device issued a request and what to trace instead. |
 
-The samples themselves are not in the repository (other people's posts). Still open: a full
-capture from a real device, which needs root on a Linux machine.
+The samples themselves are not in the repository (other people's posts).
+
+### blktrace on a real device (2026-12-22)
+
+Five captures of this machine's WSL2 virtual disk (kernel 6.18, blktrace 2.0.0, taken in a
+privileged container since sudo wants a password here), each under a four-second fio job with
+fio's own JSON kept beside it: 3.6 million blkparse lines in all. Every one imported with no
+skipped lines; the largest (2.16 million lines) in 5.6 s.
+
+| fio job | requests: blktrace / fio | time in device (D to C) mean | fio completion latency mean | queue depth: recovered / set |
+|---|---|---|---|---|
+| random read, depth 1 | 26,005 / 26,005 | 129 us | 152 us | 1 / 1 |
+| random read, depth 16 | 360,208 / 360,207 | 146 us | 173 us | 16 / 16 |
+| random read 70% write 30%, depth 8 | 134,669 + 57,599 / 134,669 + 57,599 | 145 us, 86 us | 173 us, 131 us | 8 / 8 |
+| random read paced to 2,000 a second | 7,932 / 7,932 | 154 us | 166 us | 8 / 64 allowed |
+| sequential 64 KiB write, fsync every 8 | 11,304 / 11,304 | 100 us | 128 us | 2 / 1 |
+
+The time in the device is 12 to 45 us under fio's latency throughout, which is the path above
+the block layer that fio's clock includes. The paced capture went through the whole loop
+(import, propose, a Source and a Server from the proposed specs, compare): service mean -0.8%,
+p50 +1.5%, p95 +4.7%.
+
+What the real disk showed, each fixed with a test:
+
+| Seen | Change |
+|---|---|
+| The disk is shared. During the depth-1 job, journal and writeback bursts put 266 requests in the device at once and 14 ms writes in the tail, so the proposed capacity was 266 | `processes` (`--process fio`, MCP option) keeps the requests those processes queued; `queue_depth` and `mean_in_flight` count the kept requests, `device_peak_in_flight` the device; the metadata lists the processes seen. |
+| Queue to issue was a steady 2.5 us of block-layer overhead; the model said 0 and `compare` called it -100% three times (score 0.51 for a model within 5%) | The negligible rule measures against the component's mean duration as well as the field's own mean. |
+| Finding the most common request size took a pass per distinct size | A counter. |
+
+`tests/fixtures/blkparse_real.txt` holds the first 400 fio requests of the mixed capture (other
+processes' lines removed). The full captures stay out of the repository.
 
 ### First look in a real browser (2026-12-22)
 

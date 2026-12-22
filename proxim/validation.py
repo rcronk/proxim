@@ -147,13 +147,16 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
         if predicted is not None and measured is not None:
             entry["error"] = predicted - measured
             entry["relative_error"] = (predicted - measured) / measured if measured else None
-            scale = _measured_value(summary, comp, field, "mean")[0] if field in ("duration", "wait") else None
+            # the yardstick is the component's own mean of that field, or its mean duration when that is larger:
+            # a 2.5 us block-layer wait in front of a 150 us service is nothing, whatever its own mean is
+            scale = max((abs(v) for v in (_measured_value(summary, comp, f, "mean")[0] for f in ("duration", "wait")
+                                          if field in ("duration", "wait")) if v), default=None)
             if (entry["relative_error"] is not None and scale and abs(measured) < NEGLIGIBLE * abs(scale)
                     and abs(predicted - measured) < NEGLIGIBLE * abs(scale)):
                 # both sides are next to nothing beside the component's own mean: 0 against 2 us is not "-100%"
                 entry["negligible"] = True
                 warnings.append(f"{path}: measured {stat} and prediction are both under {NEGLIGIBLE:.0%} of the measured "
-                                f"mean {field}; its relative error is left out of the score")
+                                f"mean duration or wait of {comp!r}; its relative error is left out of the score")
             elif entry["relative_error"] is not None:
                 rel_errors.append(abs(entry["relative_error"]))
             if n_sim is not None and n_sim < MIN_SIMULATED_SAMPLES:

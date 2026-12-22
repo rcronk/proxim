@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -98,7 +100,11 @@ def _blk_text(src: Any) -> str:
     return str(src)
 
 
-def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> MeasurementRun:
+_BLK_PROC_RE = re.compile(r"\[(.*)\]")
+
+
+def import_blktrace(src: Any, devices: dict[str, str] | None = None,
+                    processes: list[str] | None = None) -> MeasurementRun:
     """Import the text that `blkparse` prints for a blktrace capture (a path, or the text itself).
 
     Per device and direction (`sda/read`, `sda/write`, `sda/discard`) each request that was issued (D) and
@@ -119,6 +125,13 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
     and non-event lines ahead of the summary (`lines_skipped`). A stacked device that never issues to hardware
     (device-mapper, md: it shows Q and C only) is listed in `devices_without_dispatch` and left out; the same
     I/O appears on the device below it. Remap notes (A) are ignored.
+
+    A traced disk is rarely idle apart from the workload of interest: journal commits, writeback and other
+    programs share it, and their bursts and long writes end up in the peak and in the latency tail. `processes`
+    (names or shell-style patterns, ["fio"], ["postgres*"]) keeps only the requests those processes queued (or
+    issued, when the trace has no Q for one); `queue_depth` and `mean_in_flight` then count the kept requests
+    alone, and `device_peak_in_flight` still says how many the device held at most, whoever sent them. The
+    metadata lists the processes seen (`processes_seen`, by number of requests) to choose from.
 
     Devices are named by `devices` ({"8,0": "sda"}), else by the trace's summary block when it covers one
     device, else by their major,minor number. Times are seconds since the start of the trace.
@@ -165,6 +178,17 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
     split_q: dict[Key, float | None] = {}      # the remainder of a split bio -> the original's Q time
     stats = {d: {"first": None, "last": 0.0, "in_flight": 0, "peak": 0, "area": 0.0, "since": 0.0,
                  "arrivals": [], "issues": [], "orphans": 0, "recs": []} for d in devs}
+    kept = {d: {"in_flight": 0, "peak": 0, "area": 0.0, "since": 0.0} for d in devs}   # the kept requests only
+    proc_at_q: dict[tuple[str, float], str] = {}   # who queued the bio queued at this instant
+    seen: Counter = Counter()
+    others = 0
+
+    def wanted(proc: str) -> bool:
+        return processes is None or any(fnmatchcase(proc, p) for p in processes)
+
+    def proc_of(rest: str) -> str:
+        m = _BLK_PROC_RE.search(rest)
+        return m.group(1) if m else "?"
     flush_seen = {"Q": 0, "D": 0, "C": 0}
     merges = requeues = splits = errors = passthrough = 0
 
@@ -200,7 +224,7 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
         if act not in ("Q", "G", "I", "D", "C", "M", "F", "R"):   # remap notes, sleeps, bounces
             continue
         if st["first"] is None:
-            st["first"] = st["since"] = t
+            st["first"] = st["since"] = kept[dev]["since"] = t
         st["last"] = t
         key = (dev, sector, direction)
         if act == "Q":
@@ -209,7 +233,9 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
                 queued.setdefault(key, []).append(t if orig is None else orig)
             else:
                 queued.setdefault(key, []).append(t)
-                st["arrivals"].append(t)
+                proc_at_q[(dev, t)] = proc_of(rest)
+                if wanted(proc_at_q[(dev, t)]):
+                    st["arrivals"].append(t)
         elif act == "M":                   # this bio joined the back of an existing request
             merges += 1
             if queued.get(key):
@@ -224,14 +250,20 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
                 queued.setdefault(key, []).append(first)
         elif act == "D":
             q_time = queued[key].pop(0) if queued.get(key) else split_q.pop(key, None)
-            issued.setdefault(key, []).append([t, q_time, blocks, 0, False])
-            st["issues"].append(t)
+            proc = proc_at_q.get((dev, q_time)) if q_time is not None else None
+            keep = wanted(proc if proc is not None else proc_of(rest))
+            issued.setdefault(key, []).append([t, q_time, blocks, 0, False, keep, proc if proc is not None else proc_of(rest)])
+            st["issues"].append((t, keep))
             held(st, t, +1)
+            if keep:
+                held(kept[dev], t, +1)
         elif act == "R":                   # requeued: the device gave it back; it will be issued again
             if issued.get(key):
                 requeues += 1
                 e = issued[key].pop()
                 held(st, t, -1)
+                if e[5]:
+                    held(kept[dev], t, -1)
                 if e[1] is not None:
                     queued.setdefault(key, []).insert(0, e[1])
         elif act == "C":
@@ -252,6 +284,11 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
                 continue
             issued[home].remove(e)
             held(st, t, -1)
+            seen[e[6]] += 1
+            if not e[5]:
+                others += 1
+                continue
+            held(kept[dev], t, -1)
             if e[4]:
                 errors += 1
                 continue
@@ -259,6 +296,9 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
             wait = round(d_time - q_time, 9) if q_time is not None and q_time <= d_time else None
             st["recs"].append((direction, d_time, t, wait, float(e[2] * SECTOR_BYTES)))
     active = [d for d in devs if stats[d]["recs"]]
+    if not active and processes is not None and seen:
+        raise ImportError_(f"blktrace: no completed request was queued by a process matching {', '.join(processes)}; "
+                           f"the trace has {', '.join(n for n, _ in seen.most_common(12))}")
     if not active and events and not any(stats[d]["issues"] for d in devs) and any(e[2] == "C" for e in events):
         raise ImportError_(f"blktrace: no device in the trace ({', '.join(devs)}) issued a request (D), though requests "
                            f"completed. A stacked device (md, device-mapper) queues and completes but never issues to "
@@ -272,18 +312,26 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
         "merges": merges, "requeues": requeues, "splits": splits, "flushes": max(flush_seen.values()), "passthrough": passthrough, "errors": errors,
         "completions_without_dispatch": sum(stats[d]["orphans"] for d in devs if d not in stacked),
         "dispatched_never_completed": sum(len(v) for v in issued.values()),
-        "devices_without_dispatch": stacked,
+        "devices_without_dispatch": stacked, "processes_seen": dict(seen.most_common(12)),
         "span": round(max(stats[d]["last"] for d in active) - min(stats[d]["first"] for d in active), 9)})
 
-    def facts(st: dict, recs: list) -> dict[str, Any]:
+    if processes is not None:
+        run.metadata["processes"] = list(processes)
+        run.metadata["requests_of_other_processes"] = others
+
+    def facts(dev: str, recs: list) -> dict[str, Any]:
+        st, own = stats[dev], kept[dev]
         span = st["last"] - st["first"]
-        area = st["area"] + st["in_flight"] * (st["last"] - st["since"])
+        area = own["area"] + own["in_flight"] * (st["last"] - own["since"])
         sizes = [r[4] for r in recs]
         total = sum(sizes)
-        return {"iops": len(recs) / span if span > 0 else 0.0, "bandwidth": total / span if span > 0 else 0.0,
-                "queue_depth": int(st["peak"]), "mean_in_flight": area / span if span > 0 else 0.0,
-                "total_ios": len(recs), "block_size": int(max(set(sizes), key=sizes.count)),
-                "mean_request_bytes": total / len(recs)}
+        out = {"iops": len(recs) / span if span > 0 else 0.0, "bandwidth": total / span if span > 0 else 0.0,
+               "queue_depth": int(own["peak"]), "mean_in_flight": area / span if span > 0 else 0.0,
+               "total_ios": len(recs), "block_size": int(Counter(sizes).most_common(1)[0][0]),
+               "mean_request_bytes": total / len(recs)}
+        if processes is not None:
+            out["device_peak_in_flight"] = int(st["peak"])
+        return out
 
     for dev in active:
         st, name = stats[dev], names[dev]
@@ -293,7 +341,7 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
                     size=size, kind="io")
         for direction in directions:
             mine = [r for r in st["recs"] if r[0] == direction]
-            run.set_extra(f"{name}/{direction}", **facts(st, mine))
+            run.set_extra(f"{name}/{direction}", **facts(dev, mine))
             if len(directions) > 1:
                 run.set_extra(f"{name}/{direction}", device_component=name,
                               shares_device_with=[f"{name}/{d}" for d in directions if d != direction])
@@ -302,8 +350,8 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
                 run.add(name, duration=round(c_time - d_time, 9), start=d_time, end=c_time, wait=wait, size=size,
                         kind="io", attrs={"direction": direction})
             reads = sum(1 for r in st["recs"] if r[0] == "read")
-            run.set_extra(name, **facts(st, st["recs"]), read_fraction=reads / len(st["recs"]), directions=directions)
-        instants = st["arrivals"] or st["issues"]
+            run.set_extra(name, **facts(dev, st["recs"]), read_fraction=reads / len(st["recs"]), directions=directions)
+        instants = st["arrivals"] or [t for t, keep in st["issues"] if keep]
         comp = f"{name}/arrivals"
         for a, b in zip(instants, instants[1:]):
             run.add(comp, duration=round(b - a, 9), start=a, end=b, kind="arrival")

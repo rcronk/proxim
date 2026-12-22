@@ -418,13 +418,13 @@ IMPORTERS = {"csv": import_csv, "github_actions": import_github_actions, "gitlab
 
 
 def cmd_import(a) -> int:
-    if a.device and a.kind != "blktrace":
-        raise ProximError("--device names a block device in a blktrace import; it does not apply to " + a.kind)
+    if (a.device or a.process) and a.kind != "blktrace":
+        raise ProximError("--device and --process belong to a blktrace import; they do not apply to " + a.kind)
     if a.kind == "blktrace":
         bad = [d for d in a.device or [] if "=" not in d]
         if bad:
             raise ProximError(f"--device {bad[0]!r} must look like MAJ,MIN=NAME (for example 8,0=sda)")
-        run = import_blktrace(a.source, devices=dict(d.split("=", 1) for d in a.device or []))
+        run = import_blktrace(a.source, devices=dict(d.split("=", 1) for d in a.device or []), processes=a.process)
     else:
         run = IMPORTERS[a.kind](a.source)
     if a.out:
@@ -829,6 +829,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default=None, help="save the measurement run JSON here")
     p.add_argument("--device", action="append", metavar="MAJ,MIN=NAME",
                    help="blktrace only: name a device of the trace (8,0=sda); repeatable")
+    p.add_argument("--process", action="append", metavar="NAME",
+                   help="blktrace only: keep the requests queued by this process (shell-style pattern, e.g. fio or "
+                        "'postgres*'); repeatable. Without it every process on the disk is in the numbers")
     p.add_argument("--format", choices=["yaml", "json"], default="yaml")
     p.set_defaults(fn=cmd_import)
 
