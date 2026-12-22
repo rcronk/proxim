@@ -361,6 +361,27 @@ did: throughput saturates near 27k IOPS at depth 8 to 16 and falls to 22.5k by d
 | Calibrate-then-predict as a script | `examples/disk_queue_depth.py`: capacity from depths 4 to 16, slowdown from depth 32, held-out depths 2, 64, 128. |
 | MCP lagged the CLI | `calibrate` takes `metric_map` and records history; `run_experiment` returns paired `comparisons`; `analyze_bottlenecks` includes the latency breakdown. |
 
+### Changes from the second agent-driven run (2026-12-22, CI model through the CLI)
+
+The second fresh agent reached the same CI conclusion (the 5-minute deploy timer is the lever,
+runners are not) and reported 13 friction points; each is fixed with a test in
+`tests/test_agent_round2.py`.
+
+| Finding | Change |
+|---|---|
+| The shipped CI example failed `proxim compare` because `droplet_build` did not match the measured `droplet-build` | Names are matched after normalization (case, hyphen/underscore/space); a measured `job/step` matches a Pipeline step; the no-match error lists both sides' names. |
+| `--map ...:service:...` silently matched nothing | `service` is accepted as `duration`; any other field is an error naming the two valid ones. |
+| Pipeline steps carry half the latency but could not be overridden | `<pipeline>.steps.<step>.duration|failure` works in overrides, scenarios, `--space` and as sensitivity knobs; `with_overrides` deep-copies (steps were shared with the live model). |
+| A 6-hour run of a 7-a-day source printed empty tables with no warning | Reports open with warnings for silent Sources, kinds that never completed and kinds under 30 completions; empty critical paths are dropped. |
+| `code_push` latency mixed five sinks | The Items table adds `kind @ sink` rows with the metric path (`components.<sink>.latency_by_kind.<kind>`). |
+| No way to list metric paths from the CLI | `proxim metrics MODEL` or `RUN.json`, with values and units. |
+| Bare numbers in experiment, sensitivity, compare and calibrate tables | Every table formats a metric by its dimension (`analysis.metric_dimension`). |
+| Sensitivity listed seven `-0` rows and a wide-CI knob as significant | Zero-effect knobs are summarized in one line; a CI wider than twice the effect is flagged. |
+| Calibrate replaced a distribution with a constant and reported a worse score as "best" | Before/after scores with a no-improvement warning; `--space path=scale:lo:hi` keeps a distribution's shape. |
+| `proxim specs` could not see a model's `library:` directories | `--library DIR` and `--model MODEL.yaml`; the error mentions PROXIM_LIBRARY. |
+| No command summarized a measurement run file | `proxim measurements RUN.json`. |
+| "0.00872 ns" float noise | Times under 1 ns print as 0 s. |
+
 ### Recalibrating the loop model (2026-12-22, later)
 
 | Finding | Change |

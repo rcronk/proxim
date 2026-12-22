@@ -1,6 +1,7 @@
 """Validation loop (VAL-1..VAL-4): predicted vs measured, calibration, prediction tracking."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import numpy as np
@@ -23,35 +24,53 @@ def _get(d: dict, *path):
     return cur
 
 
+def norm_name(name: str) -> str:
+    """Names match across spelling: 'droplet-build', 'droplet_build' and 'Droplet Build' are one component."""
+    return re.sub(r"[^a-z0-9/]+", "-", str(name).lower()).strip("-")
+
+
 def metric_map_for(results: Results | dict, run: MeasurementRun) -> dict[str, tuple[str, str, str]]:
-    """Guess which simulated metrics correspond to which measured quantities."""
+    """Guess which simulated metrics correspond to which measured quantities. Component names are
+    matched after normalization (case, hyphen/underscore/space); a measured 'job/step' matches a
+    Pipeline's step of that name."""
     r = results if isinstance(results, Results) else Results.from_dict(results)
     mapping: dict[str, tuple[str, str, str]] = {}
     summary = run.summary()
-    for comp, s in summary.items():
+    by_norm = {norm_name(n): n for n in r.components}
+    items_by_norm = {norm_name(n): n for n in r.items}
+    for measured, s in summary.items():
+        comp = by_norm.get(norm_name(measured), measured)
         if comp in r.components:
             c = r.components[comp]
             if s["duration"]["count"] and isinstance(c.get("service"), dict):
                 for st in _STATS:
-                    mapping[f"components.{comp}.service.{st}"] = (comp, "duration", st)
+                    mapping[f"components.{comp}.service.{st}"] = (measured, "duration", st)
             elif s["duration"]["count"] and isinstance(c.get("job_latency"), dict):
                 for st in _STATS:
-                    mapping[f"components.{comp}.job_latency.{st}"] = (comp, "duration", st)
+                    mapping[f"components.{comp}.job_latency.{st}"] = (measured, "duration", st)
             if s["wait"]["count"] and isinstance(c.get("wait"), dict):
                 for st in _STATS:
-                    mapping[f"components.{comp}.wait.{st}"] = (comp, "wait", st)
+                    mapping[f"components.{comp}.wait.{st}"] = (measured, "wait", st)
             if s.get("bandwidth") is not None and c.get("rate") is not None:
-                mapping[f"components.{comp}.rate"] = (comp, "bandwidth", "value")
-        if comp in r.items and s["duration"]["count"]:
+                mapping[f"components.{comp}.rate"] = (measured, "bandwidth", "value")
+        kind = items_by_norm.get(norm_name(measured))
+        if kind is not None and s["duration"]["count"]:
             for st in _STATS:
-                mapping[f"items.{comp}.latency.{st}"] = (comp, "duration", st)
+                mapping[f"items.{kind}.latency.{st}"] = (measured, "duration", st)
         # pipeline step durations: "job/step" measured names map onto Pipeline step stats
-        if "/" in comp and s["duration"]["count"]:
-            job, step = comp.split("/", 1)
+        if "/" in measured and s["duration"]["count"]:
+            job, step = measured.split("/", 1)
             for pname, c in r.components.items():
-                if c.get("type") == "Pipeline" and step in (c.get("steps") or {}):
+                if c.get("type") != "Pipeline":
+                    continue
+                if norm_name(job) not in ("", norm_name(pname)) and norm_name(job) != norm_name(pname):
+                    pass  # a step name alone is enough when it is unique below
+                steps = c.get("steps") or {}
+                match = next((sn for sn in steps if norm_name(sn) == norm_name(step)), None)
+                if match is not None and (norm_name(job) == norm_name(pname) or not any(
+                        norm_name(job) == norm_name(q) for q in r.components)):
                     for st in _STATS:
-                        mapping[f"components.{pname}.steps.{step}.duration.{st}"] = (comp, "duration", st)
+                        mapping[f"components.{pname}.steps.{match}.duration.{st}"] = (measured, "duration", st)
     return mapping
 
 
@@ -65,11 +84,23 @@ def _measured_value(summary: dict, comp: str, field: str, stat: str):
     return block.get(stat), block.get("count", 0)
 
 
+def no_match_message(r: Results, run: MeasurementRun) -> str:
+    measured = ", ".join(sorted(run.summary())) or "none"
+    simulated = ", ".join(sorted(r.components)) or "none"
+    kinds = ", ".join(sorted(r.items)) or "none"
+    return (f"no simulated metric matched a measured component. Measured components: {measured}. "
+            f"Model components: {simulated}; item kinds: {kinds}. Name the mapping with metric_map "
+            f"(<metric path> -> (<measured component>, duration|wait, <stat>)).")
+
+
 def compare_to_measurements(results: Results | dict, run: MeasurementRun,
-                            metric_map: dict[str, tuple] | None = None) -> dict[str, Any]:
-    """Per-metric error of a run against real measurements (VAL-1)."""
+                            metric_map: dict[str, tuple] | None = None, strict: bool = False) -> dict[str, Any]:
+    """Per-metric error of a run against real measurements (VAL-1). With `strict`, an empty match
+    is an error that lists both sides' names."""
     r = results if isinstance(results, Results) else Results.from_dict(results)
     mapping = metric_map or metric_map_for(r, run)
+    if strict and not mapping:
+        raise ValueError(no_match_message(r, run))
     summary = run.summary()
     out: dict[str, Any] = {}
     rel_errors = []
@@ -171,6 +202,14 @@ def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig 
         check = Model.from_dict(res["model"]).run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items,
                                                   log_level="off", log_max_rows=0)
         res["comparison"] = compare_to_measurements(check, run, metric_map)
+        before = model.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, log_level="off", log_max_rows=0)
+        res["baseline"] = compare_to_measurements(before, run, metric_map)
+        b, a = res["baseline"].get("score"), res["comparison"].get("score")
+        res["improved"] = (b is not None and a is not None and a < b)
+        if not res["improved"]:
+            res["comparison"].setdefault("warnings", []).append(
+                f"calibration did not improve on the uncalibrated model (score before {b}, after {a}); "
+                f"widen or change the search space, or the model's structure is what is wrong")
         res["calibrated_params"] = calibrated_params(Model.from_dict(res["model"]), res["best"]["overrides"])
         if store is not None:
             res["calibration_id"] = store.save_calibration(

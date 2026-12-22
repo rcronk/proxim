@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 216 tests).
+and each is traced to a test (`uv run pytest`, 226 tests).
 
 ## Install
 
@@ -73,7 +73,10 @@ A latency-bound distributed system rather than a throughput-bound one, parameter
 from a real system's logs: [examples/home_projects.yaml](examples/home_projects.yaml)
 (phone, cloud droplet, polling PC and the timers between them). Its report ends with a
 **latency breakdown** that attributes end-to-end latency to each stage, which is what
-finds the bottleneck when every component is nearly idle. Every Sink accumulates it as
+finds the bottleneck when every component is nearly idle. A report starts with warnings when a
+Source emitted nothing in the measured window, a kind never completed, or a kind completed fewer
+than 30 items; when one kind ends in several sinks the Items table adds a `kind @ sink` row per
+sink (push-to-deployed next to push-to-green) with the metric path to use. Every Sink accumulates it as
 items complete, so it needs no `keep_items`:
 
 ```bash
@@ -250,7 +253,9 @@ saved and reloaded.
 ## Spec library
 
 Built-in specs live in `proxim/library/data/` and user specs in `~/.proxim/library`
-(override with `PROXIM_LIBRARY`). Each spec records its type, parameters (optionally per
+(override with `PROXIM_LIBRARY`). A model's own `library:` directories are searched when the
+model is loaded; to browse them from the command line pass `proxim specs ... --library DIR`
+or `--model MODEL.yaml`. Each spec records its type, parameters (optionally per
 fidelity), tags, and provenance: `datasheet` with a URL, `measurement` with a measurement id,
 or `estimate` with notes. Specs can `extends` one another.
 
@@ -306,10 +311,24 @@ same tuple: `{"components.brain_poll.batch_age.p50": ("brain-pickup", "duration"
 `proxim experiment` prints paired differences against the first scenario (mean difference,
 confidence interval, p-value), and the JSON form carries them under `comparisons`.
 
+Component names are matched after normalization, so a measured `droplet-build` matches a
+model's `droplet_build`, and a measured `job/step` matches that step of a `Pipeline`. When
+nothing matches, the error lists the measured names and the model's names side by side.
+`proxim measurements RUN.json` prints a measurement run's components and statistics, and
+`proxim metrics MODEL [--filter text]` (or a saved `--save` results JSON) lists every metric
+path with its value and unit, which is where `--metric`, `--objective` and `--map` paths
+come from. Pipeline steps are addressable as `<pipeline>.steps.<step>.duration` (and
+`.failure`) in overrides, scenarios, sensitivity, `--space` and `set_parameter`.
+
 Every compared metric reports `n_simulated`, the number of simulated samples behind the
 statistic, and `compare`, `calibrate` and the Python API warn when it is under 30: a 3-day
 run of the home-projects loop had 26 pickup samples and its p50 moved 20% between seeds,
 which produced a wrong calibration before this warning existed.
+
+`proxim calibrate` prints the uncalibrated model's error next to the calibrated one and says
+when the search did not improve on it. A `--space path=low:high` replaces a parameter with a
+constant from that range; `--space path=scale:0.5:2` multiplies whatever is there, so a
+fitted distribution keeps its shape.
 
 Calibrations accumulate: `proxim calibrate ... --store calib.sqlite --label "week 12"`
 records, for every calibrated parameter, the resolved value after calibration and the spec

@@ -119,13 +119,22 @@ def cmd_sensitivity(a) -> int:
     if a.format == "json":
         _emit(res, "json")
     else:
-        print(f"# Sensitivity of {a.objective} (baseline {res['baseline']['mean']:.4g})\n")
+        dim = analysis.metric_dimension(a.objective)
+        print(f"# Sensitivity of {a.objective} (baseline {_f(res['baseline']['mean'], dim)})\n")
         print("| rank | knob | change | improvement | relative | CI low | CI high | significant |")
         print("|---|---|---|---|---|---|---|---|")
+        none = []
         for r in res["ranking"]:
+            if abs(r["improvement"]) < 1e-9 and abs(r["ci_high"] - r["ci_low"]) < 1e-9:
+                none.append(r["path"])
+                continue
             rel = f"{r['relative_improvement']:.1%}" if r["relative_improvement"] is not None else "-"
-            print(f"| {r['rank']} | {r['path']} | {json.dumps(r['change'])} | {r['improvement']:.4g} | {rel} | "
-                  f"{r['ci_low']:.4g} | {r['ci_high']:.4g} | {r['significant']} |")
+            wide = abs(r["ci_high"] - r["ci_low"]) > 2 * abs(r["improvement"])
+            sig = ("yes" if r["significant"] else "no") + (" (wide CI: more replications)" if wide else "")
+            print(f"| {r['rank']} | {r['path']} | {json.dumps(r['change'])} | {_f(r['improvement'], dim)} | {rel} | "
+                  f"{_f(r['ci_low'], dim)} | {_f(r['ci_high'], dim)} | {sig} |")
+        if none:
+            print(f"\n{len(none)} knob(s) had no measurable effect: {', '.join(none)}")
     return 0
 
 
@@ -210,7 +219,11 @@ def _parse_metric_map(items: list[str] | None) -> dict | None:
             raise ProximError(f"map {it!r} must look like <metric path>=<measured component>:<duration|wait>:<stat>")
         path, rhs = it.split("=", 1)
         comp, field, stat = rhs.rsplit(":", 2)
-        out[path.strip()] = (comp.strip(), field.strip(), stat.strip())
+        field = {"service": "duration", "durations": "duration", "waits": "wait"}.get(field.strip(), field.strip())
+        if field not in ("duration", "wait", "bandwidth"):
+            raise ProximError(f"map {it!r}: the measured field must be duration or wait (measurement records of kind "
+                              f"'service' are durations), not {field!r}")
+        out[path.strip()] = (comp.strip(), field, stat.strip())
     return out
 
 
@@ -219,9 +232,10 @@ def cmd_compare(a) -> int:
     m = Model.load(a.model)
     run = MeasurementRun.load(a.run)
     r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level="off", log_max_rows=0)
+    from .validation import no_match_message
     mm = _parse_metric_map(a.map) or metric_map_for(r, run)
     if not mm:
-        raise ProximError("no simulated metric matched a measured component; name them with --map, e.g. "
+        raise ProximError(no_match_message(r, run) + " On the command line: "
                           "--map components.brain_poll.batch_age.p50=brain-pickup:duration:p50")
     cmp = compare_to_measurements(r, run, mm)
     if a.format == "json":
@@ -231,12 +245,30 @@ def cmd_compare(a) -> int:
     for path, row in cmp["metrics"].items():
         p_, mv = row.get("predicted"), row.get("measured")
         rel = row.get("relative_error")
-        rows.append([path, _f(p_), _f(mv), f"{rel:+.1%}" if rel is not None else "-", str(row.get("n_measured", "")),
+        dim = analysis.metric_dimension(path)
+        rows.append([path, _f(p_, dim), _f(mv, dim), f"{rel:+.1%}" if rel is not None else "-", str(row.get("n_measured", "")),
                      str(row.get("n_simulated") if row.get("n_simulated") is not None else "-")])
     print(f"# Compare: {m.name} vs measurement {run.id}\n")
     print(analysis._table(["metric", "predicted", "measured", "rel error", "n measured", "n simulated"], rows))
     print(f"\nscore (mean abs relative error): {cmp['score']:.3f}" if cmp.get("score") is not None else "")
     _print_warnings(cmp)
+    return 0
+
+
+def cmd_metrics(a) -> int:
+    """Every metric path of a run (or a saved run JSON) with its value and dimension."""
+    if a.model.endswith(".json"):
+        r = Results.from_dict(json.loads(Path(a.model).read_text(encoding="utf-8")))
+    else:
+        m = Model.load(a.model)
+        r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level="off", log_max_rows=0)
+    flat = r.metrics_flat(max_depth=5)
+    rows = {k: v for k, v in flat.items() if not a.filter or any(f in k for f in a.filter)}
+    if a.format == "json":
+        _emit({k: {"value": v, "dimension": analysis.metric_dimension(k)} for k, v in rows.items()}, "json")
+        return 0
+    print(analysis._table(["metric", "value", "dimension"],
+                          [[k, _f(v, analysis.metric_dimension(k)), analysis.metric_dimension(k) or "-"] for k, v in rows.items()]))
     return 0
 
 
@@ -246,13 +278,17 @@ def _print_warnings(cmp: dict) -> None:
 
 
 def _parse_space(items: list[str]) -> dict:
-    """--space path=low:high (float, or int when both are integers) | path=a,b,c (choice)"""
+    """--space path=low:high (float, or int when both are integers) | path=scale:low:high (multiply what is
+    there, so a distribution keeps its shape) | path=a,b,c (choice)"""
     out = {}
     for it in items or []:
         if "=" not in it:
             raise ProximError(f"space {it!r} must look like path=low:high or path=a,b,c")
         path, rhs = it.split("=", 1)
-        if ":" in rhs:
+        if rhs.startswith("scale:"):
+            lo, hi = rhs[len("scale:"):].split(":", 1)
+            out[path.strip()] = {"type": "scale", "low": float(_val(lo)), "high": float(_val(hi))}
+        elif ":" in rhs:
             lo, hi = rhs.split(":", 1)
             lo_v, hi_v = _val(lo), _val(hi)
             kind = "int" if isinstance(lo_v, int) and isinstance(hi_v, int) else "float"
@@ -283,14 +319,23 @@ def cmd_calibrate(a) -> int:
     print(f"# Calibrate: {m.name} against measurement {run.id}\n")
     print(f"best overrides: {json.dumps(best.get('overrides'))}")
     cmp = res.get("comparison") or {}
-    rows = [[path, _f(row.get("predicted")), _f(row.get("measured")),
-             f"{row['relative_error']:+.1%}" if row.get("relative_error") is not None else "-"]
-            for path, row in (cmp.get("metrics") or {}).items()]
+    base = (res.get("baseline") or {}).get("metrics") or {}
+    rows = []
+    for path, row in (cmp.get("metrics") or {}).items():
+        dim = analysis.metric_dimension(path)
+        b = base.get(path, {})
+        rows.append([path, _f(b.get("predicted"), dim), _f(row.get("predicted"), dim), _f(row.get("measured"), dim),
+                     f"{b['relative_error']:+.1%}" if b.get("relative_error") is not None else "-",
+                     f"{row['relative_error']:+.1%}" if row.get("relative_error") is not None else "-"])
     if rows:
-        print("\n" + analysis._table(["metric", "predicted", "measured", "rel error"], rows))
-        score = cmp.get("score")
-        print(f"\nscore after calibration (mean abs relative error): {score:.3f}" if score is not None
-              else "\nscore after calibration: none of the mapped metrics had a measured value")
+        print("\n" + analysis._table(["metric", "before", "after", "measured", "rel error before", "rel error after"], rows))
+        score, bscore = cmp.get("score"), (res.get("baseline") or {}).get("score")
+        if score is not None:
+            print(f"\nscore before calibration: {bscore:.3f}" if bscore is not None else "")
+            print(f"score after calibration (mean abs relative error): {score:.3f}"
+                  + ("" if res.get("improved") else "  <- no improvement"))
+        else:
+            print("\nscore after calibration: none of the mapped metrics had a measured value")
         _print_warnings(cmp)
     return 0
 
@@ -319,7 +364,19 @@ def cmd_history(a) -> int:
 
 
 def cmd_specs(a) -> int:
-    lib = default_library()
+    from .specs import Library, SpecError
+    dirs = list(a.library or [])
+    if a.model:
+        dirs += [str(Path(a.model).resolve().parent / d) for d in (Model.load(a.model).library_dirs or [])]
+    lib = Library(extra_dirs=dirs) if dirs else default_library()
+    try:
+        return _specs(a, lib)
+    except SpecError as e:
+        raise ProximError(f"{e}. Specs outside the built-in and user libraries are found with --library DIR, "
+                          f"--model MODEL.yaml (its `library:` entries) or the PROXIM_LIBRARY environment variable") from None
+
+
+def _specs(a, lib) -> int:
     if a.action == "list":
         for s in lib.list(type=a.type, prefix=a.prefix):
             print(f"{s.name:40s} {s.type:24s} {s.provenance.source:12s} {s.description}")
@@ -328,6 +385,24 @@ def cmd_specs(a) -> int:
     elif a.action == "search":
         for s in lib.search(a.name):
             print(f"{s.name:40s} {s.type:24s} {s.description}")
+    return 0
+
+
+def cmd_measurements(a) -> int:
+    run = MeasurementRun.load(a.run)
+    summary = run.summary()
+    if a.format == "json":
+        _emit({"id": run.id, "source": run.source, "collected_at": run.collected_at, "records": len(run.records),
+               "components": summary}, "json")
+        return 0
+    print(f"# Measurement run {run.id} ({run.source}, {len(run.records)} records)\n")
+    rows = []
+    for comp, s in summary.items():
+        d, w = s.get("duration") or {}, s.get("wait") or {}
+        rows.append([comp, str(d.get("count", 0)), _f(d.get("mean"), "time"), _f(d.get("p50"), "time"), _f(d.get("p90"), "time"),
+                     str(w.get("count", 0)), _f(w.get("mean"), "time"), _f(w.get("p50"), "time")])
+    print(analysis._table(["component", "durations", "mean", "p50", "p90", "waits", "wait mean", "wait p50"], rows))
+    print("\nIn --map, a measured component's durations are the field `duration` and its waits `wait`.")
     return 0
 
 
@@ -450,7 +525,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("model")
     p.add_argument("run", help="measurement run JSON from `proxim import`")
     run_args(p)
-    p.add_argument("--space", action="append", required=True, help="path=low:high or path=a,b,c (repeatable)")
+    p.add_argument("--space", action="append", required=True,
+                   help="path=low:high, path=scale:low:high (keeps a distribution's shape) or path=a,b,c (repeatable)")
     p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat> (repeatable)")
     p.add_argument("--metric", action="append", help="restrict the auto-matched metrics to these paths")
     p.add_argument("--trials", type=int, default=20)
@@ -462,6 +538,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--store", default=None, help="SQLite file to record the calibration in (VAL-4)")
     p.add_argument("--label", default=None, help="label for this calibration in the history")
     p.set_defaults(fn=cmd_calibrate)
+
+    p = sub.add_parser("metrics", help="list every metric path of a run with its value and unit")
+    p.add_argument("model", help="model YAML to run, or a results JSON written by `proxim run --save`")
+    run_args(p)
+    p.add_argument("--filter", action="append", help="only paths containing this text (repeatable)")
+    p.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    p.set_defaults(fn=cmd_metrics)
 
     p = sub.add_parser("history", help="calibration history per spec and parameter, with drift (VAL-4)")
     p.add_argument("store", help="SQLite file written by `proxim calibrate --store`")
@@ -477,7 +560,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", nargs="?")
     p.add_argument("--prefix", default=None)
     p.add_argument("--type", default=None)
+    p.add_argument("--library", action="append", help="extra spec directory (repeatable)")
+    p.add_argument("--model", default=None, help="model YAML whose `library:` directories to search")
     p.set_defaults(fn=cmd_specs)
+
+    p = sub.add_parser("measurements", help="summarize a measurement run JSON (components, counts, statistics)")
+    p.add_argument("run")
+    p.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    p.set_defaults(fn=cmd_measurements)
 
     p = sub.add_parser("types", help="list component types")
     p.add_argument("-v", "--verbose", action="store_true")

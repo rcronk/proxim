@@ -109,6 +109,8 @@ def _fmt(v: float) -> str:
 def format_quantity(value: float, dimension: str) -> str:
     """Human-readable rendering using the largest unit that keeps value >= 1."""
     if dimension == "time":
+        if value == 0:
+            return "0 s"
         for sym, f in [("d", 86400), ("h", 3600), ("min", 60), ("s", 1), ("ms", 1e-3), ("us", 1e-6), ("ns", 1e-9)]:
             if abs(value) >= f or sym == "ns":
                 return f"{_fmt(value / f)} {sym}"

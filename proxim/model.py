@@ -450,7 +450,7 @@ class Model:
 
     # -- overrides and parameter listing ------------------------------------
     def with_overrides(self, overrides: dict[str, Any]) -> "Model":
-        d = self.to_dict()
+        d = copy.deepcopy(self.to_dict())   # to_dict shares nested lists (pipeline steps) with the live model
         for path, value in (overrides or {}).items():
             parts = path.split(".")
             if parts[0] == "resources":
@@ -464,6 +464,10 @@ class Model:
                 continue
             if len(parts) < 2:
                 raise ModelError(f"override {path!r}: expected '<component>.<param>'")
+            if len(parts) >= 4 and parts[-3] == "steps":
+                comp = self._find_component_dict(d["components"], parts[:-3], path)
+                self._override_step(comp, parts[-2], parts[-1], value, path)
+                continue
             comp = self._find_component_dict(d["components"], parts[:-1], path)
             param = parts[-1]
             allowed_params = self._allowed_params(comp)
@@ -494,6 +498,38 @@ class Model:
             else:
                 params[param] = value
         return Model.from_dict(d)
+
+    @staticmethod
+    def _override_step(comp: dict, step_name: str, field: str, value: Any, full: str) -> None:
+        """Override `<pipeline>.steps.<step>.<duration|failure>` in a Pipeline's step list."""
+        steps = (comp.get("params") or {}).get("steps")
+        if comp.get("type") != "Pipeline" or not isinstance(steps, list):
+            raise ModelError(f"override {full!r}: {comp.get('name')!r} is not a Pipeline with steps")
+        step = next((st for st in steps if isinstance(st, dict) and st.get("name") == step_name), None)
+        if step is None:
+            raise ModelError(f"override {full!r}: unknown step {step_name!r}; steps: {[st.get('name') for st in steps]}")
+        if field not in ("duration", "failure"):
+            raise ModelError(f"override {full!r}: a step takes 'duration' or 'failure', not {field!r}")
+        if value is None:
+            step.pop(field, None)
+            return
+        if isinstance(value, dict) and set(value) == {"scale"}:
+            existing = step.get(field)
+            if existing is None and step.get("spec"):
+                from .specs import default_library
+                existing = default_library().resolve(step["spec"]).params.get(field)
+            if existing is None:
+                raise ModelError(f"override {full!r}: cannot scale a step {field} with no value")
+            if isinstance(existing, dict) and existing.get("dist") == "scaled":
+                step[field] = {**existing, "factor": existing["factor"] * float(value["scale"])}
+            elif isinstance(existing, dict) and "expr" in existing:
+                step[field] = {"expr": f"({existing['expr']}) * {float(value['scale'])!r}"}
+            elif field == "failure":
+                step[field] = min(1.0, float(existing) * float(value["scale"]))
+            else:
+                step[field] = {"dist": "scaled", "base": existing, "factor": float(value["scale"])}
+        else:
+            step[field] = value
 
     @staticmethod
     def _find_component_dict(components: list[dict], path: list[str], full: str) -> dict:

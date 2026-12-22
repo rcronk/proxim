@@ -6,7 +6,7 @@ from typing import Any
 
 from ..errors import ModelError
 from ..monitors import SampleMonitor
-from .base import Component, Item, Param, registry, resolve_attr
+from .base import spec_value, Component, Item, Param, registry, resolve_attr
 
 
 class _JobState:
@@ -231,6 +231,23 @@ class Pipeline(Component):
             return
         self.log("job_done", job)
         yield self.send("out", job)
+
+    def parameters(self, prefix: str) -> list[dict[str, Any]]:
+        out = super().parameters(prefix)
+        for st in self.steps:
+            dur = st.get("duration")
+            try:
+                val = spec_value(dur) if dur is not None else None
+            except ModelError:
+                val = "<callable>"
+            out.append({"path": f"{prefix}.steps.{st['name']}.duration", "component": prefix,
+                        "param": f"steps.{st['name']}.duration", "type": "Step", "dimension": "time", "kind": "quantity",
+                        "value": val, "default": None, "description": f"duration of step {st['name']!r}"})
+            out.append({"path": f"{prefix}.steps.{st['name']}.failure", "component": prefix,
+                        "param": f"steps.{st['name']}.failure", "type": "Step", "dimension": "dimensionless",
+                        "kind": "quantity", "value": st.get("failure", 0.0), "default": 0.0,
+                        "description": f"failure probability of step {st['name']!r}"})
+        return out
 
     def extra_stats(self, now):
         n = self.jobs_completed

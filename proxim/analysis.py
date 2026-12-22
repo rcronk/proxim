@@ -51,6 +51,7 @@ _KNOBS = {
     "ProcessorSharingServer": {"rate": "scale_up", "max_users": "increment"},
     "Delay": {"delay": "scale"},
     "Poller": {"period": "scale", "overhead": "scale"},
+    "Step": {"duration": "scale"},
     "Queue": {"capacity": "increment"},
     "resource:counted": {"capacity": "increment"},
     "resource:exclusive": {},
@@ -63,7 +64,7 @@ def knobs_for(model: Model) -> list[dict[str, Any]]:
     out = []
     for p in model.parameters():
         kinds = _KNOBS.get(p["type"], {})
-        kind = kinds.get(p["param"])
+        kind = kinds.get(p["param"].rsplit(".", 1)[-1] if p["type"] == "Step" else p["param"])
         if kind is None:
             continue
         value = p["value"] if p["value"] is not None else p.get("default")
@@ -156,6 +157,78 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
     return issues
 
 
+_TIME_BLOCKS = {"latency", "service", "wait", "duration", "turnaround", "job_latency", "batch_age", "delay", "period",
+                "overhead", "waiting"}
+_STAT_KEYS = {"mean", "std", "min", "max", "p50", "p90", "p95", "p99", "ci_low", "ci_high", "median"}
+
+
+def metric_dimension(path: str) -> str | None:
+    """Dimension of a metric path when it can be told from its name: times for latency/service/wait
+    statistics, None for counts, ratios and anything unknown."""
+    parts = path.split(".")
+    if not parts:
+        return None
+    last = parts[-1]
+    if last in _STAT_KEYS and len(parts) >= 2 and parts[-2] in _TIME_BLOCKS:
+        return "time"
+    if len(parts) >= 3 and parts[-3] == "latency_by_kind" and last in _STAT_KEYS:
+        return "time"
+    if last in ("mean_latency", "mean_wait", "mean_in", "mean_duration", "measured_time", "wall_seconds"):
+        return "time"
+    return None
+
+
+def warnings(results: Results | dict) -> list[dict[str, Any]]:
+    """Things that make a run's numbers untrustworthy: a Source that emitted nothing in the measured
+    window, item kinds that never completed, and kinds with fewer than 30 completions."""
+    r = _as_results(results)
+    out = []
+    params = {}
+    for c in ((r.model_dict or {}).get("components") or []):
+        p = dict(c.get("params") or {})
+        if c.get("spec"):
+            try:
+                from .specs import default_library
+                sp = default_library().resolve(c["spec"])
+                p = {**sp.params_for(c.get("fidelity") or sp.fidelity), **p}
+            except Exception:
+                pass
+        params[c.get("name")] = p
+    source_kinds = {params[n].get("kind", "item") for n, c in r.components.items()
+                    if c.get("type") == "Source" and n in params}
+    for name, c in r.components.items():
+        if c.get("type") == "Source" and c.get("generated", 0) == 0:
+            ia = params.get(name, {}).get("interarrival")
+            hint = f"; mean interarrival {_f(_mean_of(ia), 'time')}" if _mean_of(ia) is not None else ""
+            out.append({"kind": "silent_source", "component": name, "severity": "error",
+                        "message": f"{name} emitted no items in the measured window ({_f(r.measured_time, 'time')}){hint}; "
+                                   f"lengthen the run or check the arrival process"})
+    for kind, it in r.items.items():
+        n = it.get("completed", 0)
+        if n == 0:
+            if source_kinds and kind not in source_kinds:
+                continue     # internal kinds (pipeline steps, batches) are absorbed, not completed
+            out.append({"kind": "empty_kind", "component": kind, "severity": "error",
+                        "message": f"no item of kind {kind!r} completed; its latency statistics are empty"})
+        elif n < 30:
+            out.append({"kind": "few_samples", "component": kind, "severity": "warning",
+                        "message": f"only {n} items of kind {kind!r} completed; percentiles are unreliable below 30"})
+    return out
+
+
+def _mean_of(spec: Any) -> float | None:
+    if spec is None:
+        return None
+    try:
+        from .components.base import resolve_value, Param
+        v = resolve_value(Param("time"), spec, "warnings", "interarrival")
+        if hasattr(v, "mean"):
+            return float(v.mean())
+        return float(v)
+    except Exception:
+        return None
+
+
 def critical_path(results: Results | dict) -> dict[str, Any]:
     r = _as_results(results)
     return {name: c["critical_path"] for name, c in r.components.items() if "critical_path" in c}
@@ -228,7 +301,7 @@ def _f(v: Any, dim: str | None = None) -> str:
         return str(int(v))
     if isinstance(v, (float, np.floating)):
         if dim:
-            return format_quantity(float(v), dim)
+            return format_quantity(0.0 if abs(float(v)) < 1e-9 else float(v), dim)
         return f"{float(v):.4g}"
     return str(v)
 
@@ -255,14 +328,29 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
               _table(["duration", "warm-up", "measured", "seed", "stopped", "events", "wall time"],
                      [[_f(r.duration, "time"), _f(r.warmup, "time"), _f(r.measured_time, "time"), str(r.seed),
                        r.stop_reason, str(r.event_count), f"{r.wall_seconds:.2f} s"]]), ""]
+    wn = warnings(r)
+    if wn:
+        lines += ["## Warnings", ""] + [f"- **{w['severity']}** {w['message']}" for w in wn] + [""]
     lines += ["## Items", ""]
     rows = []
+    sinks_by_kind: dict[str, list[str]] = {}
+    for sname, c in r.components.items():
+        if c.get("type") == "Sink":
+            for k in (c.get("by_kind") or {}):
+                sinks_by_kind.setdefault(k, []).append(sname)
     for kind, it in r.items.items():
         lat = it["latency"]
+        for sname in (sinks_by_kind.get(kind) or []) if len(sinks_by_kind.get(kind) or []) > 1 else []:
+            sc = r.components[sname]
+            sl = (sc.get("latency_by_kind") or {}).get(kind) or {}
+            n = (sc.get("by_kind") or {}).get(kind, 0)
+            rows.append([f"{kind} @ {sname}", str(n), f"{n / r.measured_time:.4g}/s" if r.measured_time else "-",
+                         _f(sl.get("mean"), "time"), _f(sl.get("p50"), "time"), _f(sl.get("p95"), "time"),
+                         _f(sl.get("p99"), "time"), "-", f"components.{sname}.latency_by_kind.{kind}"])
         rows.append([kind, str(it["completed"]), f"{it['throughput']:.4g}/s", _f(lat.get("mean"), "time"),
                      _f(lat.get("p50"), "time"), _f(lat.get("p95"), "time"), _f(lat.get("p99"), "time"),
-                     _f(r.wip.get(kind, {}).get("mean"))])
-    lines += [_table(["kind", "completed", "throughput", "latency mean", "p50", "p95", "p99", "WIP mean"], rows), ""]
+                     _f(r.wip.get(kind, {}).get("mean")), f"items.{kind}.latency"])
+    lines += [_table(["kind", "completed", "throughput", "latency mean", "p50", "p95", "p99", "WIP mean", "metric"], rows), ""]
     lines += ["## Components", ""]
     rows = []
     for name, c in r.components.items():
@@ -300,10 +388,12 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
             lines += [_table(["stage", "share", "mean wait", "mean in"],
                              [[s["stage"], f"{s['share']:.0%}", _f(s["mean_wait"], "time"), _f(s["mean_in"], "time")]
                               for s in b["stages"]]), ""]
+    cp = {k: v for k, v in cp.items() if v.get("most_common")}
     if cp:
         lines += ["## Critical path", ""]
         for name, c in cp.items():
-            lines.append(f"**{name}**: most common path `{' -> '.join(c['most_common'])}`")
+            lines.append(f"**{name}**: most common path `{' -> '.join(c['most_common'])}` "
+                         f"(a step's share is how often it lay on the longest chain; zero-duration steps are rarely on it)")
             lines.append("")
             lines += [_table(["step", "on critical path", "mean duration", "mean wait"],
                              [[s, f"{v['on_path_fraction']:.0%}", _f(v["mean_duration"], "time"), _f(v["mean_wait"], "time")]
@@ -317,12 +407,13 @@ def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str
              f"(same seeds in every scenario, so differences are paired)", ""]
     for metric in metrics:
         lines += [f"## {metric}", ""]
-        rows = [[row["scenario"], _f(row["mean"]), _f(row["ci_low"]), _f(row["ci_high"]), str(row["n"])]
+        dim = metric_dimension(metric)
+        rows = [[row["scenario"], _f(row["mean"], dim), _f(row["ci_low"], dim), _f(row["ci_high"], dim), str(row["n"])]
                 for row in exp.table(metric)]
         lines += [_table(["scenario", "mean", "CI low", "CI high", "n"], rows), ""]
         comps = exp.comparisons(metric) if len(exp.scenarios) > 1 else {}
         if comps:
-            rows = [[name, _f(c["mean_diff"]), _f(c["ci_low"]), _f(c["ci_high"]),
+            rows = [[name, _f(c["mean_diff"], dim), _f(c["ci_low"], dim), _f(c["ci_high"], dim),
                      f"{c['relative_change']:+.1%}" if c.get("relative_change") is not None else "-",
                      f"{c['p_value']:.3g}", "yes" if c["significant"] else "no"] for name, c in comps.items()]
             lines += [f"Paired differences vs {base}:", "",

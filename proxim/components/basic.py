@@ -154,6 +154,7 @@ class Sink(Component):
         self.completed = 0
         self.by_kind: dict[str, int] = {}
         self.latency = SampleMonitor()
+        self.latency_by_kind: dict[str, SampleMonitor] = {}
         self.items: list[dict] = []
         self.stage_totals: dict[str, dict] = {}   # kind -> {n, latency_sum, order, stages{name: {wait, in, n}}}
 
@@ -173,6 +174,7 @@ class Sink(Component):
         self.completed += 1
         self.by_kind[item.kind] = self.by_kind.get(item.kind, 0) + 1
         self.latency.add(self.now - item.created)
+        self.latency_by_kind.setdefault(item.kind, SampleMonitor()).add(self.now - item.created)
         self.log("complete", item)
         self._account_stages(item)
         if keep and len(self.items) < cap:
@@ -213,6 +215,7 @@ class Sink(Component):
 
     def extra_stats(self, now):
         d = {"completed": self.completed, "by_kind": dict(self.by_kind), "latency": self.latency.summary(),
+             "latency_by_kind": {k: m.summary() for k, m in self.latency_by_kind.items()},
              "stage_totals": {k: {"n": v["n"], "latency_sum": v["latency_sum"], "order": list(v["order"]),
                                   "stages": {n: dict(st) for n, st in v["stages"].items()}} for k, v in self.stage_totals.items()}}
         if self.param("keep_items"):
