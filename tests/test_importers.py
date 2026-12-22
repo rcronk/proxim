@@ -186,7 +186,7 @@ def test_imp3_blktrace_pairs_dispatch_and_completion():
     assert run.sizes("sda/read") == pytest.approx([32768, 4096])
     w = run.extras["sda/write"]
     assert w["queue_depth"] == 2 and w["total_ios"] == 2
-    span = 0.002 - 0.000001   # first to last I/O event; the remap note at t = 0 is not one
+    span = 0.00121 - 0.00005    # the writes' active window: their first issue to their last completion
     assert w["iops"] == pytest.approx(2 / span) and w["bandwidth"] == pytest.approx(12288 / span)
     assert 0 < w["mean_in_flight"] < 2
     # arrivals are the queue (Q) instants; the flush without a sector range is not an I/O to a location
@@ -339,8 +339,8 @@ def test_imp3_blktrace_requeue_split_partial_error_and_flush():
     md = run.metadata
     assert (md["requeues"], md["splits"], md["errors"], md["flushes"]) == (1, 1, 1, 1)
     assert md["completions_without_dispatch"] == 0 and md["dispatched_never_completed"] == 0
-    # rates are over the span of I/O events (0 to 0.031), not up to the trailing message line
-    assert run.extras["8,0/write"]["iops"] == pytest.approx(2 / 0.031)
+    # rates are over the writes' active window (issue at 0.005 to completion at 0.023), not up to the trailing message
+    assert run.extras["8,0/write"]["iops"] == pytest.approx(2 / 0.018)
 
 
 def test_imp3_blktrace_device_mapper_layer_is_not_a_second_arrival_stream():
@@ -555,3 +555,53 @@ def test_val1_block_layer_wait_is_negligible_beside_the_service_time():
     cmp = compare_to_measurements(results, run, {"components.disk.wait.mean": ("disk", "wait", "mean"),
                                                  "components.disk.service.mean": ("disk", "duration", "mean")})
     assert cmp["metrics"]["components.disk.wait.mean"]["negligible"] is True and cmp["score"] < 0.02
+
+
+# --- cold-drive on the real captures (2026-12-22) -----------------------------------
+def test_imp5_proposed_spec_reproduces_a_large_sample_with_an_outlier():
+    """Real capture: 26,005 reads around 129 us and a few at 60 ms. Fifty equal-width bins put 25,987 of them in one
+    bin 1.2 ms wide, and the proposed spec's mean was 711 us (+450%)."""
+    from proxim.distributions import from_spec
+    rng = np.random.default_rng(1)
+    x = np.concatenate([rng.lognormal(np.log(125e-6), 0.25, 26000), [0.004, 0.012, 0.031, 0.062]])
+    run = MeasurementRun(source="test")
+    for v in x:
+        run.add("disk", duration=float(v))
+    specs, fits = propose_specs(run, prefix="lab")
+    d = from_spec(specs[0].params["service_time"], "time")
+    draws = np.array([d.sample(np.random.default_rng(i)) for i in range(4000)])
+    assert np.mean(draws) == pytest.approx(np.mean(x), rel=0.08)
+    assert np.median(draws) == pytest.approx(np.median(x), rel=0.03)
+    assert np.percentile(draws, 95) == pytest.approx(np.percentile(x, 95), rel=0.05)
+    check = fits[0]["check"]                                   # the proposal is checked against its own samples
+    assert abs(check["mean"]) < 0.02 and abs(check["p50"]) < 0.02 and abs(check["p95"]) < 0.03
+    assert len(specs[0].params["service_time"].get("samples", [])) <= 2000
+
+
+def test_imp3_blktrace_rates_cover_the_active_window_not_the_whole_trace():
+    """A capture starts before the workload and ends after it; real ones read 15-20% low on IOPS for that."""
+    from proxim.importers import import_blktrace
+    rows = [(0.0, "Q", "W", "5000 + 8 [jbd2]"), (0.0001, "D", "W", "5000 + 8 [jbd2]"), (0.0002, "C", "W", "5000 + 8 [0]")]
+    for i in range(100):                                  # fio runs from t = 1 s to t = 2 s, one request at a time
+        t = 1.0 + i * 0.01
+        rows += [(t, "Q", "R", f"{100 + 8 * i} + 8 [fio]"), (t + 0.001, "D", "R", f"{100 + 8 * i} + 8 [fio]"),
+                 (t + 0.01, "C", "R", f"{100 + 8 * i} + 8 [0]")]
+    rows += [(5.0, "Q", "W", "6000 + 8 [jbd2]"), (5.0001, "D", "W", "6000 + 8 [jbd2]"), (5.0002, "C", "W", "6000 + 8 [0]")]
+    e = import_blktrace(_blk(*rows), processes=["fio"]).extras["8,0/read"]
+    assert e["iops"] == pytest.approx(100.0) and e["window"] == pytest.approx([1.0, 2.0])
+    assert e["mean_in_flight"] == pytest.approx(0.9, abs=0.01)
+
+
+def test_imp3_blktrace_rate_ignores_stray_requests_but_keeps_a_slow_start():
+    from proxim.importers import import_blktrace
+    def trace(times):
+        rows = []
+        for i, t in enumerate(times):
+            rows += [(t, "D", "R", f"{100 + 8 * i} + 8 [fio]"), (t + 0.0005, "C", "R", f"{100 + 8 * i} + 8 [0]")]
+        return _blk(*sorted(rows))
+    steady = [1.0 + i * 0.001 for i in range(1000)]                      # 1000 a second for a second
+    e = import_blktrace(trace([0.1, 0.1004] + steady + [3.0])).extras["8,0/read"]   # two layout reads, one late straggler
+    assert e["iops"] == pytest.approx(1000, rel=0.01) and e["window"][0] > 0.9 and e["window"][1] < 2.1
+    slow = [1.0 + i * 0.01 for i in range(50)] + [1.5 + i * 0.001 for i in range(1000)]   # a slow first half second
+    e = import_blktrace(trace(slow)).extras["8,0/read"]
+    assert e["iops"] == pytest.approx(1050 / 1.5, rel=0.01)              # the average over the whole run, as fio reports

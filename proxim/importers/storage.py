@@ -1,6 +1,7 @@
 """Storage importers (IMP-3): fio JSON output and blktrace (blkparse text)."""
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from fnmatch import fnmatchcase
@@ -321,14 +322,34 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None,
 
     def facts(dev: str, recs: list) -> dict[str, Any]:
         st, own = stats[dev], kept[dev]
-        span = st["last"] - st["first"]
-        area = own["area"] + own["in_flight"] * (st["last"] - own["since"])
+        # Rates are over the active window of these requests, not the whole capture, which starts before the
+        # workload and stops after it. A real program also issues a stray request or two well apart from its
+        # steady run (fio reads its file's layout first): up to three completions at either end that a gap of over
+        # 5% of the whole window cuts off from the rest are left out of the rate. A slow start is not stray: a
+        # job that stalls on its first fsyncs and then runs is averaged over all of it, as fio reports it.
+        ends = sorted(r[2] for r in recs)
+        n = len(ends)
+        first, last, edge, gap = 0, n - 1, min(3, n // 100), 0.05 * (ends[-1] - ends[0])
+        for k in range(edge):
+            if ends[k + 1] - ends[k] > gap:
+                first = k + 1
+            if ends[n - 1 - k] - ends[n - 2 - k] > gap:
+                last = min(last, n - 2 - k)
+        if first == 0 and last == n - 1:      # nothing stray: from the first issue (or queue) to the last completion
+            lo = min(min(r[1] for r in recs), st["arrivals"][0] if st["arrivals"] and n == len(st["recs"]) else math.inf)
+            hi, counted = ends[-1], n
+        else:
+            lo, hi, counted = ends[first], ends[last], last - first
+        span = hi - lo
+        rate = counted / span if span > 0 else 0.0
+        mean_d2c = sum(r[2] - r[1] for r in recs) / n
         sizes = [r[4] for r in recs]
         total = sum(sizes)
-        out = {"iops": len(recs) / span if span > 0 else 0.0, "bandwidth": total / span if span > 0 else 0.0,
-               "queue_depth": int(own["peak"]), "mean_in_flight": area / span if span > 0 else 0.0,
+        # mean in flight by Little's law (rate x time in the device), so it shares the window of the rate
+        out = {"iops": rate, "bandwidth": rate * total / n,
+               "queue_depth": int(own["peak"]), "mean_in_flight": rate * mean_d2c,
                "total_ios": len(recs), "block_size": int(Counter(sizes).most_common(1)[0][0]),
-               "mean_request_bytes": total / len(recs)}
+               "mean_request_bytes": total / len(recs), "window": [round(lo, 9), round(hi, 9)]}
         if processes is not None:
             out["device_peak_in_flight"] = int(st["peak"])
         return out

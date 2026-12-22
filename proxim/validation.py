@@ -26,7 +26,7 @@ def _get(d: dict, *path):
 
 def norm_name(name: str) -> str:
     """Names match across spelling: 'droplet-build', 'droplet_build' and 'Droplet Build' are one component."""
-    return re.sub(r"[^a-z0-9/]+", "-", str(name).lower()).strip("-")
+    return re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")
 
 
 def metric_map_for(results: Results | dict, run: MeasurementRun) -> dict[str, tuple[str, str, str]]:
@@ -175,7 +175,7 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
 
 
 MIN_SIMULATED_SAMPLES = 30
-NEGLIGIBLE = 0.02
+NEGLIGIBLE = 0.05
 
 
 def _simulated_count(r: Results, path: str) -> int | None:

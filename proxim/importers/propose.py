@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from ..distributions import fit, Empirical, DistributionError
+from ..distributions import fit, from_spec, Empirical, DistributionError
 from ..specs import Spec, Provenance
 from .base import MeasurementRun
 
@@ -44,13 +44,43 @@ def _fit_samples(samples: list[float]) -> tuple[dict[str, Any], dict[str, Any]]:
     spec = best.to_distribution().to_spec()
     if best.p_value < 0.01 and n >= 30:
         report["note"] = "poor parametric fit; empirical distribution used"
-        spec = Empirical(samples=[float(v) for v in x]).to_spec() if n <= 5000 else _histogram_spec(x)
+        spec = _empirical_spec(x)
+    report["check"] = _check_spec(spec, x)
+    if n >= 30 and spec.get("dist") != "empirical" and max(abs(v) for v in report["check"].values()) > 0.10:
+        # the best family passed its test and still misses the samples' own mean, median or p95 by over 10%
+        report["note"] = (f"{best.family} fit misses the samples (mean {report['check']['mean']:+.0%}, p50 "
+                          f"{report['check']['p50']:+.0%}, p95 {report['check']['p95']:+.0%}); empirical distribution used")
+        spec = _empirical_spec(x)
+        report["check"] = _check_spec(spec, x)
     return spec, report
 
 
-def _histogram_spec(x: np.ndarray, bins: int = 50) -> dict[str, Any]:
-    counts, edges = np.histogram(x, bins=bins)
-    return {"dist": "empirical", "bins": [float(e) for e in edges], "counts": [int(c) for c in counts]}
+MAX_EMPIRICAL = 2000
+
+
+def _empirical_spec(x: np.ndarray) -> dict[str, Any]:
+    """The samples themselves, or for a long list the means of MAX_EMPIRICAL equal-count groups of the sorted
+    samples: that keeps the mean exactly and the shape to 1/MAX_EMPIRICAL, outliers included. (Equal-width bins
+    did not: one 60 ms outlier among 26,000 reads near 129 us put them all in one bin over a millisecond wide.)"""
+    if len(x) <= MAX_EMPIRICAL:
+        return Empirical(samples=[float(v) for v in x]).to_spec()
+    groups = np.array_split(np.sort(x), MAX_EMPIRICAL)
+    return Empirical(samples=[float(g.mean()) for g in groups]).to_spec()
+
+
+def _check_spec(spec: dict[str, Any], x: np.ndarray) -> dict[str, float]:
+    """Relative error of the proposed distribution's mean, median and p95 against the samples it came from."""
+    if spec.get("dist") == "empirical" and spec.get("samples"):
+        d = np.asarray(spec["samples"], dtype=float)
+    else:
+        dist = from_spec(spec)
+        rng = np.random.default_rng(12345)
+        d = np.array([dist.sample(rng) for _ in range(4000)])
+    out = {}
+    for name, a, b in (("mean", d.mean(), x.mean()), ("p50", np.median(d), np.median(x)),
+                       ("p95", np.percentile(d, 95), np.percentile(x, 95))):
+        out[name] = round(float((a - b) / b), 4) if b else 0.0
+    return out
 
 
 def spec_slug(component: str) -> str:

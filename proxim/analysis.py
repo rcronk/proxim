@@ -162,7 +162,7 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
 
 
 _TIME_BLOCKS = {"latency", "service", "wait", "duration", "turnaround", "job_latency", "batch_age", "delay", "period",
-                "overhead", "waiting", "wall", "busy"}
+                "overhead", "waiting", "wall"}      # not "busy": that is the number of servers in use
 _STAT_KEYS = {"mean", "std", "min", "max", "p50", "p90", "p95", "p99", "ci_low", "ci_high", "median"}
 
 
@@ -179,6 +179,8 @@ def metric_dimension(path: str) -> str | None:
         return "time"
     if last in ("mean_latency", "mean_wait", "mean_in", "mean_duration", "measured_time", "wall_seconds"):
         return "time"
+    if last == "throughput":
+        return "rate"
     return None
 
 

@@ -104,3 +104,25 @@ def test_val1_a_near_zero_measured_statistic_does_not_dominate_the_score():
     results["components"]["disk"]["wait"]["p50"] = 5e-4
     cmp = compare_to_measurements(results, run, {"components.disk.wait.p50": ("disk", "wait", "p50")})
     assert "negligible" not in cmp["metrics"]["components.disk.wait.p50"] and cmp["score"] > 100
+
+
+def test_val1_names_with_a_slash_match_and_small_wait_percentiles_are_negligible():
+    """A model component `sdd_read` is the measured `sdd/read`; and a wait p95 of 3.6 us beside a 153 us service
+    is as negligible as its mean."""
+    from proxim.validation import metric_map_for
+    run = MeasurementRun(source="blktrace")
+    for i in range(100):
+        run.add("sdd/read", duration=153e-6, wait=2.5e-6 if i < 94 else 3.6e-6)
+    results = {"model": "m", "components": {"sdd_read": {"type": "Server", "service": {"mean": 155e-6, "p50": 155e-6, "p95": 156e-6, "count": 100},
+                                                         "wait": {"mean": 0.0, "p50": 0.0, "p95": 0.0, "count": 100}}}}
+    mm = metric_map_for(results, run)
+    assert "components.sdd_read.service.mean" in mm
+    cmp = compare_to_measurements(results, run, mm)
+    assert cmp["metrics"]["components.sdd_read.wait.p95"]["negligible"] is True and cmp["score"] < 0.03
+
+
+def test_ana_busy_is_a_count_and_throughput_a_rate():
+    from proxim.analysis import metric_dimension
+    assert metric_dimension("components.disk.busy.mean") is None
+    assert metric_dimension("components.disk.service.mean") == "time"
+    assert metric_dimension("components.disk.throughput") == "rate" and metric_dimension("items.io.throughput") == "rate"
