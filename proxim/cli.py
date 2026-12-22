@@ -196,17 +196,7 @@ def cmd_propose(a) -> int:
     return 0
 
 
-def _summarize_samples(obj: Any) -> Any:
-    """Replace long empirical sample lists with a short summary for printing."""
-    if isinstance(obj, dict):
-        if obj.get("dist") == "empirical" and isinstance(obj.get("samples"), list) and len(obj["samples"]) > 8:
-            xs = sorted(obj["samples"])
-            return {"dist": "empirical", "samples": f"<{len(xs)} values, min {xs[0]:.4g}, median {xs[len(xs) // 2]:.4g}, "
-                                                    f"max {xs[-1]:.4g}>"}
-        return {k: _summarize_samples(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_summarize_samples(v) for v in obj]
-    return obj
+from .distributions import summarize_samples as _summarize_samples
 
 
 def _parse_metric_map(items: list[str] | None) -> dict | None:

@@ -17,7 +17,8 @@ class UnitError(ValueError):
 # unit symbol -> (dimension, factor to base)
 _TIME = {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1.0, "sec": 1.0, "min": 60.0,
          "h": 3600.0, "hr": 3600.0, "hour": 3600.0, "hours": 3600.0, "d": 86400.0, "day": 86400.0,
-         "days": 86400.0, "seconds": 1.0, "minutes": 60.0}
+         "days": 86400.0, "seconds": 1.0, "second": 1.0, "minutes": 60.0, "minute": 60.0, "mins": 60.0,
+         "hrs": 3600.0, "w": 604800.0, "wk": 604800.0, "week": 604800.0, "weeks": 604800.0}
 _DATA = {"bit": 1 / 8, "b": 1 / 8, "B": 1.0, "byte": 1.0, "bytes": 1.0,
          "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12,
          "KiB": 1024.0, "MiB": 1024.0 ** 2, "GiB": 1024.0 ** 3, "TiB": 1024.0 ** 4,

@@ -37,6 +37,10 @@ def metric_map_for(results: Results | dict, run: MeasurementRun) -> dict[str, tu
     mapping: dict[str, tuple[str, str, str]] = {}
     summary = run.summary()
     by_norm = {norm_name(n): n for n in r.components}
+    # a component built from a spec also answers to the spec's last name segment (home-projects/apply-inbox)
+    for c in ((r.model_dict or {}).get("components") or []):
+        if c.get("spec") and c.get("name") in r.components:
+            by_norm.setdefault(norm_name(str(c["spec"]).rsplit("/", 1)[-1]), c["name"])
     items_by_norm = {norm_name(n): n for n in r.items}
     for measured, s in summary.items():
         comp = by_norm.get(norm_name(measured), measured)
@@ -93,12 +97,29 @@ def no_match_message(r: Results, run: MeasurementRun) -> str:
             f"(<metric path> -> (<measured component>, duration|wait, <stat>)).")
 
 
+def coerce_metric_map(metric_map: dict | None) -> dict[str, tuple[str, str, str]] | None:
+    """Validate a user-supplied metric map: {path: [measured component, duration|wait|bandwidth, stat]}."""
+    if not metric_map:
+        return None
+    out = {}
+    for path, v in metric_map.items():
+        if isinstance(v, str) or not isinstance(v, (list, tuple)) or len(v) != 3:
+            raise ValueError(f"metric_map values must be [measured component, 'duration'|'wait', stat]; got {v!r} for {path!r}")
+        comp, field, stat = (str(x) for x in v)
+        field = {"service": "duration", "durations": "duration", "waits": "wait"}.get(field, field)
+        if field not in ("duration", "wait", "bandwidth"):
+            raise ValueError(f"metric_map {path!r}: the measured field must be 'duration' or 'wait', not {field!r}")
+        out[path] = (comp, field, stat)
+    return out
+
+
 def compare_to_measurements(results: Results | dict, run: MeasurementRun,
                             metric_map: dict[str, tuple] | None = None, strict: bool = False) -> dict[str, Any]:
     """Per-metric error of a run against real measurements (VAL-1). With `strict`, an empty match
-    is an error that lists both sides' names."""
+    is an error that lists both sides' names. The result names the measured components nothing
+    matched and warns when a mapped field has no samples but the other field does."""
     r = results if isinstance(results, Results) else Results.from_dict(results)
-    mapping = metric_map or metric_map_for(r, run)
+    mapping = coerce_metric_map(metric_map) or metric_map_for(r, run)
     if strict and not mapping:
         raise ValueError(no_match_message(r, run))
     summary = run.summary()
@@ -111,6 +132,15 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
         except KeyError:
             predicted = None
         measured, n = _measured_value(summary, comp, field, stat)
+        if measured is None and comp in summary and field in ("duration", "wait"):
+            other = "wait" if field == "duration" else "duration"
+            if not (summary[comp].get(field) or {}).get("count") and (summary[comp].get(other) or {}).get("count"):
+                warnings.append(f"{path}: measured {comp!r} has no {field} samples but "
+                                f"{summary[comp][other]['count']} {other} samples; did you mean {other!r}?")
+            elif comp not in summary:
+                pass
+        elif measured is None and comp not in summary:
+            warnings.append(f"{path}: measured component {comp!r} is not in the run (components: {', '.join(sorted(summary))})")
         n_sim = _simulated_count(r, path)
         entry: dict[str, Any] = {"predicted": predicted, "measured": measured, "n_measured": n, "n_simulated": n_sim,
                                  "source": [comp, field, stat]}
@@ -124,7 +154,13 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
                                 f"before trusting the comparison")
         out[path] = entry
     score = float(np.mean(rel_errors)) if rel_errors else None
+    used = {src[0] for src in mapping.values()}
+    unmatched_measured = sorted(c for c in summary if c not in used)
+    sim_used = {p.split(".")[1] for p in mapping if p.startswith("components.") and len(p.split(".")) > 2}
+    unmatched_simulated = sorted(c for c in r.components if c not in sim_used
+                                 and (r.components[c].get("type") not in ("Source", "Sink", "FanOut", "Merge", "Unbatch")))
     return {"metrics": out, "score": score, "n_metrics": len(out), "measurement_id": run.id, "warnings": warnings,
+            "unmatched_measured": unmatched_measured, "unmatched_simulated": unmatched_simulated,
             "note": "score is the mean absolute relative error over the compared metrics (lower is better)"}
 
 
@@ -184,6 +220,7 @@ def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig 
     With `store`, the calibrated values are recorded per parameter and per originating spec
     (VAL-4), so `calibration_history` can show how a spec's values drift over time."""
     cfg = RunConfig.from_dict(config)
+    metric_map = coerce_metric_map(metric_map)
     if metric_map is None:
         probe = model.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, log_level="off",
                           log_max_rows=0)
@@ -214,7 +251,7 @@ def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig 
         if store is not None:
             res["calibration_id"] = store.save_calibration(
                 model.name, run.id, res["comparison"].get("score"), res["metric_map"], res["best"]["overrides"],
-                res["calibrated_params"], res["model"], label)
+                res["calibrated_params"], res["model"], label, improved=res.get("improved"))
     return res
 
 

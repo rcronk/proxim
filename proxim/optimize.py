@@ -183,7 +183,7 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
         means = {k: float(np.nanmean(reps.metric(k))) for k in reps.metrics()}
         feasible, details = _check_constraints(constraints, means)
         trial = {"params": values, "overrides": overrides, "objective": ci, "feasible": feasible,
-                 "constraints": details, "replications": replications,
+                 "constraints": details, "replications": replications, "seeds": list(reps.seeds),
                  "metrics": {c["metric"]: means.get(c["metric"]) for c in (constraints or []) if c.get("metric")}}
         results.append(trial)
         return trial

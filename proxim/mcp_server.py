@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import functools
 import json
+from .distributions import summarize_samples
+import numpy as np
+import yaml
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any
@@ -63,12 +66,21 @@ class Session:
         self.experiments: dict[str, ExperimentResults] = {}
         self.measurements: dict[str, MeasurementRun] = {}
         self.optimizations: dict[str, dict] = {}
+        self.model_meta: dict[str, dict] = {}
         self._counters: dict[str, int] = {}
         self.library = default_library()
 
     def _id(self, prefix: str) -> str:
         self._counters[prefix] = self._counters.get(prefix, 0) + 1
         return f"{prefix}{self._counters[prefix]}"
+
+    def _register_model(self, m: Model, how: str, derived_from: str | None = None, name: str | None = None) -> str:
+        mid = self._id("m")
+        if name:
+            m.name = name
+        self.models[mid] = m
+        self.model_meta[mid] = {"name": m.name, "derived_from": derived_from, "how": how}
+        return mid
 
     def _model(self, model_id: str) -> Model:
         if model_id not in self.models:
@@ -128,19 +140,45 @@ class Session:
 
     # -- models -------------------------------------------------------------
     @_guard
-    def create_model(self, name: str, description: str = "") -> dict:
+    def create_model(self, name: str, description: str = "") -> dict:   # noqa: D401
         """Create an empty model and return its model_id."""
         mid = self._id("m")
         self.models[mid] = Model(name, description)
         return {"model_id": mid, "name": name}
 
     @_guard
-    def import_model(self, yaml_text: str) -> dict:
-        """Load a model from its YAML definition."""
-        m = Model.from_yaml(yaml_text)
-        mid = self._id("m")
-        self.models[mid] = m
+    def import_model(self, yaml_text: str, base_dir: str | None = None) -> dict:
+        """Load a model from its YAML text. A model whose `library:` lists spec directories needs
+        `base_dir` (the directory the paths are relative to, usually the YAML file's directory); use
+        import_model_file for a file on disk. Specs are otherwise looked up in the built-in library,
+        ~/.proxim/library and the PROXIM_LIBRARY directory."""
+        try:
+            m = Model.from_yaml(yaml_text, base_dir=base_dir)
+        except ModelError as e:
+            try:
+                declared = (yaml.safe_load(yaml_text) or {}).get("library")
+            except Exception:
+                declared = None
+            if declared and "no spec named" in str(e) and base_dir is None:
+                raise ToolError(f"{e}. The model declares library: {declared}, which is relative to the model file; "
+                                f"pass base_dir=<directory of the YAML file>, use import_model_file(path), or set "
+                                f"PROXIM_LIBRARY") from None
+            raise
+        mid = self._register_model(m, "import")
         return {"model_id": mid, "name": m.name, "components": list(m.components), "problems": [p.to_dict() for p in m.validate()]}
+
+    @_guard
+    def import_model_file(self, path: str) -> dict:
+        """Load a model YAML file; its `library:` directories resolve relative to the file."""
+        p = Path(path)
+        return self.import_model(p.read_text(encoding="utf-8"), base_dir=str(p.resolve().parent))
+
+    @_guard
+    def clone_model(self, model_id: str, name: str | None = None) -> dict:
+        """Copy a model under a new id (and optionally a new name) so it can be changed independently."""
+        m = Model.from_dict(self._model(model_id).to_dict())
+        mid = self._register_model(m, "clone", derived_from=model_id, name=name)
+        return {"model_id": mid, "name": m.name, "derived_from": model_id}
 
     @_guard
     def export_model(self, model_id: str) -> dict:
@@ -148,13 +186,15 @@ class Session:
         return {"model_id": model_id, "yaml": self._model(model_id).to_yaml()}
 
     @_guard
-    def describe_model(self, model_id: str) -> dict:
-        """Components, connections, resources, parameters and validation problems of a model."""
+    def describe_model(self, model_id: str, full: bool = False) -> dict:
+        """Components, connections, resources, parameters and validation problems of a model. Empirical
+        sample lists are summarized as '<n values, min, median, max>' unless full=True."""
         m = self._model(model_id)
         d = m.to_dict()
-        return {"model_id": model_id, "name": m.name, "components": d["components"], "connections": d["connections"],
-                "resources": d.get("resources", {}), "parameters": m.parameters(),
-                "problems": [p.to_dict() for p in m.validate()]}
+        out = {"model_id": model_id, "name": m.name, "components": d["components"], "connections": d["connections"],
+               "resources": d.get("resources", {}), "parameters": m.parameters(),
+               "problems": [p.to_dict() for p in m.validate()], **self.model_meta.get(model_id, {})}
+        return out if full else summarize_samples(out)
 
     @_guard
     def add_component(self, model_id: str, name: str, type: str | None = None, params: dict | None = None,
@@ -214,7 +254,7 @@ class Session:
     @_guard
     def run(self, model_id: str, duration: Any = None, seed: int = 0, warmup: Any = 0, items: int | None = None,
             max_events: int | None = None) -> dict:
-        """Run the model once. duration/warmup accept seconds or unit strings like '8 h'. Returns a result_id and summary."""
+        """Run the model once. duration/warmup accept seconds or unit strings like '8 h', '30 min', '14 d', '2 w' (list_units). Returns a result_id and summary."""
         m = self._model(model_id)
         cfg = self._config(duration, warmup, items, max_events)
         r = m.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, max_events=cfg.max_events,
@@ -271,20 +311,37 @@ class Session:
     def run_experiment(self, model_id: str, scenarios: list[dict], replications: int = 3, duration: Any = None,
                        warmup: Any = 0, items: int | None = None, base_seed: int = 0, parallel: bool = True,
                        metrics: list[str] | None = None) -> dict:
-        """Run scenarios [{name, overrides}] with N seeded replications each (same seeds across scenarios)."""
+        """Run scenarios [{name, overrides}] with N seeded replications each (same seeds across scenarios).
+        Overrides take unit strings ('1 min'), {scale: f} to scale what is there, or null to unset a parameter.
+        The response carries a per-metric table and paired `comparisons` of every scenario against the first
+        (mean difference, CI, p-value), so compare_scenarios is only needed for other pairs."""
         m = self._model(model_id)
         self._check_reps(replications, len(scenarios))
         cfg = self._config(duration, warmup, items)
-        scs = [Scenario(s["name"], s.get("overrides", {}), s.get("description", "")) for s in scenarios]
+        scs = []
+        for sc in scenarios:
+            if not isinstance(sc, dict):
+                raise ToolError("each scenario is a dict {name, overrides}")
+            name = sc.get("name")
+            if not name:
+                ov = sc.get("overrides") or {}
+                if not ov:
+                    raise ToolError("each scenario needs a name (and overrides, unless it is the baseline); "
+                                    "a scenario with overrides but no name is named after them")
+                name = ";".join(f"{k}={v}" for k, v in ov.items())
+            scs.append(Scenario(name, sc.get("overrides", {}), sc.get("description", "")))
         exp = run_experiment(m, scs, replications, cfg, base_seed=base_seed, parallel=parallel)
         eid = self._id("e")
         self.experiments[eid] = exp
         self.store.save_experiment(exp, m, label=eid)
         metrics = metrics or self._default_metrics(exp)
         comps = {met: exp.comparisons(met) for met in metrics} if len(exp.scenarios) > 1 else {}
+        warn = []
+        if replications < 3:
+            warn.append(f"replications={replications}: paired confidence intervals and p-values are unreliable below 3")
         return {"experiment_id": eid, "model_id": model_id, "scenarios": list(exp.scenarios), "base": next(iter(exp.scenarios)),
                 "table": {met: exp.table(met) for met in metrics},
-                "comparisons": {met: c for met, c in comps.items() if c}}
+                "comparisons": {met: c for met, c in comps.items() if c}, "warnings": warn}
 
     @staticmethod
     def _default_metrics(exp: ExperimentResults) -> list[str]:
@@ -320,7 +377,9 @@ class Session:
     def sensitivity(self, model_id: str, objective: str, minimize: bool = True, duration: Any = None, warmup: Any = 0,
                     items: int | None = None, replications: int = 3, speedup: float = 0.2, capacity_delta: int = 1,
                     parallel: bool = True) -> dict:
-        """Rank components by how much the objective improves when each is made faster or bigger."""
+        """Rank components by how much the objective improves when each is made faster or bigger: service times,
+        delays, poller periods and overheads are scaled by `speedup`, capacities grow by `capacity_delta`, pipeline
+        step durations are scaled. `significant` comes from the paired replications and is unreliable below 3."""
         m = self._model(model_id)
         self._check_reps(replications)
         cfg = self._config(duration, warmup, items)
@@ -333,7 +392,9 @@ class Session:
                  warmup: Any = 0, items: int | None = None, trials: int = 20, replications: int = 1,
                  method: str = "random", constraints: list[dict] | None = None, seed: int = 0, parallel: bool = True) -> dict:
         """Search a parameter space {path: {type: int|float|scale|choice, low, high|values}} for the best objective
-        (a metric path or {expr: "m['a'] + 2*m['b']"}); constraints [{metric, min, max}]. Returns trials and a new model_id."""
+        (a metric path or {expr: "m['a'] + 2*m['b']"}); constraints [{metric, min, max}]. Returns the trials (each with
+        its overrides, objective CI and the seeds it ran with, so `run` with that seed reproduces it) and the model_id
+        of a copy of the model with the best overrides applied (export_model shows it)."""
         m = self._model(model_id)
         if trials < 1 or trials > self.limits.max_trials:
             raise ToolError(f"trials must be between 1 and {self.limits.max_trials}")
@@ -343,9 +404,8 @@ class Session:
         oid = self._id("o")
         self.optimizations[oid] = res
         if res.get("model"):
-            new_id = self._id("m")
-            self.models[new_id] = Model.from_dict(res["model"])
-            res["model_id"] = new_id
+            res["model_id"] = self._register_model(Model.from_dict(res.pop("model")), "optimize", derived_from=model_id,
+                                                   name=f"{m.name} (optimized {oid})")
         res["optimization_id"] = oid
         return res
 
@@ -353,7 +413,10 @@ class Session:
     @_guard
     def import_measurements(self, kind: str, source: str, options: dict | None = None) -> dict:
         """Import real measurements. kind: csv, github_actions, gitlab_ci, fio, iperf3, ping, json (a saved run).
-        source: a file path, or for github_actions 'owner/repo' to fetch live (needs GITHUB_TOKEN)."""
+        source: a file path, or for github_actions 'owner/repo' to fetch live (needs GITHUB_TOKEN). A csv has columns
+        component, duration (or start,end) and optionally kind (service|wait|arrival: a wait row is a queue wait, an
+        arrival row's gap feeds a Source spec), size and attributes; options {columns: {component: ..., duration: ...}}
+        renames columns. describe_measurements shows the result."""
         options = options or {}
         if kind == "csv":
             run = import_csv(source, **options)
@@ -390,18 +453,33 @@ class Session:
 
     @_guard
     def validate_against_measurements(self, result_id: str, measurement_id: str, metric_map: dict | None = None) -> dict:
-        """Error of simulated metrics against measured ones (mean absolute relative error as the score)."""
-        mm = {k: tuple(v) for k, v in metric_map.items()} if metric_map else None
-        return compare_to_measurements(self._results(result_id), self._measurement(measurement_id), mm)
+        """Error of simulated metrics against measured ones (mean absolute relative error as the score). Metrics are
+        matched by normalized component name (case, hyphen/underscore) or by the component's spec name; a measured
+        'job/step' matches a Pipeline step. metric_map {metric path: [measured component, "duration"|"wait", stat]}
+        names the pairs yourself (describe_measurements shows which field each measured component has). The result
+        lists unmatched_measured and unmatched_simulated components and warns when a mapped field has no samples."""
+        return compare_to_measurements(self._results(result_id), self._measurement(measurement_id), metric_map)
+
+    @_guard
+    def describe_measurements(self, measurement_id: str) -> dict:
+        """A measurement run's components with their duration and wait sample counts and statistics, for building
+        a metric_map."""
+        run = self._measurement(measurement_id)
+        return {"measurement_id": run.id, "source": run.source, "collected_at": run.collected_at, "records": len(run.records),
+                "components": run.summary(), "metadata": run.metadata}
 
     @_guard
     def calibrate(self, model_id: str, measurement_id: str, space: dict, duration: Any = None, warmup: Any = 0,
                   items: int | None = None, trials: int = 20, replications: int = 1, method: str = "random",
                   metrics: list[str] | None = None, parallel: bool = True, seed: int = 0,
                   metric_map: dict | None = None, label: str = "") -> dict:
-        """Tune parameters within bounds so the model reproduces the measurements; returns a calibrated model_id.
-        metric_map maps a simulated metric path to [measured component, "duration"|"wait", stat]; without it the
-        metrics are matched by component name. Every calibration is recorded for calibration_history."""
+        """Tune parameters within bounds so the model reproduces the measurements; returns the trials, the error before
+        and after (`baseline`, `comparison`, `improved`) and the model_id of a calibrated copy. metric_map maps a
+        simulated metric path to [measured component, "duration"|"wait", stat]; describe_measurements shows which
+        field a measured component has samples for. Without a map, metrics are matched by normalized component or
+        spec name. A space entry of type "scale" multiplies a parameter (a distribution keeps its shape); low:high
+        replaces it with a constant. Every calibration is recorded in the session store (store_path) for
+        calibration_history, with its `improved` flag."""
         m = self._model(model_id)
         if trials < 1 or trials > self.limits.max_trials:
             raise ToolError(f"trials must be between 1 and {self.limits.max_trials}")
@@ -409,11 +487,9 @@ class Session:
         mm = {k: tuple(v) for k, v in metric_map.items()} if metric_map else None
         res = _calibrate(m, self._measurement(measurement_id), space, cfg, trials, replications, method, seed, parallel,
                          metrics=metrics, metric_map=mm, store=self.store, label=label)
-        res.pop("trials", None)
         if res.get("model"):
-            new_id = self._id("m")
-            self.models[new_id] = Model.from_dict(res["model"])
-            res["model_id"] = new_id
+            res["model_id"] = self._register_model(Model.from_dict(res.pop("model")), "calibrate", derived_from=model_id,
+                                                   name=f"{m.name} (calibrated{': ' + label if label else ''})")
         return res
 
     @_guard
@@ -423,16 +499,42 @@ class Session:
         return _history(self.store, spec=spec, path=path, component=component, model=model)
 
     @_guard
-    def record_prediction(self, name: str, model_id: str, result_id: str, metrics: list[str], notes: str = "") -> dict:
-        """Store predicted metric values before changing the real system, for later checking."""
-        pid = _record(self.store, name, self._model(model_id), self._results(result_id), metrics, notes)
+    def record_prediction(self, name: str, model_id: str | None = None, result_id: str | None = None,
+                          metrics: list[str] | None = None, notes: str = "", experiment_id: str | None = None,
+                          scenario: str | None = None) -> dict:
+        """Store predicted metric values before changing the real system, for later checking with check_prediction.
+        Give either a result_id (a run), or an experiment_id and scenario name (the scenario's mean over
+        replications). Predictions live in the session store (store_path), not in save_session files."""
+        if not metrics:
+            raise ToolError("record_prediction needs the list of metric paths to record")
+        if experiment_id is not None:
+            if experiment_id not in self.experiments:
+                raise ToolError(f"unknown experiment_id {experiment_id!r}")
+            exp = self.experiments[experiment_id]
+            if scenario not in exp.scenarios:
+                raise ToolError(f"unknown scenario {scenario!r}; scenarios: {list(exp.scenarios)}")
+            reps = exp.scenarios[scenario]
+            values = {m: float(np.nanmean(reps.metric(m))) for m in metrics}
+            model = self._model(model_id) if model_id else None
+            pid = self.store.save_prediction(name, values, model, notes or f"experiment {experiment_id}, scenario {scenario}")
+            return {"prediction_id": pid, "name": name, "metrics": values, "experiment_id": experiment_id, "scenario": scenario}
+        if result_id is None:
+            raise ToolError("record_prediction needs a result_id, or an experiment_id and scenario")
+        model = self._model(model_id) if model_id else Model.from_dict(self._results(result_id).model_dict or {"name": "unknown"})
+        pid = _record(self.store, name, model, self._results(result_id), metrics, notes)
         return {"prediction_id": pid, "name": name, "metrics": {m: self._results(result_id).metric(m) for m in metrics}}
 
     @_guard
     def check_prediction(self, prediction_id: str, measurement_id: str, metric_map: dict | None = None) -> dict:
-        """Compare a stored prediction with measurements taken after the change."""
-        mm = {k: tuple(v) for k, v in metric_map.items()} if metric_map else None
-        return _check(self.store, prediction_id, self._measurement(measurement_id), mm)
+        """Compare a stored prediction with measurements taken after the change. Metrics without a measured
+        counterpart are listed under `unmatched` and excluded from the score."""
+        from .validation import coerce_metric_map
+        out = _check(self.store, prediction_id, self._measurement(measurement_id), coerce_metric_map(metric_map))
+        out["unmatched"] = [p for p, e in (out.get("metrics") or {}).items() if e.get("measured") is None]
+        if out["unmatched"]:
+            out.setdefault("warnings", []).append(f"{len(out['unmatched'])} of {len(out.get('metrics') or {})} predicted metrics "
+                                                  f"have no measured counterpart: {', '.join(out['unmatched'])}")
+        return out
 
     @_guard
     def list_predictions(self) -> list[dict]:
@@ -458,31 +560,42 @@ class Session:
 
     @_guard
     def save_session(self, path: str) -> dict:
-        """Save all models, results, experiments and measurements to a JSON file."""
+        """Save all models, results, experiments and measurements to a JSON file. Predictions and calibrations
+        are not in it: they live in the SQLite session store (store_path) and are already persistent."""
         self.save(path)
-        return {"path": path, "models": len(self.models), "results": len(self.results)}
+        return {"path": path, "models": len(self.models), "results": len(self.results), "experiments": len(self.experiments),
+                "measurements": len(self.measurements), "store": str(self.store.path)}
 
     @_guard
     def load_session(self, path: str) -> dict:
-        """Load a saved session file."""
+        """Load a saved session file (models, results, experiments, measurements)."""
         self.load(path)
-        return {"path": path, "models": list(self.models), "results": list(self.results)}
+        return {"path": path, "models": list(self.models), "results": list(self.results), "experiments": list(self.experiments),
+                "measurements": list(self.measurements)}
+
+    @_guard
+    def list_units(self) -> dict:
+        """Unit strings accepted in durations and parameters, by dimension."""
+        from . import units as u
+        return {"time": sorted(u._TIME), "data": sorted(u._DATA), "note": "a quantity is '<number> <unit>', e.g. '5 min', '2 w', '4 KB'"}
 
     @_guard
     def status(self) -> dict:
-        """Ids of everything in this session and the run limits in force."""
-        return {"models": {k: v.name for k, v in self.models.items()}, "results": list(self.results),
-                "experiments": list(self.experiments), "measurements": list(self.measurements),
-                "limits": asdict(self.limits)}
+        """Ids of everything in this session and the run limits in force. models: id -> {name, derived_from, how}."""
+        return {"models": {k: self.model_meta.get(k, {"name": v.name, "derived_from": None, "how": "import"})
+                           for k, v in self.models.items()},
+                "results": list(self.results), "experiments": list(self.experiments), "measurements": list(self.measurements),
+                "store": str(self.store.path), "limits": asdict(self.limits)}
 
 
 TOOL_METHODS = [
-    "list_component_types", "list_specs", "get_spec", "create_spec", "create_model", "import_model", "export_model",
+    "list_component_types", "list_specs", "get_spec", "create_spec", "create_model", "import_model", "import_model_file",
+    "clone_model", "export_model",
     "describe_model", "add_component", "remove_component", "add_resource", "connect", "set_parameter", "validate_model",
     "run", "get_results", "get_metric", "list_metrics", "analyze_bottlenecks", "critical_path", "explain",
     "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "import_measurements", "propose_specs",
-    "validate_against_measurements", "calibrate", "calibration_history", "record_prediction", "check_prediction", "list_predictions",
-    "save_session", "load_session", "status",
+    "validate_against_measurements", "describe_measurements", "calibrate", "calibration_history", "record_prediction", "check_prediction", "list_predictions",
+    "save_session", "load_session", "list_units", "status",
 ]
 
 

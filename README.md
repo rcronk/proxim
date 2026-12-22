@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 226 tests).
+and each is traced to a test (`uv run pytest`, 232 tests).
 
 ## Install
 
@@ -239,16 +239,22 @@ uv run proxim-mcp            # stdio; or: uv run proxim mcp -- --max-duration 1e
 
 Claude Code: `claude mcp add proxim -- uv --directory /path/to/proxim run proxim-mcp`.
 
-Tools (37): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
-`import_model`, `export_model`, `describe_model`, `add_component`, `remove_component`,
+Tools (41): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
+`import_model`, `import_model_file`, `clone_model`, `export_model`, `describe_model`, `add_component`, `remove_component`,
 `add_resource`, `connect`, `set_parameter`, `validate_model`, `run`, `get_results`,
 `get_metric`, `list_metrics`, `analyze_bottlenecks`, `critical_path`, `explain`,
 `run_experiment`, `compare_scenarios`, `sweep`, `sensitivity`, `optimize`,
-`import_measurements`, `propose_specs`, `validate_against_measurements`, `calibrate`,
-`calibration_history`, `record_prediction`, `check_prediction`, `list_predictions`, `save_session`, `load_session`,
-`status`. Every call is bounded (simulated duration, events, replications, trials, wall time)
+`import_measurements`, `propose_specs`, `validate_against_measurements`, `describe_measurements`,
+`calibrate`, `calibration_history`, `record_prediction`, `check_prediction`, `list_predictions`,
+`save_session`, `load_session`, `list_units`, `status`. Every call is bounded (simulated duration, events, replications, trials, wall time)
 so an agent cannot start an unbounded run. Results are referenced by id and sessions can be
-saved and reloaded.
+saved and reloaded; predictions and calibrations persist in the session's SQLite store.
+`import_model_file` resolves a model's `library:` directories relative to the file (`import_model`
+takes `base_dir` for the same purpose); `describe_model` summarizes empirical sample lists unless
+`full=True`; `calibrate` and `optimize` return a derived `model_id` (named and marked
+`derived_from` in `status`) rather than the whole model; `record_prediction` takes a
+`result_id` or an `experiment_id` and scenario name. Experiments and sensitivity warn when
+replications are below 3.
 
 ## Spec library
 

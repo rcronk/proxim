@@ -284,6 +284,9 @@ class ResultsStore:
         CREATE INDEX IF NOT EXISTS cal_spec ON calibrated_params(spec);
         CREATE INDEX IF NOT EXISTS cal_path ON calibrated_params(path);
         """)
+        cols = {r[1] for r in c.execute("PRAGMA table_info(calibrations)").fetchall()}
+        if "improved" not in cols:
+            c.execute("ALTER TABLE calibrations ADD COLUMN improved INTEGER")
         c.commit()
 
     def save_experiment(self, exp: ExperimentResults, model: Model | dict | None = None, label: str = "") -> str:
@@ -352,13 +355,16 @@ class ResultsStore:
 
     # -- calibration history (VAL-4) ------------------------------------------
     def save_calibration(self, model_name: str, measurement_id: str, score: float | None, metric_map: dict,
-                         overrides: dict, params: list[dict], model_dict: dict | None = None, label: str = "") -> str:
+                         overrides: dict, params: list[dict], model_dict: dict | None = None, label: str = "",
+                         improved: bool | None = None) -> str:
         """Record one calibration: its overall score and, per calibrated path, the resolved value
         and the spec the component came from, so later calls can show drift per spec."""
         cid = uuid.uuid4().hex[:12]
-        self.conn.execute("INSERT INTO calibrations VALUES (?,?,?,?,?,?,?,?,?)",
+        self.conn.execute("INSERT INTO calibrations (id, created, model, measurement_id, label, score, metric_map, overrides, "
+                          "model_dict, improved) VALUES (?,?,?,?,?,?,?,?,?,?)",
                           (cid, _now(), model_name, measurement_id, label, score, json.dumps(metric_map),
-                           json.dumps(overrides, default=str), json.dumps(model_dict or {}, default=str)))
+                           json.dumps(overrides, default=str), json.dumps(model_dict or {}, default=str),
+                           None if improved is None else int(improved)))
         for p in params:
             self.conn.execute("INSERT INTO calibrated_params (calibration_id, path, component, spec, param, override, value, mean)"
                               " VALUES (?,?,?,?,?,?,?,?)",
@@ -376,7 +382,7 @@ class ResultsStore:
             if val is not None:
                 where.append(f"{col}=?")
                 args.append(val)
-        sql = ("SELECT c.id AS calibration_id, c.created, c.model, c.measurement_id, c.label, c.score, "
+        sql = ("SELECT c.id AS calibration_id, c.created, c.model, c.measurement_id, c.label, c.score, c.improved, "
                "p.path, p.component, p.spec, p.param, p.override, p.value, p.mean "
                "FROM calibrated_params p JOIN calibrations c ON c.id = p.calibration_id")
         if where:
@@ -387,6 +393,7 @@ class ResultsStore:
             d = dict(r)
             d["override"] = json.loads(d["override"]) if d["override"] else None
             d["value"] = json.loads(d["value"]) if d["value"] else None
+            d["improved"] = None if d.get("improved") is None else bool(d["improved"])
             out.append(d)
         return out
 

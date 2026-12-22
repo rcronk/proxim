@@ -383,6 +383,28 @@ runners are not) and reported 13 friction points; each is fixed with a test in
 | No command summarized a measurement run file | `proxim measurements RUN.json`. |
 | "0.00872 ns" float noise | Times under 1 ns print as 0 s. |
 
+### Changes from the agent-driven MCP round (2026-12-22, loop model through Session tools only)
+
+A fresh agent using only the MCP tool methods and their docstrings reached the same conclusions
+(timers dominate, 1-minute timers cut the mean 48%, PC-always-on is not significant at n=5) and
+reported 21 friction points; the fixes are tested in `tests/test_agent_mcp_round.py`.
+
+| Finding | Change |
+|---|---|
+| `import_model(yaml_text)` could not resolve a model's relative `library:` | `base_dir` argument, `import_model_file(path)`, and an error that names the declared directories and PROXIM_LIBRARY. |
+| `describe_model` dumped every empirical sample (75 KB) | Sample lists are summarized unless `full=True`. |
+| A wrong `metric_map` field returned a silent null; a wrong shape was a Python error | Validation names the shape; a mapped field with no samples warns "did you mean wait"; `unmatched_measured`/`unmatched_simulated` are listed; `describe_measurements` shows each component's duration and wait counts. |
+| Only 1 of 4 measured components auto-matched | A component also matches by its spec's last name segment (`home-projects/apply-inbox` matches `apply-inbox`). |
+| Scenario without a name was a KeyError | Scenarios with overrides are named after them; a bare scenario needs a name. |
+| No path from an experiment to a prediction | `record_prediction(experiment_id, scenario)` records the scenario's means. |
+| Derived models were indistinguishable | `clone_model`; calibrate/optimize name their copies and `status` shows `derived_from` and `how`; responses no longer embed the whole model, calibrate returns its trials. |
+| A rejected calibration still looked calibrated in the history | History entries carry `improved`. |
+| Significance at 2 replications | Experiments and sensitivity carry a warning below 3 replications. |
+| Internal batch kinds listed as items with 0 completed | Kinds no Source emits are left out of the Items table when nothing completed. |
+| `save_session` under-reported; persistence of predictions undocumented | Counts for experiments and measurements plus the store path; docstrings say what lives where. |
+| `2w`, `1 minute` rejected | Unit aliases for weeks, minute(s), second(s); `list_units` tool. |
+| Optimize trials could not be reproduced | Each trial carries its seeds. The "exactly 100 s apart" objectives were real: the downstream 5-minute sync grid quantizes each event's latency change to whole periods. |
+
 ### Recalibrating the loop model (2026-12-22, later)
 
 | Finding | Change |

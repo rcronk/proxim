@@ -580,3 +580,16 @@ def _fit_one(fam: str, x: np.ndarray, positive: bool) -> FitResult | None:
         return FitResult(fam, {"low": lo, "mode": lo + c * (hi - lo), "high": hi}, _aic(3, ll),
                          float(ks.statistic), float(ks.pvalue))
     return None
+
+
+def summarize_samples(obj):
+    """Replace long empirical sample lists with a short summary string, for printing or for an agent."""
+    if isinstance(obj, dict):
+        if obj.get("dist") == "empirical" and isinstance(obj.get("samples"), list) and len(obj["samples"]) > 8:
+            xs = sorted(obj["samples"])
+            return {"dist": "empirical", "samples": f"<{len(xs)} values, min {xs[0]:.4g}, median {xs[len(xs) // 2]:.4g}, "
+                                                    f"max {xs[-1]:.4g}>"}
+        return {k: summarize_samples(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [summarize_samples(v) for v in obj]
+    return obj

@@ -114,8 +114,12 @@ def sensitivity(model: Model, config: RunConfig | dict, objective: str, minimize
     ranking.sort(key=lambda x: -x["improvement"])
     for i, row in enumerate(ranking, start=1):
         row["rank"] = i
+    warn = []
+    if replications < 3:
+        warn.append(f"replications={replications}: confidence intervals and significance are unreliable below 3; "
+                    f"use replications=5 or more before acting on the ranking")
     return {"objective": objective, "minimize": minimize, "baseline": base, "speedup": speedup,
-            "capacity_delta": capacity_delta, "replications": replications, "ranking": ranking,
+            "capacity_delta": capacity_delta, "replications": replications, "ranking": ranking, "warnings": warn,
             "experiment": exp.to_dict()}
 
 
@@ -183,19 +187,8 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
     window, item kinds that never completed, and kinds with fewer than 30 completions."""
     r = _as_results(results)
     out = []
-    params = {}
-    for c in ((r.model_dict or {}).get("components") or []):
-        p = dict(c.get("params") or {})
-        if c.get("spec"):
-            try:
-                from .specs import default_library
-                sp = default_library().resolve(c["spec"])
-                p = {**sp.params_for(c.get("fidelity") or sp.fidelity), **p}
-            except Exception:
-                pass
-        params[c.get("name")] = p
-    source_kinds = {params[n].get("kind", "item") for n, c in r.components.items()
-                    if c.get("type") == "Source" and n in params}
+    params = _component_params(r)
+    source_kinds = _source_kinds(r, params)
     for name, c in r.components.items():
         if c.get("type") == "Source" and c.get("generated", 0) == 0:
             ia = params.get(name, {}).get("interarrival")
@@ -214,6 +207,28 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
             out.append({"kind": "few_samples", "component": kind, "severity": "warning",
                         "message": f"only {n} items of kind {kind!r} completed; percentiles are unreliable below 30"})
     return out
+
+
+def _component_params(r: Results) -> dict[str, dict]:
+    """Effective parameters per top-level component (spec values merged with overrides), best effort."""
+    params = {}
+    for c in ((r.model_dict or {}).get("components") or []):
+        p = dict(c.get("params") or {})
+        if c.get("spec"):
+            try:
+                from .specs import default_library
+                sp = default_library().resolve(c["spec"])
+                p = {**sp.params_for(c.get("fidelity") or sp.fidelity), **p}
+            except Exception:
+                pass
+        params[c.get("name")] = p
+    return params
+
+
+def _source_kinds(r: Results, params: dict[str, dict] | None = None) -> set[str]:
+    """Item kinds that Sources emit; other kinds (pipeline steps, batches) are internal."""
+    params = params if params is not None else _component_params(r)
+    return {params[n].get("kind", "item") for n, c in r.components.items() if c.get("type") == "Source" and n in params}
 
 
 def _mean_of(spec: Any) -> float | None:
@@ -338,8 +353,11 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
         if c.get("type") == "Sink":
             for k in (c.get("by_kind") or {}):
                 sinks_by_kind.setdefault(k, []).append(sname)
+    src_kinds = _source_kinds(r)
     for kind, it in r.items.items():
         lat = it["latency"]
+        if it.get("completed", 0) == 0 and src_kinds and kind not in src_kinds:
+            continue      # internal kinds (pipeline steps, poller batches) are absorbed, never completed
         for sname in (sinks_by_kind.get(kind) or []) if len(sinks_by_kind.get(kind) or []) > 1 else []:
             sc = r.components[sname]
             sl = (sc.get("latency_by_kind") or {}).get(kind) or {}
