@@ -112,6 +112,15 @@ closed-loop Python benchmark, so the plateau it shows (near 20,000 reads a secon
 benchmark's own limit as much as the disk's: fio on the same disk reached 90,000 a second at
 depth 16. The example shows the method; it is not a statement about the device.
 
+A device whose service time depends on its load:
+[examples/disk_depth_sweep.py](examples/disk_depth_sweep.py) works from blktrace captures of fio
+at depths 1 to 64 on the same disk. The trace shows no queue in front of the device (it takes
+all 64 at once) and its own time rising from 154 us to 465 us, so the model is a `Server` whose
+`load_factor` reads `state.busy`, with a `Delay` for the time fio sees outside the device. Fitted
+on depths 4, 16 and 64, it predicts depths 2, 8 and 32 within 8.4% on IOPS and 12.2% on time in
+the device. The summary per depth is in
+[examples/data/disk_blktrace_sweep.json](examples/data/disk_blktrace_sweep.json).
+
 A model with no Sink is a closed loop: a `Source` with a `count` releases a fixed population
 that circulates through a `Merge`. Nothing completes, so item latency is empty and the report
 says so in a note; read the loop from the device's `throughput` and its wait and service.

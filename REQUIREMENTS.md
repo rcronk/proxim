@@ -740,10 +740,38 @@ from them, cold. It raised 20 points. Fixed, each with a test unless marked:
 | The component reference and the `Session` class were hard to find | README points at `proxim types -v`; `Session` has a docstring (no test). |
 | The disk example reads as the device's limit | README and the example say it measures a Python benchmark; fio reached 90,000 a second at depth 16. The example prints progress. |
 
-Open from this round: the device's service time rises with load across the captures (129 us at
-depth 1, 146 us at depth 16), and five captures at four depths do not pin the curve; a depth
-sweep under blktrace would. A closed loop has no per-pass latency metric; it is read from the
+Open from this round: a closed loop has no per-pass latency metric; it is read from the
 device's wait and service. `Resource` reports no `queue.max`.
+
+### Depth sweep under blktrace (2026-12-22)
+
+Seven more captures of the same disk: fio random 4 KiB direct reads (libaio, two seconds each) at
+depths 1, 2, 4, 8, 16, 32 and 64; 4.5 million blkparse lines, none skipped.
+
+| depth | requests: blktrace / fio | IOPS: blktrace / fio | time in device mean | p95 | queue wait | outside the device |
+|---|---|---|---|---|---|---|
+| 1 | 11,313 / 11,313 | 5,657 / 5,654 | 154 us | 171 us | 2.3 us | 9 us |
+| 2 | 22,342 / 22,342 | 11,171 / 11,165 | 159 us | 171 us | 1.9 us | 10 us |
+| 4 | 42,393 / 42,393 | 21,198 / 21,186 | 163 us | 229 us | 1.7 us | 17 us |
+| 8 | 86,682 / 86,682 | 43,343 / 43,319 | 155 us | 198 us | 1.5 us | 22 us |
+| 16 | 132,607 / 132,608 | 66,280 / 66,271 | 205 us | 342 us | 1.4 us | 30 us |
+| 32 | 203,370 / 203,368 | 101,666 / 101,633 | 271 us | 503 us | 1.2 us | 38 us |
+| 64 | 240,744 / 240,744 | 120,283 / 120,192 | 465 us | 1,315 us | 1.2 us | 62 us |
+
+The device takes every request at once at every depth (queue wait stays near 1 us, peak in flight
+equals the depth), so the load dependence is inside it: flat to depth 8, then rising about 5 us
+per request in flight. `examples/disk_depth_sweep.py` models that with `load_factor` reading
+`state.busy` and a Delay for the time outside; fitted on depths 4, 16 and 64 it predicts 2, 8 and
+32 within 8.4% on IOPS and 12.2% on time in the device (the largest miss is depth 32).
+
+What the sweep showed in the importer, fixed with a test:
+
+| Seen | Change |
+|---|---|
+| fio pages itself in with a burst of about 80 readahead reads before the job and a few more as it exits. They stretched the rate window (IOPS 13% under fio's at depths 1 to 4) and made the depth-1 job look like depth 11 | Requests at either end, up to 1% of the total, that an idle stretch of over 1% of the window separates from the steady run are left out of the rate and of `queue_depth`; `outside_window` counts them and `peak_in_flight` still includes them. A cache flush in flight is not idle, so a job stalled on fsync is still averaged over all of it. All thirteen job directions of both capture sets are within 0.1% of fio. |
+
+The requests counted above are those within the window. The captures stay out of the repository;
+the summary per depth and the depth-1 times are in `examples/data/disk_blktrace_sweep.json`.
 
 ### First look in a real browser (2026-12-22)
 

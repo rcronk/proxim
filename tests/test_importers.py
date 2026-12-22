@@ -688,3 +688,22 @@ def test_imp_time_outside_the_device_and_stable_ids(tmp_path, capsys):
     f = s.import_measurements("json", str(tmp_path / "fio.json"))
     d = s.describe_measurements(m["measurement_id"], fio_measurement_id=f["measurement_id"])
     assert d["time_outside_device"][0]["outside"] == pytest.approx(20e-6, rel=0.02)
+
+
+def test_imp_a_startup_burst_of_page_ins_is_outside_the_job():
+    """Seen on the depth sweep: fio pages itself in with a burst of readahead reads, then pauses, then runs its job.
+    The burst stretched the rate window (IOPS 13% under fio's) and made a depth-1 job look like depth 11."""
+    from proxim.importers import import_blktrace
+    rows = []
+    for j in range(12):                                   # twelve readahead reads in the device together
+        rows += [(0.0100 + j * 1e-6, "Q", "RA", f"{500000 + 64 * j} + 64 [fio]"),
+                 (0.0101 + j * 1e-6, "D", "RA", f"{500000 + 64 * j} + 64 [fio]"),
+                 (0.0110 + j * 1e-6, "C", "RA", f"{500000 + 64 * j} + 64 [0]")]
+    for i in range(2000):                                 # the job, 0.3 s later: one read at a time, 1 ms apart
+        t = 0.3 + i * 0.001
+        rows += [(t, "Q", "R", f"{1000 + 8 * i} + 8 [fio]"), (t + 0.00001, "D", "R", f"{1000 + 8 * i} + 8 [fio]"),
+                 (t + 0.0002, "C", "R", f"{1000 + 8 * i} + 8 [0]")]
+    e = import_blktrace(_blk(*sorted(rows)), processes=["fio"]).extras["8,0/read"]
+    assert e["iops"] == pytest.approx(1000, rel=0.01)
+    assert e["queue_depth"] == 1 and e["peak_in_flight"] == 12 and e["total_ios"] == 2012
+    assert e["outside_window"] == 12

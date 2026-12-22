@@ -1,6 +1,7 @@
 """Storage importers (IMP-3): fio JSON output and blktrace (blkparse text)."""
 from __future__ import annotations
 
+import bisect
 import math
 import re
 from collections import Counter
@@ -340,23 +341,41 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None,
     def facts(dev: str, recs: list) -> dict[str, Any]:
         st, own = stats[dev], kept[dev]
         # Rates are over the active window of these requests, not the whole capture, which starts before the
-        # workload and stops after it. A real program also issues a stray request or two well apart from its
-        # steady run (fio reads its file's layout first): up to three completions at either end that a gap of over
-        # 5% of the whole window cuts off from the rest are left out of the rate. A slow start is not stray: a
+        # workload and stops after it. A real program also issues requests well apart from its steady run (fio
+        # reads its file's layout and pages itself in with a burst of readahead first): up to 1% of the completions
+        # at either end that a gap of over 5% of the whole window cuts off from the rest are left out of the rate
+        # and of the queue depth. A slow start is not stray: a
         # job that stalls on its first fsyncs and then runs is averaged over all of it, as fio reports it.
-        ends = sorted(r[2] for r in recs)
+        by_end = sorted(recs, key=lambda r: r[2])
+        ends = [r[2] for r in by_end]
         n = len(ends)
-        first, last, edge, gap = 0, n - 1, min(3, n // 100), 0.05 * (ends[-1] - ends[0])
+        # idle[k]: how long the device held none of these requests after the k-th completion
+        # (a cache flush in flight is activity too: a job that fsyncs waits on flushes between its writes)
+        flushes = sorted(flush_recs[dev], key=lambda f: f[1])
+        flush_ends = [f[1] for f in flushes]
+        idle, soonest = [0.0] * n, math.inf
+        for k in range(n - 1, -1, -1):
+            j = bisect.bisect_right(flush_ends, ends[k])
+            nxt = min(soonest, flushes[j][0]) if j < len(flushes) else soonest
+            idle[k] = max(0.0, nxt - ends[k]) if nxt < math.inf else 0.0
+            soonest = min(soonest, by_end[k][1])
+        first, last, edge, gap = 0, n - 1, n // 100, 0.01 * (ends[-1] - ends[0])
         for k in range(edge):
-            if ends[k + 1] - ends[k] > gap:
+            if idle[k] > gap:
                 first = k + 1
-            if ends[n - 1 - k] - ends[n - 2 - k] > gap:
+            if idle[n - 2 - k] > gap:
                 last = min(last, n - 2 - k)
         if first == 0 and last == n - 1:      # nothing stray: from the first issue (or queue) to the last completion
             lo = min(min(r[1] for r in recs), st["arrivals"][0] if st["arrivals"] and n == len(st["recs"]) else math.inf)
-            hi, counted = ends[-1], n
+            hi, counted, depth = ends[-1], n, int(own["peak"])
         else:
             lo, hi, counted = ends[first], ends[last], last - first
+            # the most this device held at once of the kept requests, within the window
+            steps = sorted([(r[1], 1) for r in st["recs"] if lo <= r[2] <= hi] + [(r[2], -1) for r in st["recs"] if lo <= r[2] <= hi])
+            depth = now = 0
+            for _, step in steps:
+                now += step
+                depth = max(depth, now)
         span = hi - lo
         rate = counted / span if span > 0 else 0.0
         mean_d2c = sum(r[2] - r[1] for r in recs) / n
@@ -364,9 +383,11 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None,
         total = sum(sizes)
         # mean in flight by Little's law (rate x time in the device), so it shares the window of the rate
         out = {"iops": rate, "bandwidth": rate * total / n,
-               "queue_depth": int(own["peak"]), "peak_in_flight": int(own["peak"]), "mean_in_flight": rate * mean_d2c,
+               "queue_depth": depth, "peak_in_flight": int(own["peak"]), "mean_in_flight": rate * mean_d2c,
                "total_ios": len(recs), "block_size": int(Counter(sizes).most_common(1)[0][0]),
                "mean_request_bytes": total / len(recs), "window": [round(lo, 9), round(hi, 9)]}
+        if counted < n - 1:
+            out["outside_window"] = n - 1 - counted       # requests apart from the steady run, at either end
         if processes is not None:
             out["device_peak_in_flight"] = int(st["peak"])
         return out
