@@ -672,6 +672,9 @@ class Session:
         elif kind == "fio":
             run = import_fio(source)
         elif kind == "blktrace":
+            unknown = sorted(set(options) - {"devices"})
+            if unknown:
+                raise ToolError(f"blktrace takes one option, devices ({{\"8,0\": \"sda\"}}); not {', '.join(unknown)}")
             run = import_blktrace(source, **options)
         elif kind == "iperf3":
             run = import_iperf3(source)
@@ -687,13 +690,32 @@ class Session:
 
     @_guard
     def propose_specs(self, measurement_id: str, prefix: str, author: str | None = None, tz_offset_hours: float = 0.0,
-                      burst_window: float | None = None) -> dict:
+                      burst_window: float | None = None, full: bool = False, add_to_library: bool = False) -> dict:
         """Fit distributions to a measurement run and propose library specs with measurement provenance.
         tz_offset_hours shifts the hourly arrival profile to local time; burst_window (seconds) folds arrivals
-        that close together into one arrival with a `burst` of items."""
+        that close together into one arrival with a `burst` of items. Nothing is saved by this call alone:
+        add_to_library=true adds the proposed specs, as fitted, to this session's library so models can name them
+        (`spec: <name>`); create_spec(spec, save=true) writes one to the user library on disk. Long empirical sample
+        lists are summarized in the answer; full=true returns them whole (pass those, never a summary, to
+        create_spec)."""
         specs, fits = _propose(self._measurement(measurement_id), prefix, author, tz_offset_hours=tz_offset_hours,
                                burst_window=burst_window)
-        return {"measurement_id": measurement_id, "specs": [s.to_dict() for s in specs], "fits": fits}
+        shown = [s.to_dict() for s in specs]
+        if not full:
+            shown = [summarize_samples(d) for d in shown]
+            for f in fits:
+                f.pop("alternatives", None)
+        out = {"measurement_id": measurement_id, "specs": shown, "fits": fits}
+        if add_to_library:
+            for s in specs:
+                self.library.add(s, overwrite=True, save=False)
+            out["added"] = [s.name for s in specs]
+            out["note"] = ("added to this session's library (not written to disk; create_spec with save=true and a "
+                           "full=true spec does that)")
+        else:
+            out["note"] = ("nothing was saved: add_to_library=true adds these to the session's library, create_spec "
+                           "writes one to disk" + ("" if full else "; sample lists are summarized, full=true returns them"))
+        return out
 
     @_guard
     def validate_against_measurements(self, result_id: str, measurement_id: str, metric_map: dict | None = None) -> dict:

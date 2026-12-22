@@ -626,6 +626,43 @@ surfaces D2's compile errors; `--render`, `--layout`, `--sketch` on the CLI and 
 `layout`, `sketch` on MCP `diagram`. Tested with a stand-in engine on PATH; the real-engine
 test runs only where one is installed.
 
+### Changes from the cold-drive agent round on the blktrace importer and the live view (2026-12-22)
+
+A fresh agent wrote its own blkparse traces from its knowledge of the format, carried one
+through import, propose, model and compare, and drove `proxim live` with curl. Its 25 points,
+each fixed with a test unless marked:
+
+| Point | Change |
+|---|---|
+| A front merge (F) took the wait from the last bio | The merged request waits from the older of the two Q instants, as a back merge already did. |
+| A read and a write in flight on one sector were mispaired (42 of 4000 requests lost on a random read/write trace) | Requests are keyed by device, sector and direction, first issued first completed. |
+| The read and write Server specs each carried the whole device's capacity, so the obvious two-Server model had twice the slots (queue wait 94% low) | A device with more than one direction also gets a whole-device component and spec (`<prefix>/<device>`, with its read fraction); the per-direction descriptions say the capacity is shared and name it. |
+| Pacing wake-ups were counted as events (157 against 147) and the counter ran while nothing happened | The wake-ups are taken out of the engine's count; a paced run counts what an unpaced one does. |
+| The same clock message was sent twice | The heartbeat skips a message identical to the last. |
+| Flushes vanished without a trace | `flushes` in the metadata; the docstring says a flush has no record and that a write with a preflush waits for it. |
+| A completion with an error became an ordinary record | Left out and counted in `errors`. |
+| Metadata counters could not be seen from the CLI; requeues, splits and skipped lines were not counted | `proxim import` and `proxim measurements` print the metadata and the per-component facts; `requeues`, `splits`, `lines_skipped` added. |
+| A device-mapper layer gave a second arrival stream and alarming "completions without dispatch" | A device that never issues is left out and listed in `devices_without_dispatch`. |
+| Requeue and split behaviour was unstated; a split counted as two arrivals | Documented; the remainder of a split is not an arrival and waits from the original Q. |
+| A request completed in parts took the first part's end and counted the second as an orphan | The record ends at the last part. |
+| The `-wait` Delay beside a Server with capacity invited double counting | The spec description and the README say to use one or the other. |
+| MCP `propose_specs` returned 66 KB of samples and did not say nothing was saved | Sample lists are summarized (`full=true` for all), `add_to_library=true` adds the specs to the session library, and the answer carries a note. |
+| MCP blktrace option `device` gave a raw TypeError | The error names the one option, `devices`. |
+| All-null `wait:` block on arrival components; float noise; `block_size` was a mean; rates ran to a trailing message line | Printed summaries drop the empty block; times are rounded to the trace's nanosecond; `block_size` is the most common size beside `mean_request_bytes`; rates span the I/O events only. |
+| A stop read `predicate` | `stop_reason` is `stopped`. |
+| Stopping before a viewer connected was reported as a failure | It is a note (`status()["note"]`), not an error; the CLI exits 0. |
+| First Ctrl-C stops the run and a second quits, unstated | README. |
+| A piped report appeared only at exit | stdout is flushed after the report. |
+| `--duration banana` printed a traceback; `--speed nan` and `inf` were accepted | Clean errors. |
+| `viewers` stayed at 1 after the last viewer left a finished run | The stream checks for a departed viewer every second once the run is over. |
+| The summary listed kinds that never reach a sink (`step: 0 completed`) | Left out when other kinds completed. `completed` in `/status` is documented as items that reached a Sink. |
+| `/status` undocumented; the saved JSON's size | README: `/status`, and that the save carries the event log so it can be replayed. Not changed: the log stays in the save. |
+| `LiveServer` had no context manager; `help(serve)` showed `**kw` | `with serve(...) as srv:`; explicit signature. |
+| `stop_live(close=True)` lacked `closed` for a finished run | Not reproduced: a test now pins `closed` for a finished run. |
+
+Still open: no trace captured from a real device has been imported, and the live page has
+not been watched in a real browser.
+
 ### Software-in-the-loop (2026-12-22, use case stated in full)
 
 | Item | Status |

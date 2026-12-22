@@ -278,6 +278,10 @@ def cmd_live(a) -> int:
         print("\nstopping the run", file=sys.stderr)
         srv.stop()
         r = srv.wait(10)
+    if r is None and srv.state != "failed" and srv.note:
+        srv.close()
+        print(srv.note, file=sys.stderr)        # stopped while waiting for a viewer: nothing ran, nothing failed
+        return 0
     if srv.state == "failed" or r is None:
         srv.close()
         raise ProximError(f"the live run failed: {srv.error or 'no results'}")
@@ -290,6 +294,7 @@ def cmd_live(a) -> int:
         print(analysis.report(r, fmt="json"))
     else:
         print(analysis.report(r, title=a.title))
+    sys.stdout.flush()                          # a piped report must not wait for the server to be quit
     if not a.exit_when_done:
         print(f"still serving the page, results.json, report.md and the coloured diagram.svg at {url}; "
               f"press Ctrl-C to quit (--exit-when-done to quit at once)", file=sys.stderr)
@@ -425,8 +430,11 @@ def cmd_import(a) -> int:
     if a.out:
         run.save(a.out)
         print(f"saved measurement run {run.id} ({len(run.records)} records) to {a.out}", file=sys.stderr)
-    _emit({"id": run.id, "source": run.source, "components": run.components(), "records": len(run.records),
-           "summary": run.summary()}, "json" if a.format == "json" else "yaml")
+    out = {"id": run.id, "source": run.source, "components": run.components(), "records": len(run.records),
+           "summary": run.summary(compact=True)}
+    if run.metadata:
+        out["metadata"] = run.metadata
+    _emit(out, "json" if a.format == "json" else "yaml")
     return 0
 
 
@@ -639,12 +647,18 @@ def _specs(a, lib) -> int:
     return 0
 
 
+def _fact(v) -> str:
+    if isinstance(v, float):
+        return f"{v:.4g}"
+    return json.dumps(v) if isinstance(v, (dict, list)) else str(v)
+
+
 def cmd_measurements(a) -> int:
     run = MeasurementRun.load(a.run)
     summary = run.summary()
     if a.format == "json":
         _emit({"id": run.id, "source": run.source, "collected_at": run.collected_at, "records": len(run.records),
-               "components": summary}, "json")
+               "components": summary, "metadata": run.metadata}, "json")
         return 0
     print(f"# Measurement run {run.id} ({run.source}, {len(run.records)} records)\n")
     rows = []
@@ -653,6 +667,13 @@ def cmd_measurements(a) -> int:
         rows.append([comp, str(d.get("count", 0)), _f(d.get("mean"), "time"), _f(d.get("p50"), "time"), _f(d.get("p90"), "time"),
                      str(w.get("count", 0)), _f(w.get("mean"), "time"), _f(w.get("p50"), "time")])
     print(analysis._table(["component", "durations", "mean", "p50", "p90", "waits", "wait mean", "wait p50"], rows))
+    facts = {c: e for c, e in run.extras.items() if e}
+    if facts:
+        print("\nMeasured facts per component:\n")
+        for comp, e in facts.items():
+            print(f"- {comp}: " + ", ".join(f"{k} {_fact(v)}" for k, v in e.items()))
+    if run.metadata:
+        print("\nRun metadata: " + ", ".join(f"{k} {_fact(v)}" for k, v in run.metadata.items() if v not in (None, {}, [])))
     print("\nIn --map, a measured component's durations are the field `duration` and its waits `wait`.")
     return 0
 

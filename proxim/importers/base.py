@@ -89,7 +89,9 @@ class MeasurementRun:
     def sizes(self, component: str) -> list[float]:
         return self._field(component, "size")
 
-    def summary(self) -> dict[str, dict[str, Any]]:
+    def summary(self, compact: bool = False) -> dict[str, dict[str, Any]]:
+        """Per component: duration and wait statistics plus the importer's facts. compact drops an all-null wait
+        block from a component that has durations only (for printing)."""
         out: dict[str, dict[str, Any]] = {}
         for c in self.components():
             d = SampleMonitor()
@@ -98,7 +100,9 @@ class MeasurementRun:
                 d.add(v)
             for v in self.waits(c):
                 w.add(v)
-            entry: dict[str, Any] = {"duration": d.summary(), "wait": w.summary()}
+            entry: dict[str, Any] = {"duration": d.summary()}
+            if w.count or not d.count or not compact:
+                entry["wait"] = w.summary()
             entry.update(self.extras.get(c, {}))
             out[c] = entry
         return out

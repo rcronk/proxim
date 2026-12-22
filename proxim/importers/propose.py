@@ -165,7 +165,10 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
             wait_only = not samples
             specs.append(Spec(name=name if wait_only else f"{name}-wait", type="Delay",
                               description=(f"Measured wait {comp!r} from {run.source}" if wait_only
-                                           else f"Queue wait before {comp!r} measured from {run.source}"),
+                                           else f"Queue wait before {comp!r} measured from {run.source}"
+                                           + ("; a Server with a capacity already produces this wait by queueing, so use "
+                                              "this Delay in place of that queue (or to check it), not in front of it"
+                                              if "queue_depth" in extra else "")),
                               tags=[run.source, "measured", "wait"], params={"delay": wd},
                               provenance=prov.model_copy(update={"notes": _fit_note(wreport, "waits")})))
             if wait_only:
@@ -198,7 +201,13 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
                               tags=[run.source, "measured", "step"], params=params, provenance=prov))
         elif "queue_depth" in extra:
             specs.append(Spec(name=name, type="Server", description=f"Storage device measured by {run.source}"
-                              + (f" ({extra.get('rw')}, bs={extra.get('block_size')})" if extra.get("rw") else ""),
+                              + (f" ({extra.get('rw')}, bs={extra.get('block_size')})" if extra.get("rw") else "")
+                              + (f"; the capacity is the whole device's, shared with "
+                                 f"{', '.join(extra['shares_device_with'])}: to model the device once, for all its I/O, "
+                                 f"use {prefix}/{spec_slug(extra['device_component'])}"
+                                 if extra.get("shares_device_with") else "")
+                              + (f" (all requests: {', '.join(extra['directions'])}; {extra['read_fraction']:.0%} reads)"
+                                 if extra.get("directions") else ""),
                               tags=[run.source, "measured", "storage"],
                               params={"capacity": int(extra["queue_depth"]), "service_time": dist_spec}, provenance=prov))
         else:

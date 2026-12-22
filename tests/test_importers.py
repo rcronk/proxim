@@ -177,7 +177,8 @@ def test_imp3_blktrace_pairs_dispatch_and_completion():
     from proxim.importers import import_blktrace
     run = import_blktrace(FIX / "blkparse.txt")
     assert run.source == "blktrace"
-    assert set(run.components()) == {"sda/write", "sda/read", "sda/arrivals"}  # the name comes from the summary block
+    # the name comes from the summary block; "sda" is the device as a whole (both directions)
+    assert set(run.components()) == {"sda", "sda/write", "sda/read", "sda/arrivals"}
     assert run.durations("sda/write") == pytest.approx([0.0005, 0.0002])       # D to C: time in the device
     assert run.waits("sda/write") == pytest.approx([0.000049, 0.00001])        # Q to D: the merged request waits from its first bio
     assert run.sizes("sda/write") == pytest.approx([8192, 4096])               # 512-byte sectors
@@ -185,7 +186,8 @@ def test_imp3_blktrace_pairs_dispatch_and_completion():
     assert run.sizes("sda/read") == pytest.approx([32768, 4096])
     w = run.extras["sda/write"]
     assert w["queue_depth"] == 2 and w["total_ios"] == 2
-    assert w["iops"] == pytest.approx(2 / 0.002) and w["bandwidth"] == pytest.approx(12288 / 0.002)
+    span = 0.002 - 0.000001   # first to last I/O event; the remap note at t = 0 is not one
+    assert w["iops"] == pytest.approx(2 / span) and w["bandwidth"] == pytest.approx(12288 / span)
     assert 0 < w["mean_in_flight"] < 2
     # arrivals are the queue (Q) instants; the flush without a sector range is not an I/O to a location
     assert run.durations("sda/arrivals") == pytest.approx([0.000009, 0.00009, 0.0009, 0.00002])
@@ -285,3 +287,113 @@ def test_imp3_blktrace_specs_reproduce_the_traced_queue():
     assert abs(cmp["components.nvme0n1/read.service.mean"]["relative_error"]) < 0.05
     assert abs(cmp["components.nvme0n1/read.wait.mean"]["relative_error"]) < 0.25
     assert abs(cmp["components.nvme0n1/read.wait.p95"]["relative_error"]) < 0.25
+
+
+# --- blktrace, cold-drive round (2026-12-22) ------------------------------------
+def _blk(*rows, dev="8,0"):
+    """rows: (time, action, rwbs, 'sector + blocks' or other tail)"""
+    return "\n".join(f"  {dev}    0 {i:8d} {t:14.9f}  100  {act}  {rwbs} {tail}" for i, (t, act, rwbs, tail) in enumerate(rows, 1))
+
+
+def test_imp3_blktrace_front_merge_waits_from_the_first_bio():
+    from proxim.importers import import_blktrace
+    run = import_blktrace(_blk((0.000, "Q", "W", "1000 + 8 [dd]"), (0.0001, "G", "W", "1000 + 8 [dd]"),
+                               (0.002, "Q", "W", "992 + 8 [dd]"), (0.0021, "F", "W", "992 + 8 [dd]"),
+                               (0.005, "D", "W", "992 + 16 [dd]"), (0.008, "C", "W", "992 + 16 [0]")))
+    assert run.durations("8,0/write") == [0.003] and run.waits("8,0/write") == [0.005]
+    assert run.sizes("8,0/write") == [8192] and run.metadata["merges"] == 1
+
+
+def test_imp3_blktrace_read_and_write_on_one_sector_are_separate_requests():
+    from proxim.importers import import_blktrace
+    run = import_blktrace(_blk((0.000, "Q", "W", "1000 + 8 [a]"), (0.001, "D", "W", "1000 + 8 [a]"),
+                               (0.0015, "Q", "R", "1000 + 8 [b]"), (0.002, "D", "R", "1000 + 8 [b]"),
+                               (0.003, "C", "W", "1000 + 8 [0]"), (0.006, "C", "R", "1000 + 8 [0]")))
+    assert run.durations("8,0/write") == [0.002] and run.waits("8,0/write") == [0.001]
+    assert run.durations("8,0/read") == [0.004] and run.waits("8,0/read") == [0.0005]   # and no float noise
+    assert run.metadata["completions_without_dispatch"] == 0
+    # two requests of one direction in flight on one sector complete in issue order
+    run = import_blktrace(_blk((0.000, "D", "R", "8 + 8 [a]"), (0.001, "D", "R", "8 + 8 [a]"),
+                               (0.004, "C", "R", "8 + 8 [0]"), (0.007, "C", "R", "8 + 8 [0]")))
+    assert run.durations("8,0/read") == [0.004, 0.006]
+
+
+def test_imp3_blktrace_requeue_split_partial_error_and_flush():
+    from proxim.importers import import_blktrace
+    run = import_blktrace(_blk(
+        (0.000, "Q", "W", "100 + 8 [a]"), (0.001, "D", "W", "100 + 8 [a]"), (0.002, "R", "W", "100 + 8 [0]"),
+        (0.005, "D", "W", "100 + 8 [a]"), (0.006, "C", "W", "100 + 8 [0]"),              # requeued: issued twice
+        (0.010, "Q", "R", "200 + 16 [b]"), (0.0101, "X", "R", "200 / 208 [b]"), (0.0102, "Q", "R", "208 + 8 [b]"),
+        (0.011, "D", "R", "200 + 8 [b]"), (0.011, "D", "R", "208 + 8 [b]"),               # one I/O split in two
+        (0.012, "C", "R", "200 + 8 [0]"), (0.013, "C", "R", "208 + 8 [0]"),
+        (0.020, "D", "W", "300 + 16 [a]"), (0.021, "C", "W", "300 + 8 [0]"), (0.023, "C", "W", "308 + 8 [0]"),  # completed in two parts
+        (0.030, "D", "R", "400 + 8 [b]"), (0.031, "C", "R", "400 + 8 [-5]"),            # failed
+        (0.040, "Q", "FWS", "[jbd2]"), (0.041, "D", "FN", "[jbd2]"), (0.046, "C", "FN", "0 [0]"),
+        (0.050, "m", "N", "cfq schedule dispatch")))
+    assert run.durations("8,0/write") == [0.001, 0.003]            # second issue to completion; first part to last part
+    assert run.waits("8,0/write") == [0.005]                       # queue to the issue that stuck
+    assert run.sizes("8,0/write") == [4096, 8192]
+    assert run.durations("8,0/read") == [0.001, 0.002]
+    assert run.waits("8,0/read") == [0.001, 0.001]                 # the remainder of a split waits from the original Q
+    assert run.durations("8,0/arrivals") == [0.01]                 # the split's second Q is not a new arrival
+    md = run.metadata
+    assert (md["requeues"], md["splits"], md["errors"], md["flushes"]) == (1, 1, 1, 1)
+    assert md["completions_without_dispatch"] == 0 and md["dispatched_never_completed"] == 0
+    # rates are over the span of I/O events (0 to 0.031), not up to the trailing message line
+    assert run.extras["8,0/write"]["iops"] == pytest.approx(2 / 0.031)
+
+
+def test_imp3_blktrace_device_mapper_layer_is_not_a_second_arrival_stream():
+    from proxim.importers import import_blktrace
+    dm = _blk((0.000, "Q", "W", "64 + 8 [a]"), (0.004, "C", "W", "64 + 8 [0]"), dev="253,0")
+    sda = _blk((0.0001, "A", "W", "2112 + 8 <- (253,0) 64"), (0.0002, "Q", "W", "2112 + 8 [a]"),
+               (0.001, "D", "W", "2112 + 8 [a]"), (0.003, "C", "W", "2112 + 8 [0]"),
+               (0.005, "Q", "W", "2120 + 8 [a]"), (0.006, "D", "W", "2120 + 8 [a]"), (0.007, "C", "W", "2120 + 8 [0]"))
+    run = import_blktrace(dm + "\n" + sda)
+    assert set(run.components()) == {"8,0/write", "8,0/arrivals"}   # one direction: no separate whole-device component
+    assert run.metadata["devices_without_dispatch"] == ["253,0"] and run.metadata["completions_without_dispatch"] == 0
+
+
+def test_imp3_blktrace_whole_device_component_and_shared_capacity():
+    from proxim.importers import import_blktrace
+    rows, t = [], 0.0
+    for i in range(40):
+        rw = "R" if i % 4 else "W"
+        n = 8 if rw == "R" else 256
+        rows += [(t, "Q", rw, f"{i * 512} + {n} [fio]"), (t + 0.0001, "D", rw, f"{i * 512} + {n} [fio]"),
+                 (t + 0.0001 + (0.001 if rw == "R" else 0.004), "C", rw, f"{i * 512} + {n} [0]")]
+        t += 0.0007
+    run = import_blktrace(_blk(*sorted(rows)), devices={"8,0": "sda"})
+    assert len(run.durations("sda")) == 40 and run.extras["sda"]["read_fraction"] == pytest.approx(0.75)
+    assert run.extras["sda/read"]["shares_device_with"] == ["sda/write"]
+    assert run.extras["sda"]["block_size"] == 4096 and run.extras["sda"]["mean_request_bytes"] == pytest.approx(0.75 * 4096 + 0.25 * 131072)
+    by = {s.name: s for s in propose_specs(run, prefix="lab")[0]}
+    cap = run.extras["sda"]["queue_depth"]
+    assert by["lab/sda"].type == "Server" and by["lab/sda"].params["capacity"] == cap
+    for name in ("lab/sda/read", "lab/sda/write"):          # each carries the device's capacity: say it is one device
+        assert "lab/sda" in by[name].description and "shared" in by[name].description
+    assert "already" in by["lab/sda-wait"].description     # a Server with capacity queues by itself
+    assert "wait" not in run.summary(compact=True)["sda/arrivals"] and "wait" in run.summary()["sda/arrivals"]      # no all-null wait block for a component without waits
+
+
+def test_imp3_blktrace_counters_are_shown_and_options_checked(tmp_path, capsys):
+    from proxim.cli import main
+    from proxim.mcp_server import Session, ToolError
+    out = tmp_path / "run.json"
+    assert main(["import", "blktrace", str(FIX / "blkparse.txt"), "--out", str(out)]) == 0
+    shown = capsys.readouterr().out
+    assert "merges: 1" in shown and "completions_without_dispatch: 1" in shown and "flushes: 1" in shown
+    assert main(["measurements", str(out)]) == 0
+    shown = capsys.readouterr().out
+    assert "merges" in shown and "queue_depth" in shown and "iops" in shown
+    s = Session(store_path=tmp_path / "s.sqlite")
+    with pytest.raises(ToolError, match="devices"):
+        s.import_measurements("blktrace", str(FIX / "blkparse.txt"), options={"device": {"8,0": "sda"}})
+    mid = s.import_measurements("blktrace", _synthetic_trace(n=300))["measurement_id"]
+    short = s.propose_specs(mid, "lab")
+    assert len(json.dumps(short)) < 6000 and "create_spec" in short["note"]
+    full = s.propose_specs(mid, "lab", full=True)
+    assert len(json.dumps(full)) > len(json.dumps(short))
+    added = s.propose_specs(mid, "lab", add_to_library=True)
+    assert added["added"] == ["lab/259-0/read-wait", "lab/259-0/read", "lab/259-0/arrivals"]
+    assert s.get_spec("lab/259-0/read")["type"] == "Server"

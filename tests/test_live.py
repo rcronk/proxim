@@ -162,7 +162,7 @@ def test_vis7_late_viewer_starts_from_items_in_flight(ci):
         req = urllib.request.Request(srv.url + "stop", method="POST")
         assert json.loads(urllib.request.urlopen(req, timeout=5).read())["stopping"] is True
         r = srv.wait(10)
-        assert r is not None and r.stop_reason == "predicate" and r.end_time < 24 * 3600
+        assert r is not None and r.stop_reason == "stopped" and r.end_time < 24 * 3600
         assert srv.status()["state"] == "done"
     finally:
         srv.close()
@@ -178,7 +178,7 @@ def test_vis7_stop_before_start_and_bad_arguments(ci):
     srv = serve(ci, duration="1 h", speed=1)
     try:
         srv.stop()
-        assert srv.wait(5) is None and srv.state == "done" and "before the run started" in srv.error
+        assert srv.wait(5) is None and srv.state == "done" and "before the run started" in srv.note and srv.error is None
     finally:
         srv.close()
 
@@ -287,4 +287,93 @@ def test_vis7_mcp_live_tools(tmp_path):
     d = s.live(mid, duration="24 h", speed=3600, start="now", port=0)
     time.sleep(0.8)
     st = s.stop_live(d["live_id"], close=True)
-    assert st["state"] == "done" and st["stop_reason"] == "predicate" and st["closed"] and st["result_id"] in s.results
+    assert st["state"] == "done" and st["stop_reason"] == "stopped" and st["closed"] and st["result_id"] in s.results
+
+
+# -- cold-drive round (2026-12-22) ----------------------------------------------
+
+def test_vis7_pacing_wakeups_are_not_events(ci):
+    """A paced engine is woken twice a wall second so a stop is seen; those wake-ups are not the model's events."""
+    plain = ci.run(duration="10 min", seed=1)
+    with serve(ci, duration="10 min", seed=1, speed=1200, start="now", port=0) as srv:   # 0.5 s of wall time
+        evs = _stream(srv, "done", limit=20)
+        r = srv.wait(10)
+    assert r.event_count == plain.event_count and evs[-1]["events"] == plain.event_count
+    assert srv._httpd is None                                  # leaving the with block closed the server
+    with serve(ci, duration="1 h", seed=1, speed=0.01, start="now", port=0) as srv:   # nothing happens for 27 s
+        evs = []
+        host, port = srv._httpd.server_address[:2]
+        c = http.client.HTTPConnection(host, port, timeout=10)
+        c.request("GET", "/events")
+        resp = c.getresponse()
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < 1.6:
+            line = resp.readline()
+            if line.startswith(b"data: "):
+                evs.append(json.loads(line[6:]))
+        c.close()
+        times = [e for e in evs if e["k"] == "time"]
+        assert times and all(e["events"] == times[0]["events"] for e in times)       # the counter does not run by itself
+        assert all(a != b for a, b in zip(times, times[1:]))                           # and no message is sent twice
+
+
+def test_vis7_a_stop_is_called_a_stop(ci, tmp_path):
+    with serve(ci, duration="8 h", seed=1, speed=600, start="now", port=0) as srv:
+        time.sleep(0.3)
+        srv.stop()
+        r = srv.wait(10)
+        assert r.stop_reason == "stopped" and "finished: stopped at" in srv._done_event["summary"]
+        assert "step: 0 completed" not in srv._done_event["summary"]   # kinds that never reach a sink are not listed
+    with serve(ci, duration="1 h", start="viewer", port=0) as srv:
+        srv.stop()
+        assert srv.wait(5) is None
+        st = srv.status()
+        assert st["state"] == "done" and "error" not in st and "stopped before the run started" in st["note"]
+    from proxim.mcp_server import Session
+    s = Session(store_path=tmp_path / "s.sqlite")
+    mid = s.import_model_file(str(EXAMPLES / "ci_pipeline.yaml"))["model_id"]
+    lid = s.live(mid, duration="1 h", speed=0, start="now", port=0)["live_id"]
+    s.live_views[lid]["server"].wait(20)
+    d = s.stop_live(lid, close=True)
+    assert d["closed"] is True and d["state"] == "done" and d["result_id"]
+
+
+def test_vis7_bad_duration_and_speed_are_clean_errors(ci, capsys):
+    model = str(EXAMPLES / "ci_pipeline.yaml")
+    assert main(["live", model, "--duration", "banana", "--port", "0", "--no-wait", "--exit-when-done"]) == 2
+    assert "banana" in capsys.readouterr().err
+    for bad in ("nan", "inf"):
+        assert main(["live", model, "--duration", "1 h", "--speed", bad, "--port", "0", "--no-wait", "--exit-when-done"]) == 2
+        assert "finite" in capsys.readouterr().err
+    with pytest.raises(ProximError, match="finite"):
+        LiveServer(ci, duration="1 h", speed=float("nan"))
+
+
+def test_vis7_cli_stop_before_a_viewer_is_not_a_failure(monkeypatch, capsys):
+    def interrupted(self, timeout=None):
+        if not self._stop.is_set():
+            raise KeyboardInterrupt
+        self._finished.wait(timeout)
+        return self.results
+
+    monkeypatch.setattr(LiveServer, "wait", interrupted)
+    assert main(["live", str(EXAMPLES / "ci_pipeline.yaml"), "--duration", "1 h", "--port", "0", "--exit-when-done"]) == 0
+    err = capsys.readouterr().err
+    assert "stopped before the run started" in err and "failed" not in err
+
+
+def test_vis7_viewer_count_drops_after_the_run(ci):
+    with serve(ci, duration="1 h", seed=1, speed=0, start="now", port=0) as srv:
+        srv.wait(20)
+        host, port = srv._httpd.server_address[:2]
+        c = http.client.HTTPConnection(host, port, timeout=10)
+        c.request("GET", "/events")
+        resp = c.getresponse()
+        resp.readline()
+        assert srv.status()["viewers"] == 1
+        c.close()
+        resp.close()
+        deadline = time.perf_counter() + 5
+        while srv.status()["viewers"] and time.perf_counter() < deadline:
+            time.sleep(0.1)
+        assert srv.status()["viewers"] == 0

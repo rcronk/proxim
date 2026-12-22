@@ -11,6 +11,7 @@ code under test working inside the simulated system at a chosen pace.
 from __future__ import annotations
 
 import json
+import math
 import queue
 import threading
 import time as _time
@@ -22,7 +23,7 @@ from .diagram import EventStream, ItemStates, build_graph, layout, live_html, re
 from .errors import ProximError
 from .model import Model
 from .results import Results
-from .units import to_base, format_quantity
+from .units import UnitError, to_base, format_quantity
 
 STARTS = ("viewer", "now")
 HEARTBEAT = 0.25            # wall seconds between clock updates sent to viewers
@@ -41,12 +42,17 @@ class LiveServer:
                  start: str = "viewer", max_events: int | None = None, log_max_rows: int | None = 1_000_000):
         if start not in STARTS:
             raise ProximError(f"start must be one of {', '.join(STARTS)}, not {start!r}")
+        if speed is not None and not math.isfinite(speed):
+            raise ProximError(f"speed must be a finite number of simulated seconds per wall second (0 means unpaced), not {speed}")
         if speed is not None and speed < 0:
             raise ProximError("speed cannot be negative (0 means unpaced)")
         if duration is None and items is None:
             raise ProximError("a live run needs a duration or an item count to stop at")
         self.model = model
-        self.duration = float(to_base(duration, "time")) if duration is not None else None
+        try:
+            self.duration = float(to_base(duration, "time")) if duration is not None else None
+        except UnitError as e:
+            raise ProximError(f"duration {duration!r}: {e}") from None
         self.seed, self.warmup, self.items = seed, warmup, items
         self.speed = float(speed) if speed else None
         self.host, self.port, self.title, self.start_mode = host, port, title, start
@@ -65,6 +71,7 @@ class LiveServer:
         self._engine = None
         self.results: Results | None = None
         self.error: str | None = None
+        self.note: str | None = None
         self.state = "new"           # new | waiting | running | done | failed
         self._httpd: ThreadingHTTPServer | None = None
         self._threads: list[threading.Thread] = []
@@ -120,13 +127,22 @@ class LiveServer:
         """Stop the run if needed and shut the HTTP server down."""
         self.stop()
         self._finished.wait(5)
-        if self._httpd is not None:
-            self._httpd.shutdown()
-            self._httpd.server_close()
+        httpd, self._httpd = self._httpd, None
+        if httpd is not None:
+            httpd.shutdown()
+            httpd.server_close()
         self._broadcast({"k": "lost", "text": "the server was closed"})
+
+    def __enter__(self) -> "LiveServer":
+        self.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
 
     def status(self) -> dict:
         eng = self._engine
+        # completed: items that reached a Sink since the warmup (the report counts completions per item kind)
         d = {"state": self.state, "url": self.url if self._httpd else None, "speed": self.speed,
              "duration": self.duration, "items": self.items, "seed": self.seed, "viewers": len(self._clients),
              "viewers_ever": self._viewers_ever, "time": eng.now if eng else 0.0,
@@ -136,6 +152,8 @@ class LiveServer:
             d["note"] = "the run starts when the first viewer opens the page (start='now' to run at once)"
         if self.results is not None:
             d["stop_reason"] = self.results.stop_reason
+        if self.note:
+            d["note"] = self.note
         if self.error:
             d["error"] = self.error
         return d
@@ -145,8 +163,8 @@ class LiveServer:
         self._go.wait()
         if self._stop.is_set() and self._engine is None:
             self.state = "done"
-            self.error = "stopped before the run started"
-            self._broadcast({"k": "done", "t": 0.0, "events": 0, "completed": 0, "summary": self.error})
+            self.note = "stopped before the run started: there are no results"
+            self._broadcast({"k": "done", "t": 0.0, "events": 0, "completed": 0, "summary": self.note})
             self._finished.set()
             return
         self.state = "running"
@@ -156,6 +174,8 @@ class LiveServer:
                                           log_level="trace", realtime_factor=factor, max_events=self.max_events,
                                           log_max_rows=self.log_max_rows, on_event=self._on_row, on_engine=self._on_engine,
                                           predicate=lambda e: self._stop.is_set())
+            if self._stop.is_set() and self.results.stop_reason == "predicate":
+                self.results.stop_reason = "stopped"      # the engine's word for it says nothing to a person
             self.state = "done"
             eng = self._engine
             try:
@@ -181,9 +201,12 @@ class LiveServer:
     @staticmethod
     def _pulse(engine, dt: float):
         # a silent periodic wake-up: between sparse events a paced engine sleeps inside one step, and the stop
-        # predicate is only checked between steps
+        # predicate is only checked between steps. Each wake-up is one engine step that is not the model's, so it
+        # is taken back out of the event count (a paced run then counts what an unpaced one does).
+        engine.event_count -= 1
         while True:
             yield engine.timeout(dt)
+            engine.event_count -= 1
 
     def _on_row(self, row: dict) -> None:
         ev = self._stream.convert(row, live=True)
@@ -195,10 +218,14 @@ class LiveServer:
                 q.put(ev)
 
     def _heartbeat(self) -> None:
+        last = None
         while not self._finished.is_set():
             eng = self._engine
-            self._broadcast({"k": "time", "t": eng.now if eng else 0.0, "events": eng.event_count if eng else 0,
-                             "completed": eng.completed_items if eng else 0, "state": self.state})
+            ev = {"k": "time", "t": eng.now if eng else 0.0, "events": max(0, eng.event_count) if eng else 0,
+                  "completed": eng.completed_items if eng else 0, "state": self.state}
+            if ev != last:                       # the page runs its own clock between messages
+                self._broadcast(ev)
+                last = ev
             self._finished.wait(HEARTBEAT)
 
     def _broadcast(self, ev: dict) -> None:
@@ -213,6 +240,8 @@ class LiveServer:
                  f"({r.wall_seconds:.1f} s of wall time)"]
         for kind, it in sorted(r.items.items()):
             lat = (it.get("latency") or {}).get("mean")
+            if not it["completed"] and any(o["completed"] for o in r.items.values()):
+                continue                         # a kind that never reaches a sink (pipeline steps) is not news
             lines.append(f"{kind}: {it['completed']} completed, {it['throughput'] * 3600:.2f}/h"
                          + (f", mean latency {format_quantity(lat, 'time')}" if lat is not None else ""))
         for b in analysis.bottlenecks(r)[:3]:
@@ -303,7 +332,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._write_event(init)
             while True:
                 try:
-                    ev = q.get(timeout=15)
+                    # after the end nothing else is sent, so a short keep-alive is what notices a viewer leaving
+                    ev = q.get(timeout=1 if lv.finished else 15)
                 except queue.Empty:
                     self.wfile.write(b": keep-alive\n\n")
                     self.wfile.flush()
@@ -321,8 +351,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def serve(model: Model, **kw) -> LiveServer:
-    """Start a live view and return the server (its `url`, `wait()`, `stop()`, `close()`)."""
-    s = LiveServer(model, **kw)
+def serve(model: Model, duration: Any = None, seed: int = 0, warmup: Any = 0, items: int | None = None,
+          speed: float | None = 1.0, host: str = "127.0.0.1", port: int = 0, title: str | None = None,
+          start: str = "viewer", max_events: int | None = None, log_max_rows: int | None = 1_000_000) -> LiveServer:
+    """Start a live view and return the server (its `url`, `wait()`, `stop()`, `close()`, `status()`, `results`).
+    The arguments are LiveServer's. It is a context manager: `with serve(model, duration="1 h") as srv:` closes
+    the server on the way out."""
+    s = LiveServer(model, duration=duration, seed=seed, warmup=warmup, items=items, speed=speed, host=host, port=port,
+                   title=title, start=start, max_events=max_events, log_max_rows=log_max_rows)
     s.start()
     return s

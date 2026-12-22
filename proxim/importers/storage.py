@@ -63,8 +63,11 @@ def import_fio(src: Any, samples_per_job: int = 2000) -> MeasurementRun:
 
 
 # blkparse's default line: "maj,min cpu seq time pid action rwbs [sector + blocks] [rest]"
-_BLK_RE = re.compile(r"^\s*(\d+),(\d+)\s+\d+\s+\d+\s+(\d+\.\d+)\s+\d+\s+([A-Za-z]{1,2})\s+(\S+)(?:\s+(\d+)\s+\+\s+(\d+))?")
-_BLK_TOTAL_RE = re.compile(r"^Total \((.+)\):")
+_BLK_RE = re.compile(r"^\s*(\d+),(\d+)\s+\d+\s+\d+\s+(\d+\.\d+)\s+\d+\s+([A-Za-z]{1,2})\s+(\S+)(.*)$")
+_BLK_RANGE_RE = re.compile(r"\s+(\d+)\s*\+\s*(\d+)(.*)$")
+_BLK_SPLIT_RE = re.compile(r"\s+(\d+)\s*(?:\+\s*\d+\s*)?/\s*(\d+)")
+_BLK_ERROR_RE = re.compile(r"\[(-?\d+)\]\s*$")
+_BLK_SUMMARY_RE = re.compile(r"^(?:CPU\d+|Total) \((.+)\):")
 SECTOR_BYTES = 512  # blktrace counts 512-byte sectors whatever the device's block size
 
 
@@ -97,25 +100,46 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
 
     Per device and direction (`sda/read`, `sda/write`, `sda/discard`) each request that was issued (D) and
     completed (C) becomes a record: duration is D to C (time in the device), wait is Q to D (time in the block
-    layer's queue, from the request's first bio when bios were merged), size is in bytes. `<device>/arrivals`
-    holds the gaps between queue (Q) instants, or between issues when the trace has no Q events. Extras carry
-    IOPS, bandwidth, the peak and mean number of requests the device held at once (`queue_depth`,
-    `mean_in_flight`). Devices are named by `devices` ({"8,0": "sda"}), else by the trace's summary block when
-    it covers one device, else by their major,minor number. Times are relative to the start of the trace.
+    layer's queue, from the request's first bio when bios were merged), size is in bytes. A device with more than
+    one direction also gets a whole-device component (`sda`) holding all of its requests: use that one to model
+    the device as a single Server, since the directions share its capacity. `<device>/arrivals` holds the gaps
+    between queue (Q) instants, or between issues when the trace has no Q events. Extras carry IOPS and bandwidth
+    over the span of the device's I/O events, and the peak and mean number of requests the device held at once
+    (`queue_depth`, `mean_in_flight`; both device-wide).
+
+    What is not a record, and is counted in the run's metadata instead: bios merged into another request
+    (`merges`), requests the device gave back (`requeues`: the record runs from the issue that stuck, and its wait
+    reaches up to that issue), splits (`splits`: the remainder's second Q is not a new arrival and waits from the
+    original Q), flushes (`flushes`: they have no location and no record, though a write that carries a preflush
+    waits for it), completions with an error (`errors`), completions of requests issued before the trace began
+    (`completions_without_dispatch`), requests still in the device at the end (`dispatched_never_completed`),
+    and non-event lines ahead of the summary (`lines_skipped`). A stacked device that never issues to hardware
+    (device-mapper, md: it shows Q and C only) is listed in `devices_without_dispatch` and left out; the same
+    I/O appears on the device below it. Remap notes (A) are ignored.
+
+    Devices are named by `devices` ({"8,0": "sda"}), else by the trace's summary block when it covers one
+    device, else by their major,minor number. Times are seconds since the start of the trace.
     """
     text = _blk_text(src)
-    events: list[tuple[float, str, str, str, int | None, int]] = []
+    events: list[tuple[float, str, str, str, int | None, int, str]] = []
     totals: list[str] = []
+    skipped = 0
+    in_summary = False
     for line in text.splitlines():
         m = _BLK_RE.match(line)
         if m:
-            sector = int(m.group(6)) if m.group(6) is not None else None
-            events.append((float(m.group(3)), f"{m.group(1)},{m.group(2)}", m.group(4), m.group(5), sector,
-                           int(m.group(7) or 0)))
+            rest = m.group(6)
+            r = _BLK_RANGE_RE.match(rest)
+            sector, blocks = (int(r.group(1)), int(r.group(2))) if r else (None, 0)
+            events.append((float(m.group(3)), f"{m.group(1)},{m.group(2)}", m.group(4), m.group(5), sector, blocks, rest))
             continue
-        t = _BLK_TOTAL_RE.match(line)
-        if t and t.group(1) not in totals:
-            totals.append(t.group(1))
+        t = _BLK_SUMMARY_RE.match(line)
+        if t:
+            in_summary = True
+            if line.startswith("Total") and t.group(1) not in totals:
+                totals.append(t.group(1))
+        elif line.strip() and not in_summary:
+            skipped += 1
     if not events:
         raise ImportError_("blktrace: no blkparse event lines found (expected lines like "
                            "'8,0  3  1  0.000000000  697  Q  W 223490 + 8 [proc]'; a binary trace needs `blkparse` first)")
@@ -129,13 +153,15 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
             raise ImportError_(f"blktrace: device {d!r} is not in the trace (it has {', '.join(devs)})")
         names[d] = str(n)
 
-    queued: dict[tuple[str, int], float] = {}                      # (dev, first sector) -> Q time of the first bio
-    issued: dict[tuple[str, int], tuple[float, float | None, int, str]] = {}  # -> (D time, Q time, blocks, direction)
+    Key = tuple  # (device, first sector, direction): a read and a write may be in flight on one sector
+    queued: dict[Key, list[float]] = {}        # Q times of requests not yet issued, oldest first
+    issued: dict[Key, list[list]] = {}         # [D time, Q time, blocks, blocks completed, errored], oldest first
+    partial: dict[Key, tuple[Key, list]] = {}  # where the next part of a request completing in parts will start
+    split_q: dict[Key, float | None] = {}      # the remainder of a split bio -> the original's Q time
     stats = {d: {"first": None, "last": 0.0, "in_flight": 0, "peak": 0, "area": 0.0, "since": 0.0,
-                 "arrivals": [], "issues": []} for d in devs}
-    per: dict[str, dict[str, float]] = {}
-    recs: list[tuple[str, float, float, float | None, float]] = []
-    merges = orphans = 0
+                 "arrivals": [], "issues": [], "orphans": 0, "recs": []} for d in devs}
+    flush_seen = {"Q": 0, "D": 0, "C": 0}
+    merges = requeues = splits = errors = 0
 
     def held(st: dict, t: float, delta: int) -> None:
         st["area"] += st["in_flight"] * (t - st["since"])
@@ -143,68 +169,124 @@ def import_blktrace(src: Any, devices: dict[str, str] | None = None) -> Measurem
         st["in_flight"] += delta
         st["peak"] = max(st["peak"], st["in_flight"])
 
-    for t, dev, act, rwbs, sector, blocks in events:
+    for t, dev, act, rwbs, sector, blocks, rest in events:
         st = stats[dev]
+        direction = _blk_direction(rwbs)
+        if act == "X":
+            x = _BLK_SPLIT_RE.match(rest)
+            if x and direction:
+                splits += 1
+                q = queued.get((dev, int(x.group(1)), direction))
+                split_q[(dev, int(x.group(2)), direction)] = q[-1] if q else None
+            continue
+        if sector is None or direction is None:
+            if act in flush_seen and "F" in rwbs:   # a flush: no location (or, as "FN 0 + 0", no data)
+                flush_seen[act] += 1
+            continue
+        if act not in ("Q", "G", "I", "D", "C", "M", "F", "R"):   # remap notes, sleeps, bounces
+            continue
         if st["first"] is None:
             st["first"] = st["since"] = t
         st["last"] = t
-        if sector is None or act == "A":   # plugs, unplugs, flushes without a location, remap notes
-            continue
-        key = (dev, sector)
-        direction = _blk_direction(rwbs)
+        key = (dev, sector, direction)
         if act == "Q":
-            queued[key] = t
-            if direction:
+            if key in split_q:
+                orig = split_q.pop(key)
+                queued.setdefault(key, []).append(t if orig is None else orig)
+            else:
+                queued.setdefault(key, []).append(t)
                 st["arrivals"].append(t)
-        elif act in ("M", "F"):            # this bio joined an existing request: it is not a request of its own
+        elif act == "M":                   # this bio joined the back of an existing request
             merges += 1
-            if act == "M":
-                queued.pop(key, None)
-        elif act == "D" and direction:
-            if key in issued:              # issued again after a requeue: keep the first issue out of the count
-                held(st, t, -1)
-            issued[key] = (t, queued.get(key), blocks, direction)
+            if queued.get(key):
+                queued[key].pop()
+        elif act == "F":                   # this bio became the front of an existing request, which now starts here
+            merges += 1
+            own = queued[key].pop() if queued.get(key) else None
+            behind = (dev, sector + blocks, direction)
+            older = queued[behind].pop(0) if queued.get(behind) else None
+            first = min((x for x in (own, older) if x is not None), default=None)
+            if first is not None:
+                queued.setdefault(key, []).append(first)
+        elif act == "D":
+            q_time = queued[key].pop(0) if queued.get(key) else None
+            issued.setdefault(key, []).append([t, q_time, blocks, 0, False])
             st["issues"].append(t)
             held(st, t, +1)
-        elif act == "R":                   # requeued: the device gave it back
-            if issued.pop(key, None) is not None:
+        elif act == "R":                   # requeued: the device gave it back; it will be issued again
+            if issued.get(key):
+                requeues += 1
+                e = issued[key].pop()
                 held(st, t, -1)
+                if e[1] is not None:
+                    queued.setdefault(key, []).insert(0, e[1])
         elif act == "C":
-            got = issued.pop(key, None)
-            queued.pop(key, None)
-            if got is None:
-                orphans += 1
+            if key in partial:
+                home, e = partial.pop(key)
+            elif issued.get(key):
+                home, e = key, issued[key][0]
+            else:
+                st["orphans"] += 1
                 continue
-            d_time, q_time, d_blocks, direction = got
+            err = _BLK_ERROR_RE.search(rest)
+            e[4] = e[4] or bool(err and int(err.group(1)) != 0)
+            e[3] += blocks or e[2]
+            if e[3] < e[2]:                # completed in parts: wait for the rest
+                partial[(dev, sector + blocks, direction)] = (home, e)
+                continue
+            issued[home].remove(e)
             held(st, t, -1)
-            comp = f"{names[dev]}/{direction}"
-            size = float((blocks or d_blocks) * SECTOR_BYTES)
-            recs.append((comp, d_time, t, (d_time - q_time) if q_time is not None and q_time <= d_time else None, size))
-            agg = per.setdefault(comp, {"n": 0, "bytes": 0.0, "dev": dev})
-            agg["n"] += 1
-            agg["bytes"] += size
-    if not recs:
+            if e[4]:
+                errors += 1
+                continue
+            d_time, q_time = e[0], e[1]
+            wait = round(d_time - q_time, 9) if q_time is not None and q_time <= d_time else None
+            st["recs"].append((direction, d_time, t, wait, float(e[2] * SECTOR_BYTES)))
+    active = [d for d in devs if stats[d]["recs"]]
+    if not active:
         raise ImportError_(f"blktrace: {len(events)} event lines, but no request was both issued (D) and completed (C); "
                            f"capture the issue and complete actions (blktrace's default mask has them)")
+    stacked = [d for d in devs if not stats[d]["issues"]]
     run = MeasurementRun(source="blktrace", metadata={
-        "time_base": "relative", "devices": {d: names[d] for d in devs}, "events": len(events), "merges": merges,
-        "completions_without_dispatch": orphans, "dispatched_never_completed": len(issued),
-        "span": max(s["last"] for s in stats.values()) - min(s["first"] for s in stats.values())})
-    for comp, d_time, c_time, wait, size in recs:
-        run.add(comp, start=d_time, end=c_time, wait=wait, size=size, kind="io")
-    for comp, agg in per.items():
-        st = stats[agg["dev"]]
+        "time_base": "relative", "devices": {d: names[d] for d in devs}, "events": len(events), "lines_skipped": skipped,
+        "merges": merges, "requeues": requeues, "splits": splits, "flushes": max(flush_seen.values()), "errors": errors,
+        "completions_without_dispatch": sum(stats[d]["orphans"] for d in devs if d not in stacked),
+        "dispatched_never_completed": sum(len(v) for v in issued.values()),
+        "devices_without_dispatch": stacked,
+        "span": round(max(stats[d]["last"] for d in active) - min(stats[d]["first"] for d in active), 9)})
+
+    def facts(st: dict, recs: list) -> dict[str, Any]:
         span = st["last"] - st["first"]
         area = st["area"] + st["in_flight"] * (st["last"] - st["since"])
-        run.set_extra(comp, iops=agg["n"] / span if span > 0 else 0.0, bandwidth=agg["bytes"] / span if span > 0 else 0.0,
-                      queue_depth=int(st["peak"]), mean_in_flight=area / span if span > 0 else 0.0,
-                      total_ios=int(agg["n"]), block_size=int(round(agg["bytes"] / agg["n"])))
-    for dev in devs:
-        st = stats[dev]
+        sizes = [r[4] for r in recs]
+        total = sum(sizes)
+        return {"iops": len(recs) / span if span > 0 else 0.0, "bandwidth": total / span if span > 0 else 0.0,
+                "queue_depth": int(st["peak"]), "mean_in_flight": area / span if span > 0 else 0.0,
+                "total_ios": len(recs), "block_size": int(max(set(sizes), key=sizes.count)),
+                "mean_request_bytes": total / len(recs)}
+
+    for dev in active:
+        st, name = stats[dev], names[dev]
+        directions = list(dict.fromkeys(r[0] for r in st["recs"]))
+        for direction, d_time, c_time, wait, size in st["recs"]:
+            run.add(f"{name}/{direction}", duration=round(c_time - d_time, 9), start=d_time, end=c_time, wait=wait,
+                    size=size, kind="io")
+        for direction in directions:
+            mine = [r for r in st["recs"] if r[0] == direction]
+            run.set_extra(f"{name}/{direction}", **facts(st, mine))
+            if len(directions) > 1:
+                run.set_extra(f"{name}/{direction}", device_component=name,
+                              shares_device_with=[f"{name}/{d}" for d in directions if d != direction])
+        if len(directions) > 1:            # the device as one server: every request, whatever its direction
+            for direction, d_time, c_time, wait, size in st["recs"]:
+                run.add(name, duration=round(c_time - d_time, 9), start=d_time, end=c_time, wait=wait, size=size,
+                        kind="io", attrs={"direction": direction})
+            reads = sum(1 for r in st["recs"] if r[0] == "read")
+            run.set_extra(name, **facts(st, st["recs"]), read_fraction=reads / len(st["recs"]), directions=directions)
         instants = st["arrivals"] or st["issues"]
-        comp = f"{names[dev]}/arrivals"
+        comp = f"{name}/arrivals"
         for a, b in zip(instants, instants[1:]):
-            run.add(comp, start=a, end=b, kind="arrival")
+            run.add(comp, duration=round(b - a, 9), start=a, end=b, kind="arrival")
         if len(instants) > 1:
             run.set_extra(comp, measured_at="queue (Q)" if st["arrivals"] else "issue (D)")
     return run

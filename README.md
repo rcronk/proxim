@@ -295,9 +295,20 @@ calibrate them with your own data.
 | github_actions | `{"jobs": [...]}` from the API, or `owner/repo` to fetch live | job and step durations, queue waits, runner labels |
 | gitlab_ci | `GET /projects/:id/jobs` JSON | job durations, queued_duration, stage, runner |
 | fio | `fio --output-format=json` | latency distribution per job and direction, IOPS, bandwidth, queue depth |
-| blktrace | the text `blkparse -i <device>` prints (`--device 8,0=sda` names a device) | per device and direction: time in the device (D to C), queue time (Q to D), request sizes; arrival gaps; IOPS, bandwidth, peak and mean requests in the device |
+| blktrace | the text `blkparse -i <device>` prints (`--device 8,0=sda` names a device) | per device and direction: time in the device (D to C), queue time (Q to D), request sizes; the whole device as one component when it has both reads and writes; arrival gaps; IOPS, bandwidth, peak and mean requests in the device |
 | iperf3 | `iperf3 --json` | link goodput |
 | ping | ping text | round-trip time samples |
+
+A blktrace import pairs each request's issue with its completion by device, sector and
+direction. Merged bios, requeues, splits, flushes, failed completions and requests cut off by
+the ends of the trace are not records; they are counted in the run's metadata, which
+`proxim import` and `proxim measurements` print. A stacked device that never issues to hardware
+(device-mapper, md) is left out, because the same I/O shows on the device under it. The proposed
+`<device>/read` and `<device>/write` Servers each carry the whole device's capacity (the peak
+number of requests it held): for one device serving both, use the whole-device spec
+(`<prefix>/<device>`), not the two side by side. The `-wait` Delay specs are the measured queue
+time; a Server with a capacity already produces that wait by queueing, so use the Delay in place
+of the queue or to check it with `proxim compare`, not in front of it.
 
 `propose_specs` fits the standard families to each component's samples (AIC-ranked, with
 Kolmogorov-Smirnov statistics), falls back to an empirical distribution when nothing fits,
@@ -455,7 +466,12 @@ Stop run (the run ends at its next event and its results cover what ran). When t
 the page shows a summary, links to `results.json`, `report.md` and the coloured `diagram.svg`,
 and a button that colours the diagram by the run. The command prints the report when the run
 ends and keeps serving the page until Ctrl-C (`--exit-when-done` to quit at once; `--save`
-writes the results JSON). `--swap` works as for `run`, which is the point of pacing: watch
+writes the results JSON, event log included, so `proxim diagram --animate` can replay it later).
+Ctrl-C during the run stops the run (its stop reason reads `stopped`) and keeps serving, so
+quitting mid-run takes a second Ctrl-C; Ctrl-C before any viewer has connected just quits. The
+server also answers `/status` (JSON: state, simulated time, event count, items that reached a
+sink, viewers). Event counts are the model's own: the wake-ups that pace the engine are left out,
+so a paced run counts what an unpaced one does. `--swap` works as for `run`, which is the point of pacing: watch
 your real code (software in the loop) working inside the simulated system at a chosen
 speed, with its wall-clock service times divided by the pacing factor. From Python,
 `proxim.live.serve(model, duration=..., speed=...)` returns the server (`url`, `wait()`,
