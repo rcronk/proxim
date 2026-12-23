@@ -912,3 +912,15 @@ def test_imp_a_sweep_picks_the_form_that_predicts_a_left_out_depth_better():
     # three depths cannot tell the forms apart: the line, and the report says why
     spec, rep = propose_load_curve([_depth_run(q, level(0.9 * q)) for q in (1, 8, 64)], prefix="lab")
     assert rep["form"] == "linear" and "saturating" not in rep["forms"]
+
+
+def test_imp_csv_rows_of_kind_step_become_step_specs(tmp_path):
+    """Modelling proxim's own test suite: per-file timings from a CSV, marked kind=step, were proposed as Servers,
+    which a Pipeline step cannot name."""
+    from proxim.importers import import_csv
+    p = tmp_path / "t.csv"
+    p.write_text("component,duration,kind\ntest_a,1.9,step\ntest_a,2.1,step\ntest_b,0.5,step\nrunner,3.0,\n")
+    specs, _ = propose_specs(import_csv(p), prefix="suite")
+    by = {s.name: s for s in specs}
+    assert by["suite/test-a"].type == "Step" and by["suite/test-a"].params["duration"]["samples"] == [1.9, 2.1]
+    assert by["suite/test-b"].type == "Step" and by["suite/runner"].type == "Server"

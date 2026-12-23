@@ -1,0 +1,11 @@
+name: test-suite/test-golden
+type: Step
+description: Step 'test_golden' measured from csv
+params:
+  duration:
+    dist: empirical
+    samples: [2.974, 3.247, 3.146]
+tags: [csv, measured, step]
+provenance: {source: measurement, measurement_id: b074b82b94fd, date: '2026-12-23',
+  notes: 'fit empirical to 3 samples (ks=None, p=None); 3 samples are too few to fit
+    a shape; the samples themselves are used'}

@@ -957,6 +957,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("compare", help="compare one run against a measurement run (VAL-1)")
     p.add_argument("model")
     p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
+    p.add_argument("--override", action="append", help="path=value (repeatable): the configuration that was measured, "
+                   "e.g. workers.capacity=2")
     p.add_argument("run", help="measurement run JSON from `proxim import`")
     run_args(p)
     p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat>, or <metric path>=<measured component>:<fact> "
@@ -968,6 +970,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("calibrate", help="adjust parameters within bounds to reproduce a measurement run (VAL-2)")
     p.add_argument("model")
     p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
+    p.add_argument("--override", action="append", help="path=value (repeatable): the configuration that was measured, "
+                   "e.g. workers.capacity=2")
     p.add_argument("run", help="measurement run JSON from `proxim import`")
     run_args(p)
     p.add_argument("--space", action="append", required=True,

@@ -1,0 +1,11 @@
+name: test-suite/test-mcp
+type: Step
+description: Step 'test_mcp' measured from csv
+params:
+  duration:
+    dist: empirical
+    samples: [2.273, 2.221, 2.2]
+tags: [csv, measured, step]
+provenance: {source: measurement, measurement_id: b074b82b94fd, date: '2026-12-23',
+  notes: 'fit empirical to 3 samples (ks=None, p=None); 3 samples are too few to fit
+    a shape; the samples themselves are used'}

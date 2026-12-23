@@ -1,0 +1,67 @@
+# proxim's own pytest suite: one run is a job of 29 test files (steps) handed to a pool of workers.
+# Timings: examples/data/test_suite_timings.csv (three serial runs, 2026-12-22, per-file totals from
+# pytest's junit XML); specs proposed from them into examples/library/test-suite.
+#
+#   proxim run examples/test_suite.yaml --items 1                                  # one worker, as measured: 84 s
+#   proxim run examples/test_suite.yaml --items 1 --override workers.capacity=4 --override startup.delay=6
+#
+# startup is everything that is not a test: 2.7 s for a serial run; 6 s under pytest-xdist (calibrated on a
+# two-worker run), which starts and collects in every worker. The steps are in the order xdist's
+# --dist loadfile hands files out, most tests first: in alphabetical order the model was 25% slow at
+# four workers. Measured against real runs: 2 workers 46.6 s (calibration), 3 workers 30.4 s (model 33.5),
+# 4 workers 24.8 s (model 26.6), 8 workers 25.1 s (model 24.6). From four workers up one file, test_live,
+# sets the time.
+name: test-suite
+library: [./library]
+components:
+  - name: start
+    type: Source
+    params: {count: 1, kind: job}
+  - name: startup
+    type: Delay
+    params: {delay: 2.7 s}
+  - name: suite
+    type: Pipeline
+    params:
+      # in the order pytest-xdist's loadfile hands files out: most tests first
+      steps:
+        - {name: test_importers, spec: test-suite/test-importers}   # 45 tests
+        - {name: test_sil, spec: test-suite/test-sil}   # 31 tests
+        - {name: test_diagram, spec: test-suite/test-diagram}   # 29 tests
+        - {name: test_distributions, spec: test-suite/test-distributions}   # 23 tests
+        - {name: test_components, spec: test-suite/test-components}   # 20 tests
+        - {name: test_live, spec: test-suite/test-live}   # 18 tests
+        - {name: test_engine, spec: test-suite/test-engine}   # 14 tests
+        - {name: test_agent_feedback, spec: test-suite/test-agent-feedback}   # 12 tests
+        - {name: test_model, spec: test-suite/test-model}   # 12 tests
+        - {name: test_analysis, spec: test-suite/test-analysis}   # 11 tests
+        - {name: test_profiles_failures, spec: test-suite/test-profiles-failures}   # 11 tests
+        - {name: test_agent_round2, spec: test-suite/test-agent-round2}   # 10 tests
+        - {name: test_specs, spec: test-suite/test-specs}   # 10 tests
+        - {name: test_expr, spec: test-suite/test-expr}   # 9 tests
+        - {name: test_resources, spec: test-suite/test-resources}   # 9 tests
+        - {name: test_experiments, spec: test-suite/test-experiments}   # 8 tests
+        - {name: test_mcp, spec: test-suite/test-mcp}   # 8 tests
+        - {name: test_routing, spec: test-suite/test-routing}   # 8 tests
+        - {name: test_validation, spec: test-suite/test-validation}   # 8 tests
+        - {name: test_examples, spec: test-suite/test-examples}   # 7 tests
+        - {name: test_pipeline, spec: test-suite/test-pipeline}   # 7 tests
+        - {name: test_units, spec: test-suite/test-units}   # 7 tests
+        - {name: test_agent_mcp_round, spec: test-suite/test-agent-mcp-round}   # 6 tests
+        - {name: test_golden, spec: test-suite/test-golden}   # 5 tests
+        - {name: test_monitors, spec: test-suite/test-monitors}   # 5 tests
+        - {name: test_optimize, spec: test-suite/test-optimize}   # 5 tests
+        - {name: test_poller, spec: test-suite/test-poller}   # 5 tests
+        - {name: test_calibration_history, spec: test-suite/test-calibration-history}   # 4 tests
+        - {name: test_cli, spec: test-suite/test-cli}   # 4 tests
+  - name: workers
+    type: Server
+    params: {capacity: 1}
+  - name: done
+    type: Sink
+connections:
+  - {from: start, to: startup}
+  - {from: startup, to: suite.in}
+  - {from: suite.steps, to: workers}
+  - {from: workers, to: suite.done}
+  - {from: suite.out, to: done}

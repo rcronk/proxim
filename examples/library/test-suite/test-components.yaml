@@ -1,0 +1,11 @@
+name: test-suite/test-components
+type: Step
+description: Step 'test_components' measured from csv
+params:
+  duration:
+    dist: empirical
+    samples: [6.094, 6.181, 6.123]
+tags: [csv, measured, step]
+provenance: {source: measurement, measurement_id: b074b82b94fd, date: '2026-12-23',
+  notes: 'fit empirical to 3 samples (ks=None, p=None); 3 samples are too few to fit
+    a shape; the samples themselves are used'}

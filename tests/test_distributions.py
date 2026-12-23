@@ -124,11 +124,10 @@ def test_streams_are_cached_per_name():
     assert s.stream("a") is s.stream("a")
 
 
-def test_dst_single_draws_are_cheap_and_unchanged():
+def test_dst_single_draws_are_cheap_and_unchanged(monkeypatch):
     """Engine speed (2026-12-22): one draw from a truncated normal went through scipy's generic machinery (177 us,
     against 0.9 us for a plain normal); a weighted choice and a histogram went through rng.choice (9 to 13 us); an
     empirical list was converted to an array on every draw. The draws that could stay bit for bit the same did."""
-    import time
     import numpy as np
     import scipy.stats as sps
     from proxim.distributions import from_spec
@@ -155,9 +154,23 @@ def test_dst_single_draws_are_cheap_and_unchanged():
         i = b.choice(3, p=np.array([0.5, 0.3, 0.2]))
         return float(b.uniform(los[i], his[i]))
     assert [h.sample(a) for _ in range(500)] == [old() for _ in range(500)]
-    # and none of them is slow (generous bound: each was 9 to 177 us)
-    for dist in (d, c, h, from_spec({"dist": "empirical", "samples": list(np.linspace(0, 1, 2000))})):
-        t = time.perf_counter()
-        for _ in range(5000):
-            dist.sample(rng)
-        assert (time.perf_counter() - t) / 5000 < 8e-6, dist
+    # and none of them goes the slow way. Not timed: a bound in microseconds, and then one relative to a plain draw,
+    # both failed now and then with the suite running 16 abreast on a busy machine. Instead the slow ways are shut:
+    # a generator with no `choice`, scipy's truncnorm made to fail, and the empirical array built once.
+    class Plain:
+        def __init__(self, seed):
+            self._r = np.random.default_rng(seed)
+        def random(self): return self._r.random()
+        def uniform(self, *a): return self._r.uniform(*a)
+        def integers(self, *a, **k): return self._r.integers(*a, **k)
+    plain = Plain(1)
+    def no_scipy(*a, **k):
+        raise AssertionError("scipy's truncnorm.rvs was used for a single draw")
+    monkeypatch.setattr(sps.truncnorm, "rvs", no_scipy)
+    e = from_spec({"dist": "empirical", "samples": list(np.linspace(0, 1, 2000))})
+    for dist in (d, c, h, e):
+        for _ in range(50):
+            dist.sample(plain)
+    arr = e.__dict__["_arrays"][0]
+    e.sample(plain)
+    assert e.__dict__["_arrays"][0] is arr

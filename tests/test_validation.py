@@ -169,3 +169,34 @@ connections:
                  "--map", "components.disk.throughput=disk:duration:iops"]) == 2
     err = capsys.readouterr().err
     assert "Traceback" not in err and "disk:iops" in err                          # says how to name a fact
+
+
+def test_val_compare_and_calibrate_take_the_configuration_that_was_measured(tmp_path, capsys):
+    """Modelling proxim's own test suite: the two-worker run could not be compared with, or calibrated against,
+    a model whose file says one worker."""
+    from proxim.cli import main
+    model = tmp_path / "m.yaml"
+    model.write_text("""
+name: m
+components:
+  - {name: start, type: Source, params: {count: 8, kind: job}}
+  - {name: setup, type: Delay, params: {delay: 1.0}}
+  - {name: workers, type: Server, params: {capacity: 1, service_time: 2.0}}
+  - {name: done, type: Sink}
+connections:
+  - {from: start, to: setup}
+  - {from: setup, to: workers}
+  - {from: workers, to: done}
+""")
+    meas = tmp_path / "meas.csv"
+    meas.write_text("component,duration\ntwo_workers,7.0\n")          # mean latency of 8 jobs on 2 workers after a 2 s setup
+    run = tmp_path / "meas.json"
+    assert main(["import", "csv", str(meas), "--out", str(run)]) == 0
+    capsys.readouterr()
+    args = ["--items", "8", "--override", "workers.capacity=2", "--map", "items.job.latency.mean=two_workers:duration:mean"]
+    assert main(["compare", str(model), str(run), *args]) == 0
+    assert "6 s" in capsys.readouterr().out                             # 1 + mean(2, 2, 4, 4, 6, 6, 8, 8) on two workers
+    assert main(["calibrate", str(model), str(run), *args, "--space", "setup.delay=0.5,1,1.5,2,2.5", "--method", "grid",
+                 "--no-parallel"]) == 0
+    out = capsys.readouterr().out
+    assert '"setup.delay": 2' in out

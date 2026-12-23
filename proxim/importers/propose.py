@@ -240,7 +240,7 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
         if report.get("note"):
             notes += "; " + report["note"]
         prov = prov.model_copy(update={"notes": notes})
-        is_step = "/" in comp and run.source in ("github_actions", "gitlab_ci")
+        is_step = ("/" in comp and run.source in ("github_actions", "gitlab_ci")) or _kinds(run, comp) == {"step"}
         fail_rate = _failure_rate(run, comp)
         if is_step:
             params = {"duration": dist_spec}

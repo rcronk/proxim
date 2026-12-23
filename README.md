@@ -101,6 +101,14 @@ GitHub Actions job list (step durations, runner-assignment waits and the push ar
 process, each with measurement provenance). A model file names its own spec directories
 with `library: [./library]`, resolved relative to the file.
 
+A batch of work on a pool of workers: [examples/test_suite.yaml](examples/test_suite.yaml) is
+this project's own pytest suite, 29 test files as the steps of one `Pipeline` job on a
+`Server` of workers, from three timed serial runs. One worker reproduces the measured 84 s.
+With the startup time calibrated on a real two-worker run it predicted three, four and eight
+workers within 10%, 7% and 2% of real `pytest -n` runs, and shows why more than four buys
+nothing: one file, `test_live`, is 19 s of the 25. Splitting work by test instead of by file
+it predicted 18.7 s at eight workers; the real run took 18.8 s.
+
 A saturated system, where queueing rather than timers sets the latency:
 [examples/disk_queue_depth.py](examples/disk_queue_depth.py) models this machine's disk
 as a closed loop of N outstanding 4 KiB random reads over a `Server` whose service time is

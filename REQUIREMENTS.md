@@ -810,8 +810,8 @@ simulated second. Profiled, the time was not in the event loop but in single dra
 | Seen | Change | Before | After |
 |---|---|---|---|
 | An empirical distribution turned its sample list into an array on every draw; every spec proposed from a long measurement is one | The arrays are built once | 64 us a draw | 2.4 us |
-| One draw from a truncated normal went through scipy's generic `rvs` | The inverse of the normal's distribution function, one uniform per draw as before; scipy still serves a truncation beyond six sigma | 177 us | under 8 us (tested bound) |
-| A weighted choice and a histogram drew through `rng.choice(p=...)` | The same search of the cumulative weights without its checks; the values from a seed are unchanged, and a test holds them to `rng.choice` | 9.5 and 13 us | under 8 us (tested bound) |
+| One draw from a truncated normal went through scipy's generic `rvs` | The inverse of the normal's distribution function, one uniform per draw as before; scipy still serves a truncation beyond six sigma | 177 us | about 4 us |
+| A weighted choice and a histogram drew through `rng.choice(p=...)` | The same search of the cumulative weights without its checks; the values from a seed are unchanged, and a test holds them to `rng.choice` | 9.5 and 13 us | about 2 and 4 us |
 | A parameter that is absent or a plain number went through the stream lookup and the evaluator, seven times an item | Returned at once | | |
 
 The depth-32 loop: 10.6 s to 3.6 s per simulated second (112 us to 38 us an item). A plain
@@ -823,6 +823,50 @@ Tried and taken out: letting a hand-off that completes at once skip the event qu
 began its next service before the item was back in its queue, so `state.in_system` read 7
 where it had read 8 (a test caught it). Keeping the old order wherever a receiver is waiting
 left about 5%, not worth a second ordering rule.
+
+### proxim's own test suite as a system (2026-12-22, chosen by the user)
+
+The question: where does the suite's time go, and what would workers buy. Three serial runs
+(82 to 83 s in pytest, 83.5 to 84.7 s wall, on a machine whose other jobs held the load
+average at 26 of 24 cores) gave per-test times from junit XML. Per file: `test_live` 19.2 s
+(24%), `test_analysis` 11.8 s, `test_importers` 6.8 s, `test_components` 6.1 s; 17 tests over
+a second are 48 s of the 81, and 257 tests under 0.1 s are 3.8 s together.
+
+The model (`examples/test_suite.yaml`): one job, a startup Delay, a Pipeline of 29 steps
+without dependencies, a Server of workers. Predictions against real `pytest -n N` runs:
+
+| configuration | model | real | error |
+|---|---|---|---|
+| serial | 83.3 to 84.7 s | 83.5 to 84.7 s | within the spread |
+| 2 workers, by file | 46.3 s | 46.6 s | calibration (startup 6 s) |
+| 3 workers, by file | 33.5 s | 30.4 s | +10% |
+| 4 workers, by file | 26.6 s | 24.8 s | +7.1% |
+| 8 workers, by file | 24.6 s | 25.1 s | -1.8% |
+| 4 workers, by test | 28.5 s | 25.3 s | +12% |
+| 8 workers, by test | 18.7 s | 18.8 s | -0.5% |
+| 16 workers, by test | 16.1 s | 16.2 to 17.8 s | -1% to -10% |
+
+By file, nothing past four workers helps: `test_live` alone is 19 s and the startup 6 s. By
+test the floor is the 9.9 s sensitivity test. At 8 and 16 workers the tests themselves ran 11%
+and more slower in total (user CPU 87 s and 110 s against 67 s): the machine was full, and the
+model has no CPU to contend for.
+
+What the exercise showed in the tool, each fixed with a test:
+
+| Seen | Change |
+|---|---|
+| CSV rows marked `kind` `step` were proposed as Servers, which a Pipeline step cannot name | They are proposed as Step specs. |
+| `compare` and `calibrate` could not be pointed at the two-worker configuration that was measured | Both take `--override`. |
+| The model was 25% slow at four workers | Not the tool: the steps were in alphabetical order, and xdist's `loadfile` hands out the files with the most tests first. The example lists them in that order and says so. |
+| At 16 workers the new test of cheap draws failed about one run in two | It held a draw to 8 us of wall time, then to 11 times a plain draw; both fail on a full machine. It now shuts the slow paths instead (a generator with no `choice`, scipy's `truncnorm.rvs` made to raise, the empirical array built once). |
+
+Not fixed: a job that completes once gives one sample, and `compare` warns of that every time;
+a Source cannot replay a list of measured items one for one, so a batch of unlike tasks has to
+be a Pipeline with a step each.
+
+Also seen: a `proxim diagram examples/nvme_storage_stack.yaml --duration "2 h"` started by an
+earlier session at 12:02 was still running nine hours later on one core. Two simulated hours of
+an NVMe stack is billions of events; `diagram` gives no estimate and has no limit.
 
 The last two points, closed after the sweep, each with a test: a `Merge` times an item that
 comes round again (`components.<merge>.cycle`, the time of one pass of a closed loop, named in
