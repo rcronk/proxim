@@ -1,0 +1,31 @@
+# proxim's own pytest suite test by test: 351 unlike tests handed one at a time to a pool of workers
+# (pytest -n N --dist load). The tests are a list, not a distribution, so the Source replays them: one item
+# per test, its work the mean of its three timed serial runs (2026-12-22).
+#
+#   proxim run examples/test_suite_by_test.yaml                                   # 8 workers: done at 18.6 s
+#   proxim run examples/test_suite_by_test.yaml --override workers.capacity=16
+#
+# No --duration: a fixed batch runs until it is done, and "last completion" in the report is the answer.
+# Measured with pytest-xdist on the same machine: 4 workers 25.3 s (model 28.3), 8 workers 18.8 s (18.6),
+# 16 workers 16.2 to 17.8 s (16.1). start is the 6 s every worker takes to start and collect, calibrated on a
+# two-worker run by file. No pool beats that plus the longest test: 16.1 s.
+# examples/test_suite_by_test.py builds the same model in Python and prints the table.
+name: test-suite-by-test
+components:
+  - name: tests
+    type: Source
+    params:
+      kind: test
+      start: 6 s
+      replay:
+        csv: data/test_suite_tests.csv
+        columns: {component: [component, test]}
+        by: component
+  - name: workers
+    type: Server
+    params: {capacity: 8}        # no service_time: each test brings its own work
+  - name: done
+    type: Sink
+connections:
+  - {from: tests, to: workers}
+  - {from: workers, to: done}

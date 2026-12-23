@@ -12,7 +12,7 @@ import yaml
 from .components.base import (Component, Item, QueueSpec, PortQueue, registry, spec_value)
 from .components.composite import Composite
 from .engine import Engine, CountedResource, ProcessorSharing
-from .errors import ModelError
+from .errors import ModelError, ProximError
 from .monitors import LevelMonitor, SampleMonitor
 from .specs import BUILTIN_DIR
 from .results import Results, downsample
@@ -147,6 +147,37 @@ def component_from_dict(d: dict) -> Component:
     if d.get("extra_params"):
         kwargs["extra_params"] = dict(d["extra_params"])
     return cls(d["name"], **kwargs, **params)
+
+
+
+def _replay_from_file(c: dict, base_dir: str | None) -> dict:
+    """A Source whose `replay` is {csv: FILE, columns: {...}, where: {...}, by: record|component} or {run: FILE,
+    by: ...} takes its list from that file of measurements, read relative to the model file. The model then holds
+    the list itself, so a saved copy needs no file."""
+    rep = (c.get("params") or {}).get("replay") if isinstance(c, dict) else None
+    if c.get("type") != "Source" or not isinstance(rep, dict):
+        return c
+    from .importers import MeasurementRun, import_csv, replay_items
+    name = c.get("name", "Source")
+    unknown = sorted(set(rep) - {"csv", "run", "columns", "where", "by", "components"})
+    if unknown or ("csv" in rep) == ("run" in rep):
+        raise ModelError(f"{name}: replay from a file is {{csv: FILE, columns: {{...}}, where: {{...}}, by: record|component}} "
+                         f"or {{run: FILE, by: ...}}: give csv: or run:" + (f", not {', '.join(unknown)}" if unknown else ""))
+    root = Path(base_dir) if base_dir else Path.cwd()
+    try:
+        if "csv" in rep:
+            cols = {k + "_col": v for k, v in (rep.get("columns") or {}).items()}
+            run = import_csv(root / str(rep["csv"]), where=rep.get("where"), **cols)
+        else:
+            if rep.get("columns") or rep.get("where"):
+                raise ModelError(f"{name}: columns and where belong to csv:, not to a saved measurement run")
+            run = MeasurementRun.load(root / str(rep["run"]))
+        items = replay_items(run, by=rep.get("by", "record"), components=rep.get("components"))
+    except ModelError:
+        raise
+    except (ProximError, OSError, ValueError, TypeError, KeyError) as e:
+        raise ModelError(f"{name}: replay from {rep.get('csv') or rep.get('run')}: {e}") from None
+    return {**c, "params": {**c["params"], "replay": items}}
 
 
 class Model:
@@ -479,7 +510,7 @@ class Model:
             kind = spec.pop("kind", "counted")
             m.add_resource(name, kind=kind, **spec)
         for c in d.get("components") or []:
-            m.add(component_from_dict(c))
+            m.add(component_from_dict(_replay_from_file(c, base_dir)))
         for c in d.get("connections") or []:
             if "from" not in c or "to" not in c:
                 raise ModelError(f"connection needs 'from' and 'to': {c!r}")

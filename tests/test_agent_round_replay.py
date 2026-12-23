@@ -115,7 +115,7 @@ def test_compare_on_a_model_with_nothing_random_and_on_equal_values():
 
 def test_replay_slips_of_the_pen_are_caught():
     for bad, word in (([{"work": 3, "At": 100}], "did you mean 'at'"), ([{"wrok": 3}], "did you mean 'work'"),
-                      ([{"work": 1, "prioirty": 2}], "did you mean 'priority'"), ({"work": 3}, "must be a list"),
+                      ([{"work": 1, "prioirty": 2}], "did you mean 'priority'"), ({"work": 3}, "csv: or run:"),
                       ([{"work": 1, "priority": "high"}], "is not a number")):
         with pytest.raises(ModelError, match=word):
             batch(bad)
@@ -164,3 +164,38 @@ def test_mcp_session_replays_a_measured_batch(tmp_path):
         "connections": [{"from": "a", "to": "z"}]})
     with pytest.raises(ToolError, match="runs to its end unasked"):
         s.run(s.import_model(yaml.safe_dump(flow.to_dict()))["model_id"])
+
+
+def test_a_model_file_can_take_its_replay_list_from_a_measurement_file(tmp_path, capsys):
+    """Cold drive: the list printed by `measurements --replay` had to be pasted into the model by hand."""
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "t.csv").write_text("run,file,test,secs\n1,fa,t1,1.0\n1,fa,t2,3.0\n2,fa,t1,1.2\n2,fa,t2,3.2\n")
+    text = """
+name: suite
+components:
+  - name: tests
+    type: Source
+    params:
+      replay: {csv: data/t.csv, columns: {component: [file, test], duration: secs}, by: component}
+  - {name: workers, type: Server, params: {capacity: 1}}
+  - {name: done, type: Sink}
+connections: [{from: tests, to: workers}, {from: workers, to: done}]
+"""
+    p = tmp_path / "suite.yaml"
+    p.write_text(text)
+    m = Model.load(str(p))
+    assert m.run().last_completion == pytest.approx(4.2)
+    assert [x["name"] for x in m.to_dict()["components"][0]["params"]["replay"]] == ["fa::t1", "fa::t2"]   # self-contained
+    assert main(["run", str(p), "--override", "workers.capacity=2", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["last_completion"] == pytest.approx(3.1)
+    # a saved measurement run works too, with a filter on the rows
+    run = import_csv(tmp_path / "data" / "t.csv", component_col="file,test", duration_col="secs", where={"run": "2"})
+    run.save(tmp_path / "data" / "run.json")
+    p.write_text(text.replace("{csv: data/t.csv, columns: {component: [file, test], duration: secs}, by: component}",
+                              "{run: data/run.json}"))
+    assert Model.load(str(p)).run().last_completion == pytest.approx(4.4)
+    for bad, word in (("{run: data/nope.json}", "nope.json"), ("{file: data/t.csv}", "csv: or run:"),
+                      ("{csv: data/t.csv, columns: {duration: secs}, by: file}", "by must be")):
+        p.write_text(text.replace("{csv: data/t.csv, columns: {component: [file, test], duration: secs}, by: component}", bad))
+        with pytest.raises(ModelError, match=word):
+            Model.load(str(p))

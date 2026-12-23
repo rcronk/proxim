@@ -115,13 +115,17 @@ workers within 10%, 7% and 2% of real `pytest -n` runs, and shows why more than 
 nothing: one file, `test_live`, is 19 s of the 25. Splitting work by test instead of by file
 it predicted 18.7 s at eight workers; the real run took 18.8 s.
 
-That second model is [examples/test_suite_by_test.py](examples/test_suite_by_test.py): 351
+That second model is [examples/test_suite_by_test.yaml](examples/test_suite_by_test.yaml)
+(and [examples/test_suite_by_test.py](examples/test_suite_by_test.py) in Python): 351
 unlike tests are a list, not a distribution, so the `Source` replays them. `replay: [{work:
 '10 s', name: test_a}, {at: '1 min', work: '2 s'}]` hands out exactly those items, each with
 its own work (and size, priority, kind, attributes), at its own time when it gives one; a
 `Server` with no `service_time` takes each item's work. `proxim measurements RUN.json
 --replay` prints a measurement run as such a list (one item per record, or `--replay
 component` for one per component at its mean), and `replay_items` does the same in Python.
+A model file can name the measurements instead of holding the list: `replay: {csv:
+data/tests.csv, columns: {component: [file, test]}, where: {run: 1}, by: component}` or
+`replay: {run: tests.json}`, read relative to the model file.
 A model whose every Source is a `replay` list or has a `count`, with no loop, needs no
 `--duration`: it runs until the batch is done, and the finishing time is `last_completion`
 (in the report's Run table and in `proxim metrics`). `count` cuts a replay list short. A

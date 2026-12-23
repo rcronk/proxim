@@ -936,8 +936,9 @@ Not changed: `compare` cannot set a batch's finishing time against a measured to
 no measured fact to map it to; the example compares by hand); `priority` into a FIFO queue
 gives no warning (the README now says what it needs); `count` with `replay` cuts the list
 short by design (documented); the trace log does not carry a replay item's `name`;
-`replay: {from: run.json}` and a ready-made model from `measurements --replay` (the list is
-pasted by hand).
+a ready-made model from `measurements --replay`. (Done later the same night, with a test and
+`examples/test_suite_by_test.yaml`: a model file's `replay` may be `{csv: FILE, columns, where,
+by}` or `{run: FILE, by}`, read relative to the model file.)
 
 The same path through the MCP tools, with a test: `import_measurements` for a csv said
 `options {columns: ...}` renamed columns but passed the option on as an argument that did not

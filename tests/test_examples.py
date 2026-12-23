@@ -11,7 +11,8 @@ from proxim.model import Model
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = sorted(glob.glob(str(ROOT / "examples" / "*.yaml")))
 DURATIONS = {"ci_pipeline": ("6 h", "30 min"), "nvme_storage_stack": ("0.2 s", "0.02 s"), "packing_line": ("4 h", "20 min"),
-             "home_projects": ("3 d", "6 h"), "home_projects_ci": ("3 d", "6 h"), "test_suite": ("5 min", 0)}
+             "home_projects": ("3 d", "6 h"), "home_projects_ci": ("3 d", "6 h"), "test_suite": ("5 min", 0),
+             "test_suite_by_test": (None, 0)}       # a fixed batch: it runs until it is done
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[Path(p).stem for p in EXAMPLES])
@@ -54,3 +55,9 @@ def test_the_by_test_example_is_within_reach_of_the_measured_parallel_runs():
     got = {n: ex.suite(tests, n).run(items=len(tests)).end_time for n in (8, 16, 64)}
     assert got[8] == pytest.approx(ex.MEASURED[8], rel=0.10) and got[16] == pytest.approx(ex.MEASURED[16], rel=0.10)
     assert got[64] == pytest.approx(ex.STARTUP + max(t["work"] for t in tests))
+
+
+def test_the_by_test_yaml_example_takes_its_list_from_the_csv_and_agrees_with_the_script():
+    r = Model.load(ROOT / "examples" / "test_suite_by_test.yaml").run()
+    assert r.stop_reason == "exhausted" and r.items["test"]["completed"] == 351
+    assert r.last_completion == pytest.approx(18.8, rel=0.10)             # 8 workers, measured 18.8 s
