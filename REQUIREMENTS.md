@@ -778,7 +778,8 @@ Changed a little later, with a test for the first: fewer than five samples are n
 shape (the samples themselves are the spec, with a note); and when `calibrate` does not improve
 on the model it says how many trials of which method ran and that few random trials can miss a
 good value. Not changed: a blktrace import without `--device` names components after the file,
-so `compare` against a model needs `--map`.
+so `compare` against a model needs `--map`. (Later: the import now says what each unnamed device
+is called and why, and gives the `--device` to name it; with a test.)
 
 ### Changes from the cold-drive agent round on `propose --sweep` (2026-12-22)
 
@@ -798,8 +799,8 @@ It raised 12 points. Fixed, each with a test unless marked:
 | The README did not mention `Session` | Two lines beside the MCP command (no test). |
 
 Not changed: `Session` refuses `process` for `processes` (the refusal names the right option, and
-unknown options being refused is an earlier decision); `--sweep` before the run swallows it
-(the help now says to give the run first); a spec's date is UTC; a closed loop at depth 32 takes
+unknown options being refused is an earlier decision); `--sweep` before the run swallowed it
+(fixed later: the first of the runs after `--sweep` is then the run, and a note says so); a spec's date is UTC; a closed loop at depth 32 takes
 about 5 s of wall time per simulated second.
 
 ### Engine speed (2026-12-22, asked for by the user)

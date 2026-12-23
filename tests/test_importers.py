@@ -825,6 +825,11 @@ def test_imp_a_depth_sweep_gives_a_load_dependent_device(tmp_path, capsys):
     assert main(["propose", paths[0], "--prefix", "lab", "--sweep", *paths[1:]]) == 0
     out = capsys.readouterr().out
     assert "load_factor" in out and "state.busy" in out and "lab/dev/read-under-load" in out
+    # --sweep given first takes every run: the first of them is then the run the specs come from
+    assert main(["propose", "--sweep", *paths, "--prefix", "lab"]) == 0
+    io = capsys.readouterr()
+    assert io.out == out and "specs come from the first run" in io.err
+    assert main(["propose", "--prefix", "lab"]) == 2 and "needs a measurement run" in capsys.readouterr().err
     s = Session()
     ids = [s.import_measurements("json", p)["measurement_id"] for p in paths]
     got = s.propose_specs(ids[0], "lab", sweep_measurement_ids=ids[1:])
@@ -924,3 +929,15 @@ def test_imp_csv_rows_of_kind_step_become_step_specs(tmp_path):
     by = {s.name: s for s in specs}
     assert by["suite/test-a"].type == "Step" and by["suite/test-a"].params["duration"]["samples"] == [1.9, 2.1]
     assert by["suite/test-b"].type == "Step" and by["suite/runner"].type == "Server"
+
+
+def test_imp_an_unnamed_blktrace_device_is_pointed_out(tmp_path, capsys):
+    """Cold drive on the real captures: without --device the components carry the trace file's name, and a later
+    `compare` against a model needs --map. The import says so, and how to name the device."""
+    from proxim.cli import main
+    assert main(["import", "blktrace", str(FIX / "blkparse.txt"), "--format", "json"]) == 0
+    io = capsys.readouterr()
+    num, name = next(iter(json.loads(io.out)["metadata"]["devices"].items()))
+    assert f"device {num} is called {name!r}" in io.err and f"--device {num}=NAME" in io.err
+    assert main(["import", "blktrace", str(FIX / "blkparse.txt"), "--device", f"{num}=disk0", "--format", "json"]) == 0
+    assert "is called" not in capsys.readouterr().err

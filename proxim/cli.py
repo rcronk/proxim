@@ -479,6 +479,12 @@ def cmd_import(a) -> int:
         if bad:
             raise ProximError(f"--device {bad[0]!r} must look like MAJ,MIN=NAME (for example 8,0=sda)")
         run = import_blktrace(a.source, devices=dict(d.split("=", 1) for d in a.device or []), processes=a.process)
+        given = {d.split("=", 1)[0] for d in a.device or []}
+        for num, name in (run.metadata.get("devices") or {}).items():
+            if num not in given and name in run.components():
+                how = "its number" if name == num else "the name in the trace's summary, which is the trace file's"
+                print(f"note: device {num} is called {name!r} ({how}); --device {num}=NAME names its components, "
+                      f"so they match a model's without --map", file=sys.stderr)
     else:
         run = IMPORTERS[a.kind](a.source)
     run.use_content_id()
@@ -507,6 +513,12 @@ def _load_run(path) -> MeasurementRun:
 
 
 def cmd_propose(a) -> int:
+    if a.run is None:                                   # `propose --sweep A B C --prefix p`: --sweep took them all
+        if not a.sweep:
+            raise ProximError("propose needs a measurement run: proxim propose RUN --prefix PREFIX")
+        a.run, a.sweep = a.sweep[0], a.sweep[1:]
+        print(f"note: the per-component specs come from the first run, {a.run}; the others only shape the load curve",
+              file=sys.stderr)
     run = _load_run(a.run)
     specs, fits = propose_specs(run, a.prefix, a.author, tz_offset_hours=a.tz_offset, burst_window=a.burst_window)
     curve = None
@@ -993,15 +1005,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_import)
 
     p = sub.add_parser("propose", help="fit distributions to a measurement run and propose specs")
-    p.add_argument("run")
+    p.add_argument("run", nargs="?", default=None)
     p.add_argument("--prefix", required=True)
     p.add_argument("--author", default=None)
     p.add_argument("--tz-offset", type=float, default=0.0, help="hours to add to UTC for the hourly arrival profile")
     p.add_argument("--burst-window", type=float, default=None,
                    help="seconds: arrivals this close together become one arrival with a `burst` of items")
     p.add_argument("--sweep", nargs="+", metavar="RUN", default=None,
-                   help="other captures of the same device at other queue depths (three depths or more in all; give "
-                        "RUN before this option): also proposes one Server, <prefix>/<component>-under-load, whose "
+                   help="other captures of the same device at other queue depths (three depths or more in all): also proposes one Server, <prefix>/<component>-under-load, whose "
                         "service time grows with the number in flight as fitted across them. Give blktrace imports; "
                         "add the fio imports of the same jobs and the answer also has the time outside the device "
                         "as a line in the depth, for the Delay at a depth that was not measured")
