@@ -7,7 +7,7 @@ import math
 import multiprocessing
 import sqlite3
 import uuid
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 from scipy import stats as sps
 
-from .errors import ModelError
+from .errors import MetricError, ModelError, unknown_metric
 from .model import Model
 from .results import Results
 from .units import to_base
@@ -119,12 +119,27 @@ class ReplicationSet:
         return cls(Scenario(sc["name"], sc.get("overrides", {}), sc.get("description", "")), d["seeds"], d["results"])
 
 
+on_progress = None      # set to fn(done, total, workers=1) to hear of each finished run of a batch (the CLI's "still running" note)
+
+
 def _execute(jobs: list[tuple[dict, dict, int, dict]], parallel: bool, workers: int | None) -> list[dict]:
+    tell = on_progress
+    out: list[dict] = []
     if not parallel or len(jobs) < 2:
-        return [_run_one(*j) for j in jobs]
+        for j in jobs:
+            out.append(_run_one(*j))
+            if tell:
+                tell(len(out), len(jobs))
+        return out
     ctx = multiprocessing.get_context("fork") if "fork" in multiprocessing.get_all_start_methods() else None
     with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
-        return list(pool.map(_run_one, *zip(*jobs)))
+        futures = [pool.submit(_run_one, *j) for j in jobs]
+        if tell:
+            done = 0
+            for _ in as_completed(futures):
+                done += 1
+                tell(done, len(jobs), pool._max_workers)
+        return [f.result() for f in futures]                 # in the jobs' order
 
 
 def run_replications(model: Model, n: int, config: RunConfig | dict, seeds: list[int] | None = None, base_seed: int = 0,
@@ -220,7 +235,7 @@ def compare(a: ReplicationSet, b: ReplicationSet, metric: str, level: float = 0.
     va, vb = va[mask], vb[mask]
     n = len(va)
     if n == 0:
-        raise ValueError(f"metric {metric!r} missing from results")
+        raise MetricError(unknown_metric(metric, set(a.metrics()) | set(b.metrics())))
     diff = vb - va
     c = _ci(diff, level)
     if n > 1 and c["std"] > 0:

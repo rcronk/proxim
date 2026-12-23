@@ -131,7 +131,8 @@ def make_objective(objective: Any) -> Callable[[dict[str, float]], float]:
     if isinstance(objective, str):
         def f(m: dict[str, float]) -> float:
             if objective not in m:
-                raise OptimizeError(f"objective metric {objective!r} not found in results; try one of {sorted(m)[:15]}...")
+                from .errors import unknown_metric
+                raise OptimizeError("objective " + unknown_metric(objective, m))
             return float(m[objective])
         return f
     if isinstance(objective, dict) and "expr" in objective:

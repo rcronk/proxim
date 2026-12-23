@@ -380,6 +380,11 @@ def cmd_experiment(a) -> int:
     if a.store:
         eid = ResultsStore(a.store).save_experiment(exp, m)
         print(f"saved experiment {eid} to {a.store}", file=sys.stderr)
+    known = {k for rs in exp.scenarios.values() for k in rs.metrics()}
+    for met in metrics:
+        if met not in known:
+            from .errors import MetricError, unknown_metric
+            raise MetricError(unknown_metric(met, known))
     if a.format == "json":
         comps = {met: exp.comparisons(met) for met in metrics} if len(exp.scenarios) > 1 else {}
         _emit({"base": next(iter(exp.scenarios)),
@@ -1118,9 +1123,41 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _batch_watch():
+    """For the commands that make many runs: after PROGRESS_AFTER seconds, and again each time the command has
+    taken twice as long, say on stderr how many runs are done."""
+    import time
+    t0 = time.perf_counter()
+    state = {"due": PROGRESS_AFTER, "runs": 0, "batch_start": t0, "batches": 0}
+
+    def tell(done, total, workers=1):
+        now = time.perf_counter()
+        if done == 1:
+            state["batches"] += 1
+        state["runs"] += 1
+        if done == total:
+            state["batch_start"] = now
+            return
+        elapsed = now - t0
+        if elapsed < state["due"]:
+            return
+        state["due"] = max(elapsed * 2, 1.0)
+        # runs finish a pool-full at a time: count what is left in pool-fulls, not in runs
+        w = max(1, min(workers, total))
+        left = (now - state["batch_start"]) * -(-(total - done) // w) / -(-done // w)
+        more = f", {state['runs']} runs in all" if state["batches"] > 1 else ""
+        print(f"still running after {format_quantity(elapsed, 'time')}: {done} of {total} runs of this batch done{more}; "
+              f"about {format_quantity(left, 'time')} more for this batch at this rate. Ctrl-C stops it and keeps nothing",
+              file=sys.stderr, flush=True)
+
+    return tell
+
+
 def main(argv: list[str] | None = None) -> int:
+    from . import experiments
     ap = build_parser()
     a = ap.parse_args(argv)
+    experiments.on_progress = _batch_watch()
     try:
         return a.fn(a)
     except ProximError as e:
@@ -1129,6 +1166,8 @@ def main(argv: list[str] | None = None) -> int:
     except FileNotFoundError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    finally:
+        experiments.on_progress = None
 
 
 if __name__ == "__main__":

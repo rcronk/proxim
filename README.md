@@ -45,6 +45,8 @@ through the pipeline's DAG. Add `--format json` for the machine-readable form.
 A run that is still going after 10 s says on stderr how much simulated time is done and how
 long is left at that rate, and says so again each time it has taken twice as long. `--max-wall
 TIME` (for `run` and `diagram`, e.g. `--max-wall "5 min"`) gives up then and reports what ran.
+The commands that make many runs (`experiment`, `sensitivity`, `optimize`, `calibrate`) say
+how many of their runs are done in the same way.
 
 Ask which change would help most (seeded replications, confidence intervals, paired
 comparison with common random numbers):

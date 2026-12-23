@@ -99,6 +99,9 @@ def sensitivity(model: Model, config: RunConfig | dict, objective: str, minimize
     for k in knobs:
         scenarios.append(Scenario(k["path"], override_for(k, speedup, capacity_delta), description=k["kind"]))
     exp = run_experiment(model, scenarios, replications, config, base_seed=base_seed, parallel=parallel, workers=workers)
+    if objective not in exp.scenarios["baseline"].metrics():
+        from .errors import MetricError, unknown_metric
+        raise MetricError("objective " + unknown_metric(objective, exp.scenarios["baseline"].metrics()))
     base = exp.scenarios["baseline"].ci(objective)
     ranking = []
     for k in knobs:

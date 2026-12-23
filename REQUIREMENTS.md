@@ -882,7 +882,14 @@ real time and again each time it has taken twice as long, how much simulated tim
 how long is left at that rate; `--max-wall TIME` gives up then and keeps what ran. On that same
 command the first note reads "3.284 s of 2 h simulated, 6110528 events; about 6.087 h more at
 this rate". The engine takes the hook as `Model.run(progress=(after, fn))`. `experiment`,
-`sensitivity` and `optimize` make many runs and still say nothing while they work.
+`sensitivity`, `optimize` and the other commands of many runs say the same of their runs
+("18 of 39 runs of this batch done; about 10 s more for this batch"), through
+`experiments.on_progress`; a single run inside them that is itself long still says nothing.
+
+Trying that on `sensitivity` showed a mistyped objective ending in a traceback after every run
+had finished, and `experiment` printing a table of dashes for a metric that is not there. Both,
+and `optimize`, now name the nearest paths and `proxim metrics` (exit 2, with a test). The
+runs are still made before the name is checked: which paths exist depends on the run.
 
 The last two points, closed after the sweep, each with a test: a `Merge` times an item that
 comes round again (`components.<merge>.cycle`, the time of one pass of a closed loop, named in

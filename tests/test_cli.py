@@ -116,3 +116,39 @@ def test_engine_progress_hook_is_called_when_due():
     assert len(calls) == 1 and calls[0][0] < 5000
     assert r.stop_reason == "duration"
     assert m.run(duration=5000, seed=0).event_count == r.event_count      # the hook changes nothing
+
+
+def test_commands_of_many_runs_say_how_many_are_done(tmp_path, capsys, monkeypatch):
+    """`experiment`, `sensitivity` and `optimize` said nothing while they worked, however long that was."""
+    import proxim.cli as cli
+    import proxim.experiments as experiments
+    p = tmp_path / "m.yaml"
+    p.write_text(MODEL)
+    cmd = ["experiment", str(p), "--duration", "200", "--replications", "3", "--sweep", "s.capacity=1,2",
+           "--metric", "items.x.latency.mean", "--format", "json"]
+    monkeypatch.setattr(cli, "PROGRESS_AFTER", 0.0)
+    for extra in (["--no-parallel"], []):
+        assert main(cmd + extra) == 0
+        io = capsys.readouterr()
+        assert "still running after" in io.err and "of 6 runs of this batch done" in io.err and "more for this batch" in io.err
+        assert set(json.loads(io.out)["scenarios"]) == {"s.capacity=1", "s.capacity=2"}
+    assert experiments.on_progress is None                       # the hook is the command's, not the library's
+    monkeypatch.setattr(cli, "PROGRESS_AFTER", 10.0)
+    assert main(cmd) == 0 and "still running" not in capsys.readouterr().err
+
+
+def test_a_mistyped_metric_is_named_with_its_neighbours(tmp_path, capsys):
+    """`sensitivity` with a wrong objective ended in a traceback after every run had finished, and `experiment`
+    printed a table of dashes. Both now say which paths are near."""
+    p = tmp_path / "m.yaml"
+    p.write_text(MODEL)
+    run = ["--duration", "200", "--replications", "2", "--no-parallel"]
+    assert main(["sensitivity", str(p), "--objective", "items.x.latency.maen"] + run) == 2
+    err = capsys.readouterr().err
+    assert "items.x.latency.maen" in err and "nearest: " in err and "items.x.latency.mean" in err and "proxim metrics" in err
+    assert main(["experiment", str(p), "--sweep", "s.capacity=1,2", "--metric", "items.y.latency.mean"] + run) == 2
+    assert "nearest: " in capsys.readouterr().err
+    assert main(["optimize", str(p), "--objective", "item.x.latency.mean", "--space", "{s.capacity: {type: int, low: 1, high: 2}}",
+                 "--trials", "2"] + run) == 2
+    assert "items.x.latency.mean" in capsys.readouterr().err
+    assert main(["experiment", str(p), "--sweep", "s.capacity=1,2"] + run) == 0      # the default metrics are known ones
