@@ -122,3 +122,42 @@ def test_random_streams_are_independent_and_deterministic():
 def test_streams_are_cached_per_name():
     s = RandomStreams(seed=0)
     assert s.stream("a") is s.stream("a")
+
+
+def test_dst_single_draws_are_cheap_and_unchanged():
+    """Engine speed (2026-12-22): one draw from a truncated normal went through scipy's generic machinery (177 us,
+    against 0.9 us for a plain normal); a weighted choice and a histogram went through rng.choice (9 to 13 us); an
+    empirical list was converted to an array on every draw. The draws that could stay bit for bit the same did."""
+    import time
+    import numpy as np
+    import scipy.stats as sps
+    from proxim.distributions import from_spec
+    # truncated normal: within its bounds, the right mean and spread, one uniform per draw as before
+    d = from_spec({"dist": "normal", "mean": 1.0, "std": 0.5, "min": 0.2, "max": 1.5})
+    rng = np.random.default_rng(7)
+    x = np.array([d.sample(rng) for _ in range(40000)])
+    ref = sps.truncnorm((0.2 - 1.0) / 0.5, (1.5 - 1.0) / 0.5, loc=1.0, scale=0.5)
+    assert x.min() >= 0.2 and x.max() <= 1.5
+    assert x.mean() == pytest.approx(ref.mean(), rel=0.01) and x.std() == pytest.approx(ref.std(), rel=0.02)
+    a, b = np.random.default_rng(3), np.random.default_rng(3)
+    d.sample(a); b.uniform()
+    assert a.random() == b.random()
+    far = from_spec({"dist": "normal", "mean": 0.0, "std": 1.0, "min": 9.0})        # nine sigma out: still above its floor
+    assert all(9.0 <= far.sample(rng) < 12 for _ in range(200))
+    # weighted choice and histogram: the same values from the same seed as rng.choice gave
+    c = from_spec({"dist": "choice", "values": [10, 20, 30], "weights": [0.5, 0.3, 0.2]})
+    a, b = np.random.default_rng(5), np.random.default_rng(5)
+    assert [c.sample(a) for _ in range(500)] == [float([10, 20, 30][int(b.choice(3, p=[0.5, 0.3, 0.2]))]) for _ in range(500)]
+    h = from_spec({"dist": "empirical", "bins": [0, 1, 2, 4], "counts": [5, 3, 2]})
+    a, b = np.random.default_rng(5), np.random.default_rng(5)
+    los, his = np.array([0.0, 1, 2]), np.array([1.0, 2, 4])
+    def old():
+        i = b.choice(3, p=np.array([0.5, 0.3, 0.2]))
+        return float(b.uniform(los[i], his[i]))
+    assert [h.sample(a) for _ in range(500)] == [old() for _ in range(500)]
+    # and none of them is slow (generous bound: each was 9 to 177 us)
+    for dist in (d, c, h, from_spec({"dist": "empirical", "samples": list(np.linspace(0, 1, 2000))})):
+        t = time.perf_counter()
+        for _ in range(5000):
+            dist.sample(rng)
+        assert (time.perf_counter() - t) / 5000 < 8e-6, dist

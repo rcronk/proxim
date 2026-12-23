@@ -799,6 +799,28 @@ unknown options being refused is an earlier decision); `--sweep` before the run 
 (the help now says to give the run first); a spec's date is UTC; a closed loop at depth 32 takes
 about 5 s of wall time per simulated second.
 
+### Engine speed (2026-12-22, asked for by the user)
+
+The cold drives kept meeting it: a closed loop at depth 32 took about 10 s of wall time per
+simulated second. Profiled, the time was not in the event loop but in single draws:
+
+| Seen | Change | Before | After |
+|---|---|---|---|
+| An empirical distribution turned its sample list into an array on every draw; every spec proposed from a long measurement is one | The arrays are built once | 64 us a draw | 2.4 us |
+| One draw from a truncated normal went through scipy's generic `rvs` | The inverse of the normal's distribution function, one uniform per draw as before; scipy still serves a truncation beyond six sigma | 177 us | under 8 us (tested bound) |
+| A weighted choice and a histogram drew through `rng.choice(p=...)` | The same search of the cumulative weights without its checks; the values from a seed are unchanged, and a test holds them to `rng.choice` | 9.5 and 13 us | under 8 us (tested bound) |
+| A parameter that is absent or a plain number went through the stream lookup and the evaluator, seven times an item | Returned at once | | |
+
+The depth-32 loop: 10.6 s to 3.6 s per simulated second (112 us to 38 us an item). A plain
+single-server queue: 32.9 us to about 31 us an item, which is ordinary Python through six
+events an item and has no single hot spot left. The golden trace digest is unchanged.
+
+Tried and taken out: letting a hand-off that completes at once skip the event queue. It gave
+15%, and changed who runs first at an instant: a server sending an item round a closed loop
+began its next service before the item was back in its queue, so `state.in_system` read 7
+where it had read 8 (a test caught it). Keeping the old order wherever a receiver is waiting
+left about 5%, not worth a second ordering rule.
+
 The last two points, closed after the sweep, each with a test: a `Merge` times an item that
 comes round again (`components.<merge>.cycle`, the time of one pass of a closed loop, named in
 the `closed_loop` note); and a shared resource no longer counts a request granted at once as

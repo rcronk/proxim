@@ -104,7 +104,7 @@ class Engine:
     # -- time and events -------------------------------------------------
     @property
     def now(self) -> float:
-        return self._env.now
+        return self._env._now
 
     def timeout(self, delay: float, value: Any = None) -> Event:
         if delay < 0:
@@ -185,6 +185,7 @@ class Engine:
             raise ValueError(f"until={until} is before now={env.now}")
         wall_start = _time.perf_counter()
         n = 0
+        queue, step = env._queue, env.step
         while True:
             if items is not None and self.completed_items >= items:
                 self.stop_reason = StopReason.ITEMS
@@ -198,7 +199,7 @@ class Engine:
             if wall_time is not None and (n & 63) == 0 and _time.perf_counter() - wall_start >= wall_time:
                 self.stop_reason = StopReason.WALL_TIME
                 break
-            t = env.peek()
+            t = queue[0][0] if queue else math.inf
             if t == math.inf and until is None:
                 self.stop_reason = StopReason.EXHAUSTED
                 break
@@ -212,7 +213,7 @@ class Engine:
                 env.step()
                 self.stop_reason = StopReason.EXHAUSTED if t == math.inf else StopReason.DURATION
                 break
-            env.step()
+            step()
             self.event_count += 1
             n += 1
         return self.stop_reason

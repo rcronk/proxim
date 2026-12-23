@@ -12,6 +12,7 @@ from typing import Any, Sequence
 
 import numpy as np
 from scipy import stats as sps
+from scipy.special import ndtr as _ndtr, ndtri as _ndtri
 
 from .units import to_base, UnitError
 
@@ -57,6 +58,12 @@ class Distribution:
 def _bounded(draw):
     """Decorator-free helper: resample outside [min, max] then clip."""
     return draw
+
+
+def _cdf(p) -> np.ndarray:
+    cdf = np.asarray(p, dtype=float).cumsum()
+    cdf /= cdf[-1]
+    return cdf
 
 
 @dataclass(eq=False, repr=False)
@@ -115,6 +122,20 @@ class Normal(Distribution):
             v = min(max(self.mu, self.min if self.min is not None else -np.inf),
                     self.max if self.max is not None else np.inf)
             return v if size is None else np.full(size, v)
+        if size is None and a < 6 and b > -6:
+            # One draw by the inverse of the normal's own distribution function: scipy's generic rvs costs 200 times
+            # a plain draw. Worked on whichever tail is nearer zero so the far tail keeps its precision.
+            u = rng.uniform()
+            if a > 0:
+                pa, pb = _ndtr(-a), _ndtr(-b)
+                z = -_ndtri(pa - u * (pa - pb))
+            else:
+                pa, pb = _ndtr(a), _ndtr(b)
+                z = _ndtri(pa + u * (pb - pa))
+            v = self.mu + self.sigma * float(z)
+            lo = self.min if self.min is not None else -np.inf
+            hi = self.max if self.max is not None else np.inf
+            return min(max(v, lo), hi)
         return sps.truncnorm.rvs(a, b, loc=self.mu, scale=self.sigma, size=size, random_state=rng)
 
     def mean(self):
@@ -282,7 +303,13 @@ class Choice(Distribution):
             self.weights = [float(w) / total for w in self.weights]
 
     def sample(self, rng, size=None):
-        idx = rng.choice(len(self.values), size=size, p=self.weights)
+        if size is None and self.weights is not None:
+            cdf = self.__dict__.get("_cdf")
+            if cdf is None:
+                cdf = self.__dict__["_cdf"] = _cdf(self.weights)
+            idx = cdf.searchsorted(rng.random(), side="right")     # what rng.choice(p=...) does, without its checks
+        else:
+            idx = rng.choice(len(self.values), size=size, p=self.weights)
         if size is None:
             v = self.values[int(idx)]
             return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
@@ -327,14 +354,25 @@ class Empirical(Distribution):
             raise DistributionError("empirical: give samples or bins+counts")
 
     def _draw(self, rng, size):
+        cache = self.__dict__.get("_arrays")
+        if cache is None:          # built once: converting a 2,000-value list on every draw was most of a run's time
+            if self.samples is not None:
+                cache = (np.asarray(self.samples),)
+            else:
+                cache = (np.asarray(self.counts) / sum(self.counts), np.asarray(self.bins[:-1]), np.asarray(self.bins[1:]))
+            self.__dict__["_arrays"] = cache
         if self.samples is not None:
-            arr = np.asarray(self.samples)
+            arr = cache[0]
             return arr[rng.integers(0, len(arr), size=size)]
-        p = np.asarray(self.counts) / sum(self.counts)
-        idx = rng.choice(len(self.counts), size=size, p=p)
-        lo = np.asarray(self.bins[:-1])[idx]
-        hi = np.asarray(self.bins[1:])[idx]
-        return rng.uniform(lo, hi)
+        p, los, his = cache
+        if size is None:
+            cdf = self.__dict__.get("_cdf")
+            if cdf is None:
+                cdf = self.__dict__["_cdf"] = _cdf(p)
+            idx = int(cdf.searchsorted(rng.random(), side="right"))
+            return rng.uniform(los[idx], his[idx])
+        idx = rng.choice(len(p), size=size, p=p)
+        return rng.uniform(los[idx], his[idx])
 
     def mean(self):
         if self.samples is not None:

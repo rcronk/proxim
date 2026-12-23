@@ -621,7 +621,7 @@ class Component:
     # -- runtime API --------------------------------------------------------
     @property
     def now(self) -> float:
-        return self.engine.now
+        return self.engine._env._now
 
     def timeout(self, delay: float):
         return self.engine.timeout(delay)
@@ -651,6 +651,12 @@ class Component:
 
     def sample(self, name: str, item: Item | None = None) -> Any:
         v = self.values.get(name)
+        if v is None:                       # most parameters of most items: absent, or a plain number
+            return None
+        if type(v) is float or type(v) is int:
+            return v
+        if isinstance(v, Constant):
+            return v.value
         return self.evaluate(v, item, rng=self.rng_for(name))
 
     def evaluate(self, v: Any, item: Item | None = None, rng=None) -> Any:
