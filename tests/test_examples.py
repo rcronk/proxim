@@ -41,3 +41,16 @@ def test_the_test_suite_example_reproduces_the_measured_serial_run():
     """Three serial runs took 83.5 to 84.7 s of wall time; one worker in the model takes the same."""
     r = Model.load(ROOT / "examples" / "test_suite.yaml").run(items=1, seed=1)
     assert r.items["job"]["latency"]["mean"] == pytest.approx(84.0, abs=1.5)
+
+
+def test_the_by_test_example_is_within_reach_of_the_measured_parallel_runs():
+    """The suite test by test, replayed from the measured list: 8 and 16 workers within 10% of the real runs, and
+    the floor is startup plus the longest test."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("by_test", ROOT / "examples" / "test_suite_by_test.py")
+    ex = importlib.util.module_from_spec(spec); spec.loader.exec_module(ex)
+    tests = ex.replay_items(ex.measured_run(), by="component")
+    assert len(tests) > 300
+    got = {n: ex.suite(tests, n).run(items=len(tests)).end_time for n in (8, 16, 64)}
+    assert got[8] == pytest.approx(ex.MEASURED[8], rel=0.10) and got[16] == pytest.approx(ex.MEASURED[16], rel=0.10)
+    assert got[64] == pytest.approx(ex.STARTUP + max(t["work"] for t in tests))

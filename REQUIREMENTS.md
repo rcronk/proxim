@@ -861,9 +861,17 @@ What the exercise showed in the tool, each fixed with a test:
 | The model was 25% slow at four workers | Not the tool: the steps were in alphabetical order, and xdist's `loadfile` hands out the files with the most tests first. The example lists them in that order and says so. |
 | At 16 workers the new test of cheap draws failed about one run in two | It held a draw to 8 us of wall time, then to 11 times a plain draw; both fail on a full machine. It now shuts the slow paths instead (a generator with no `choice`, scipy's `truncnorm.rvs` made to raise, the empirical array built once). |
 
-Not fixed: a job that completes once gives one sample, and `compare` warns of that every time;
-a Source cannot replay a list of measured items one for one, so a batch of unlike tasks has to
-be a Pipeline with a step each.
+A job that completes once gives one sample, and `compare` warned of that once per metric and
+said to lengthen the run; fixed later, with a test: one warning for all of them, and for a run
+that ended with nothing left to do it says to try other seeds.
+
+A Source could not replay a list of measured items one for one, so a batch of unlike tasks had
+to be a Pipeline with a step and a spec each (355 of them for the suite by test). Fixed the next
+day, with tests: `Source.replay` is the list of items (work, size, priority, kind, attributes,
+`at`); `replay_items(run, by="record"|"component")` and `proxim measurements RUN --replay` make
+it from a measurement run. `examples/test_suite_by_test.py` is the suite test by test on that:
+4 workers 28.3 s against 25.3 s measured (+12%), 8 workers 18.6 against 18.8 (-1.2%), 16 workers
+16.1 against 16.2 to 17.8. The floor is startup plus the longest test, 16.1 s.
 
 Also seen: a `proxim diagram examples/nvme_storage_stack.yaml --duration "2 h"` started by an
 earlier session at 12:02 was still running nine hours later on one core. Two simulated hours of

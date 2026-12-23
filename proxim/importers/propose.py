@@ -453,3 +453,33 @@ def propose_load_curve(runs: list[MeasurementRun], prefix: str, direction: str |
                                       date=base["run"].collected_at[:10] or None,
                                       notes=f"load curve fitted across measurements {ids}; {report['note']}"))
     return spec, report
+
+
+def replay_items(run: MeasurementRun, by: str = "record", components: list[str] | None = None) -> list[dict[str, Any]]:
+    """The measured items themselves, as a Source's `replay` list: the model then works through exactly what was
+    measured, not draws from a distribution fitted to it. `by="record"` gives one item per record, in the run's
+    order, with `work` its duration and `name` its component, and `at` its start (from the first start) when
+    every record has one. `by="component"` gives one item per component with the mean of its durations: a batch
+    measured several times over (a test suite's files over three runs) as it is on average."""
+    if by not in ("record", "component"):
+        raise ValueError(f"by must be 'record' or 'component', not {by!r}")
+    recs = [r for r in run.records if r.get("duration") is not None and (not components or r["component"] in components)]
+    if not recs:
+        raise ValueError("no record with a duration to replay" + (f" among {', '.join(components)}" if components else ""))
+    if by == "component":
+        groups: dict[str, list[float]] = {}
+        for r in recs:
+            groups.setdefault(r["component"], []).append(r["duration"])
+        return [{"work": float(sum(d) / len(d)), "name": c, "measured": len(d)} for c, d in groups.items()]
+    timed = all(r.get("start") is not None for r in recs)
+    if timed:
+        recs = sorted(recs, key=lambda r: r["start"])
+    t0 = recs[0]["start"] if timed else 0.0
+    out = []
+    for r in recs:
+        item: dict[str, Any] = {"at": float(r["start"] - t0)} if timed else {}
+        item.update(work=float(r["duration"]), name=r["component"])
+        if r.get("size") is not None:
+            item["size"] = float(r["size"])
+        out.append(item)
+    return out

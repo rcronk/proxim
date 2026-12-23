@@ -209,3 +209,18 @@ def test_compare_warns_about_few_simulated_samples():
     assert short["warnings"] and "5 simulated samples" in short["warnings"][0]
     long = compare_to_measurements(m.run(duration="30 d", seed=1), run, {"components.s.service.p50": ("s", "duration", "p50")})
     assert long["warnings"] == []
+    # several thin metrics make one warning, not one each; and a model that ran out of work (one job, a fixed
+    # population) is not told to run longer
+    job = Model.from_dict({"name": "job", "components": [
+        {"name": "a", "type": "Source", "params": {"count": 1, "kind": "req"}},
+        {"name": "s", "type": "Server", "params": {"service_time": "1 s"}},
+        {"name": "t", "type": "Server", "params": {"service_time": "1 s"}},
+        {"name": "z", "type": "Sink"}],
+        "connections": [{"from": "a", "to": "s"}, {"from": "s", "to": "t"}, {"from": "t", "to": "z"}]})
+    run.add("t", duration=1.0)
+    once = compare_to_measurements(job.run(duration="1 h"), run, {"components.s.service.mean": ("s", "duration", "mean"),
+                                                                   "components.t.service.mean": ("t", "duration", "mean")})
+    assert len(once["warnings"]) == 1
+    w = once["warnings"][0]
+    assert "2 metrics rest on fewer than 30 simulated samples" in w and "components.s.service.mean: 1" in w
+    assert "nothing left to do" in w and "other seeds" in w and "lengthen" not in w

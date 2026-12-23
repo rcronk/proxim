@@ -45,9 +45,22 @@ class Source(Component):
         "schedule": Param(kind="list", description="daily clock times ('07:07') to emit one item at; replaces interarrival"),
         "burst": Param("count", description="items per arrival (a count or a distribution; default 1): a sync that "
                                             "pushes several events at once"),
+        "replay": Param(kind="list", description="the items themselves, in order, in place of interarrival: "
+                                                  "[{at: '1 min', work: '10 s', size: '2 MB', priority: 0, kind: x, "
+                                                  "<anything else>: an item attribute}]. `at` is the time from `start`; "
+                                                  "an item without it comes with the one before (the first: at `start`). "
+                                                  "The Source's own work, size, priority, kind and attrs are the defaults"),
     }
+    _REPLAY_FIELDS = {"at": "time", "work": "time", "size": "data", "priority": "dimensionless"}
 
     def __init__(self, name, **values):
+        replay = values.get("replay")
+        if replay is not None:
+            for other in ("interarrival", "schedule", "profile", "burst"):
+                if values.get(other) is not None and not (other == "interarrival" and values[other] == 0.0):
+                    raise ModelError(f"{name}: replay lists the items and their times itself; it does not go with {other}")
+            values["interarrival"] = 0.0      # satisfies the required param; the list drives timing
+            self._replay = self._read_replay(name, replay)
         if values.get("schedule") is not None and "interarrival" not in values:
             values["interarrival"] = 86400.0  # satisfies the required param; the schedule drives timing
         if values.get("count") is not None and "interarrival" not in values and values.get("schedule") is None:
@@ -66,6 +79,59 @@ class Source(Component):
             self._schedule_offsets = sorted(_clock_to_seconds(t, name) for t in sched)
             if not self._schedule_offsets:
                 raise ModelError(f"{name}: schedule must list at least one clock time")
+
+    @classmethod
+    def _read_replay(cls, name, replay) -> list[dict]:
+        from ..units import UnitError, to_base
+        if not isinstance(replay, (list, tuple)) or not replay:
+            raise ModelError(f"{name}: replay must list at least one item")
+        out, last = [], 0.0
+        for i, row in enumerate(replay, 1):
+            if not isinstance(row, dict):
+                raise ModelError(f"{name}: replay item {i} must be a mapping such as {{at: '1 min', work: '10 s'}}, not {row!r}")
+            item: dict = {"attrs": {}}
+            for k, v in row.items():
+                if k == "kind":
+                    item["kind"] = str(v)
+                elif k == "attrs" and isinstance(v, dict):
+                    item["attrs"].update(v)
+                elif k in cls._REPLAY_FIELDS:
+                    try:
+                        item[k] = float(to_base(v, cls._REPLAY_FIELDS[k]))
+                    except (UnitError, TypeError, ValueError) as e:
+                        raise ModelError(f"{name}: replay item {i}: {k} {v!r} is not a {cls._REPLAY_FIELDS[k]} ({e})") from None
+                    if k != "priority" and item[k] < 0:
+                        raise ModelError(f"{name}: replay item {i}: negative {k} {v!r}")
+                else:
+                    item["attrs"][str(k)] = v
+            at = item.setdefault("at", last)
+            if at < last:
+                raise ModelError(f"{name}: replay item {i} is at {at:g} s, earlier than the item before it ({last:g} s); "
+                                 f"list the items in the order they arrive")
+            last = at
+            out.append(item)
+        return out
+
+    def _replayed(self):
+        start = self.param("start") or 0.0
+        limit = self.param("count")
+        for row in self._replay:
+            if limit is not None and self.generated >= limit:
+                return
+            wait = start + row["at"] - self.now
+            if wait > 0:
+                yield self.timeout(wait)
+            attrs = {k: self.evaluate(v) for k, v in self._attr_values.items()}
+            attrs.update(row["attrs"])
+            item = self.ctx.new_item(kind=row.get("kind", self.param("kind")), created=self.now,
+                                     priority=row["priority"] if "priority" in row else self.sample("priority"),
+                                     size=row["size"] if "size" in row else (self.sample("size") or 0.0),
+                                     work=row["work"] if "work" in row else self.sample("work"), attrs=attrs)
+            self.log("create", item, item_kind=item.kind)
+            self.arrivals += 1
+            self.generated += 1
+            item.enter(self.full_name, self.now)
+            yield self.send("out", item)
 
     def setup(self):
         self.generated = 0
@@ -100,6 +166,9 @@ class Source(Component):
         return item
 
     def process(self):
+        if self.values.get("replay") is not None:
+            yield from self._replayed()
+            return
         if self.values.get("schedule") is not None:
             yield from self._scheduled()
             return

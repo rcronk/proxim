@@ -941,3 +941,42 @@ def test_imp_an_unnamed_blktrace_device_is_pointed_out(tmp_path, capsys):
     assert f"device {num} is called {name!r}" in io.err and f"--device {num}=NAME" in io.err
     assert main(["import", "blktrace", str(FIX / "blkparse.txt"), "--device", f"{num}=disk0", "--format", "json"]) == 0
     assert "is called" not in capsys.readouterr().err
+
+
+def test_imp_measured_items_become_a_replay_list(tmp_path, capsys):
+    """The test-suite model: a batch of unlike tasks had to be a Pipeline with a step and a spec each. The run's
+    records can be the Source's items instead, one for one or one per component at its mean."""
+    import yaml
+    from proxim.cli import main
+    from proxim.importers import replay_items
+    from proxim.model import Model
+    run = MeasurementRun(source="csv")
+    for rep in range(3):
+        for name, d in (("test_a", 4.0), ("test_b", 1.0), ("test_c", 2.0)):
+            run.add(name, duration=d + 0.1 * rep, kind="step")
+    per = replay_items(run, by="component")
+    assert per == [{"work": pytest.approx(4.1), "name": "test_a", "measured": 3},
+                   {"work": pytest.approx(1.1), "name": "test_b", "measured": 3},
+                   {"work": pytest.approx(2.1), "name": "test_c", "measured": 3}]
+    each = replay_items(run)
+    assert len(each) == 9 and "at" not in each[0] and each[3] == {"work": pytest.approx(4.1), "name": "test_a"}
+    assert replay_items(run, components=["test_b"])[0]["name"] == "test_b"
+    with pytest.raises(ValueError, match="no record"):
+        replay_items(run, components=["nope"])
+    timed = MeasurementRun(source="csv")
+    timed.add("job", start=105.0, end=107.0); timed.add("job", start=100.0, end=101.0)
+    assert replay_items(timed) == [{"at": 0.0, "work": 1.0, "name": "job"}, {"at": 5.0, "work": 2.0, "name": "job"}]
+    # from the command line, straight into a model
+    p = tmp_path / "run.json"; run.save(p)
+    assert main(["measurements", str(p), "--replay", "component"]) == 0
+    io = capsys.readouterr()
+    replay = yaml.safe_load(io.out)["replay"]
+    assert [x["name"] for x in replay] == ["test_a", "test_b", "test_c"] and "3 items, one per component" in io.err
+    m = Model.from_dict({"name": "suite", "components": [
+        {"name": "files", "type": "Source", "params": {"replay": replay}},
+        {"name": "workers", "type": "Server", "params": {"capacity": 2}},
+        {"name": "done", "type": "Sink"}],
+        "connections": [{"from": "files", "to": "workers"}, {"from": "workers", "to": "done"}]})
+    assert m.run(items=3).end_time == pytest.approx(4.1)          # test_a on one worker; b then c (3.2) on the other
+    assert main(["measurements", str(p), "--replay", "--format", "json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["replay"]) == 9

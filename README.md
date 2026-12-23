@@ -113,6 +113,14 @@ workers within 10%, 7% and 2% of real `pytest -n` runs, and shows why more than 
 nothing: one file, `test_live`, is 19 s of the 25. Splitting work by test instead of by file
 it predicted 18.7 s at eight workers; the real run took 18.8 s.
 
+That second model is [examples/test_suite_by_test.py](examples/test_suite_by_test.py): 351
+unlike tests are a list, not a distribution, so the `Source` replays them. `replay: [{work:
+'10 s', name: test_a}, {at: '1 min', work: '2 s'}]` hands out exactly those items, each with
+its own work (and size, priority, kind, attributes), at its own time when it gives one; a
+`Server` with no `service_time` takes each item's work. `proxim measurements RUN.json
+--replay` prints a measurement run as such a list (one item per record, or `--replay
+component` for one per component at its mean), and `replay_items` does the same in Python.
+
 A saturated system, where queueing rather than timers sets the latency:
 [examples/disk_queue_depth.py](examples/disk_queue_depth.py) models this machine's disk
 as a closed loop of N outstanding 4 KiB random reads over a `Server` whose service time is
@@ -174,7 +182,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 
 | Type | Ports | What it does |
 |---|---|---|
-| Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` for daily clock times. `burst` emits several items per arrival (a sync pushing many events); `profile` shapes arrivals over the day; `schedule` fires at clock times. |
+| Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` for daily clock times. `burst` emits several items per arrival (a sync pushing many events); `profile` shapes arrivals over the day; `schedule` fires at clock times. `replay` is a list of the items themselves (work, size, priority, kind, attributes, and `at` for the time), in place of `interarrival`. |
 | Sink | in | Absorbs items, records end-to-end latency; a batch arriving here completes its members too, each measured from its own creation; can keep items for inspection. |
 | Server | in, out, failed | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart); `failure` probability or expression, failed items leave by `failed` (or `out` when unconnected). |
 | ProcessorSharingServer | in, out | A bus, link or shared CPU: `rate` divided among items in service, work from `item.work` or `item.size`. |
@@ -431,7 +439,9 @@ come from. Pipeline steps are addressable as `<pipeline>.steps.<step>.duration` 
 Every compared metric reports `n_simulated`, the number of simulated samples behind the
 statistic, and `compare`, `calibrate` and the Python API warn when it is under 30: a 3-day
 run of the home-projects loop had 26 pickup samples and its p50 moved 20% between seeds,
-which produced a wrong calibration before this warning existed.
+which produced a wrong calibration before this warning existed. Several such metrics share one
+warning, and a model that ran out of work (one job, a fixed population) is told to try other
+seeds, since a longer run would add nothing.
 
 `proxim calibrate` prints the uncalibrated model's error next to the calibrated one and says
 when the search did not improve on it. A `--space path=low:high` replaces a parameter with a

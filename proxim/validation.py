@@ -135,6 +135,7 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
     out: dict[str, Any] = {}
     rel_errors = []
     warnings: list[str] = []
+    thin: list[tuple[str, int]] = []
     for path, (comp, field, stat) in mapping.items():
         try:
             predicted = r.metric(path)
@@ -169,9 +170,21 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
             elif entry["relative_error"] is not None:
                 rel_errors.append(abs(entry["relative_error"]))
             if n_sim is not None and n_sim < MIN_SIMULATED_SAMPLES:
-                warnings.append(f"{path}: rests on {n_sim} simulated samples; lengthen the run or add replications "
-                                f"before trusting the comparison")
+                thin.append((path, n_sim))
         out[path] = entry
+    if thin:
+        # one line for all of them: a model of one job has one sample behind every metric
+        if r.stop_reason == "exhausted":
+            advice = ("the run ended because the model had nothing left to do, so a longer run adds none: run it "
+                      "with other seeds to see how much the numbers move")
+        else:
+            advice = "lengthen the run or add replications before trusting the comparison"
+        if len(thin) == 1:
+            warnings.append(f"{thin[0][0]}: rests on {thin[0][1]} simulated samples; {advice}")
+        else:
+            shown = ", ".join(f"{p}: {n}" for p, n in thin[:3]) + (f", and {len(thin) - 3} more" if len(thin) > 3 else "")
+            warnings.append(f"{len(thin)} metrics rest on fewer than {MIN_SIMULATED_SAMPLES} simulated samples "
+                            f"({shown}); {advice}")
     score = float(np.mean(rel_errors)) if rel_errors else None
     used = {src[0] for src in mapping.values()}
     unmatched_measured = sorted(c for c in summary if c not in used)

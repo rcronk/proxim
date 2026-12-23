@@ -786,6 +786,21 @@ def _fact(v, key: str | None = None) -> str:
 
 def cmd_measurements(a) -> int:
     run = _load_run(a.run)
+    if a.replay:
+        from .importers import replay_items
+        try:
+            items = replay_items(run, by=a.replay)
+        except ValueError as e:
+            raise ProximError(str(e)) from None
+        if a.format == "json":
+            _emit({"replay": items}, "json")
+        else:                                           # one item a line: it is pasted into a Source's params
+            print("replay:")
+            for it in items:
+                print("  - " + yaml.safe_dump(_short_floats(it), default_flow_style=True, sort_keys=False, width=10_000).strip())
+        print(f"({len(items)} items, one per {a.replay}: put the list in a Source's params; a Server with no "
+              f"service_time then takes each item's work)", file=sys.stderr)
+        return 0
     summary = run.summary()
     if a.format == "json":
         _emit({"id": run.id, "source": run.source, "collected_at": run.collected_at, "records": len(run.records),
@@ -1087,6 +1102,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run")
     p.add_argument("--fio", default=None, metavar="FIO_RUN.json",
                    help="with a blktrace run: the fio import of the same job, to show the time fio saw outside the device")
+    p.add_argument("--replay", nargs="?", const="record", choices=["record", "component"], default=None,
+                   help="print the measured items as a Source's `replay` list instead: one per record (default; with "
+                        "its start time when every record has one) or one per component with its mean duration")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.set_defaults(fn=cmd_measurements)
 
