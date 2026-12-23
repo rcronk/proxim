@@ -17,7 +17,7 @@ class ImportError_(ProximError, ValueError):
 
 
 def parse_time(v: Any) -> float | None:
-    """Parse a float, int or ISO-8601 timestamp into seconds (epoch for timestamps)."""
+    """Parse a float, int, a number with a unit ("45 min") or an ISO-8601 timestamp into seconds (epoch for timestamps)."""
     if v is None or v == "":
         return None
     if isinstance(v, (int, float)):
@@ -35,7 +35,13 @@ def parse_time(v: Any) -> float | None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.timestamp()
     except ValueError:
-        raise ImportError_(f"cannot parse time {v!r}") from None
+        pass
+    try:                                    # a number with a unit: "45 min", "500 ms"
+        from ..units import to_base
+        return float(to_base(s, "time"))
+    except Exception:
+        raise ImportError_(f"cannot parse time {v!r}: a number of seconds, a number with a unit ('45 min') or an "
+                           f"ISO-8601 timestamp") from None
 
 
 @dataclass

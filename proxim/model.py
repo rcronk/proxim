@@ -385,9 +385,13 @@ class Model:
         unasked = dur is None and items is None and predicate is None
         to_the_end = unasked and self.is_finite()            # a limit on real time may still cut it short
         if unasked and wall_time is None and not to_the_end:
+            endless = [n for n, c in self.components.items() if c.type_name == "Source"
+                       and c.values.get("count") is None and c.values.get("replay") is None]
+            why = (f" ({', '.join(endless)} {'has' if len(endless) == 1 else 'have'} neither)" if endless else "")
             raise ModelError("this model never runs out of work, so the run needs an end: a duration (--duration), a "
                              "number of completed items (--items) or a limit on real time (--max-wall). Only a model "
-                             "whose every Source has a `count` or a `replay` list, and no loop, runs to its end unasked")
+                             f"whose every Source has a `count` or a `replay` list{why}, and no loop, runs to its end "
+                             "unasked")
         if dur is not None and warm >= dur:
             raise ModelError("warmup must be shorter than duration")
         t0 = _time.perf_counter()

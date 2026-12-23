@@ -62,7 +62,8 @@ def test_a_fixed_batch_runs_to_its_end_unasked_and_names_its_finishing_time(tmp_
     # and one that ends before the list does says what never arrived
     short = batch(HAND).run(duration=50)
     assert "1 of its 4 replay items had not arrived" in {w["kind"]: w for w in analysis.warnings(short)}["replay_cut_short"]["message"]
-    assert "only 1 item of kind" in " ".join(w["message"] for w in analysis.warnings(r))
+    assert "only 3 items of kind" in " ".join(w["message"] for w in analysis.warnings(short))
+    assert not [w for w in analysis.warnings(r) if w["kind"] == "few_samples"]      # exact for the list it was given
 
 
 def test_a_batch_that_keeps_its_workers_busy_is_not_an_error():
@@ -231,3 +232,56 @@ def test_priority_chooses_among_everything_that_arrived_at_the_same_instant():
         {"name": "p", "type": "Server"}, {"name": "out", "type": "Sink"}],
         "connections": [{"from": "jobs", "to": "p", "queue": {"discipline": "priority"}}, {"from": "p", "to": "out"}]})
     assert late.run().last_completion == pytest.approx(11)
+
+
+def test_second_round_a_batch_runs_unasked_everywhere(tmp_path, capsys):
+    """Second cold drive: experiment, sensitivity, optimize and an animation refused a fixed batch without a
+    duration ("RunConfig needs ..."), a csv's own kinds were dropped, and the diagram said interarrival: 0 s."""
+    from proxim.diagram import render_svg
+    from proxim.importers import replay_items
+    from proxim.mcp_server import Session, ToolError
+    csv_path = tmp_path / "jobs.csv"
+    csv_path.write_text("job,minutes,kind\nj1,45 min,normal\nj2,5 min,rush\nj3,2 min,rush\nj4,30 min,normal\n")
+    run = import_csv(csv_path, component_col="job", duration_col="minutes")
+    assert run.metadata["columns"]["kind"] == "kind"
+    items = replay_items(run)
+    assert [i.get("kind") for i in items] == ["normal", "rush", "rush", "normal"]
+    assert replay_items(run, by="component")[1]["kind"] == "rush"
+    p = tmp_path / "shop.yaml"
+    p.write_text("""
+name: shop
+components:
+  - {name: jobs, type: Source, params: {replay: {csv: jobs.csv, columns: {component: job, duration: minutes}}}}
+  - {name: printers, type: Server, params: {capacity: 1}}
+  - {name: out, type: Sink}
+connections: [{from: jobs, to: printers}, {from: printers, to: out}]
+""")
+    m = Model.load(str(p))
+    r = m.run()
+    assert set(r.items) == {"normal", "rush"} and not [w for w in analysis.warnings(r) if w["kind"] == "few_samples"]
+    svg = render_svg(m)
+    assert "replay: 4 items, 1.367 h of work" in svg and "interarrival" not in svg
+    assert main(["experiment", str(p), "--sweep", "printers.capacity=1,2", "--metric", "last_completion", "--replications", "2",
+                 "--format", "json", "--no-parallel"]) == 0
+    io = capsys.readouterr()
+    table = json.loads(io.out)["table"]["last_completion"]
+    assert [round(row["mean"]) for row in table] == [4920, 2700] and "RuntimeWarning" not in io.err
+    assert main(["sensitivity", str(p), "--objective", "last_completion", "--replications", "2", "--no-parallel"]) == 0
+    assert "RuntimeWarning" not in capsys.readouterr().err
+    assert main(["optimize", str(p), "--objective", "last_completion", "--space", "{printers.capacity: {type: int, low: 1, high: 3}}",
+                 "--method", "grid", "--replications", "1", "--no-parallel"]) == 0
+    capsys.readouterr()
+    assert main(["diagram", str(p), "--animate", "--out", str(tmp_path / "shop.html")]) == 0
+    assert (tmp_path / "shop.html").stat().st_size > 5000
+    # a model with a Source that never runs out is told which one
+    q = tmp_path / "mixed.yaml"
+    q.write_text(p.read_text().replace("  - {name: out, type: Sink}", "  - {name: walkins, type: Source, params: {interarrival: 60}}\n"
+                 "  - {name: out, type: Sink}").replace("connections: [", "connections: [{from: walkins, to: printers}, "))
+    assert main(["experiment", str(q), "--sweep", "printers.capacity=1,2"]) == 2
+    assert "walkins has neither" in capsys.readouterr().err
+    # the Session tools
+    s = Session()
+    mid = s.import_model_file(str(p))["model_id"]
+    assert s.sweep(mid, "printers.capacity", [1, 2], metric="last_completion", replications=1)
+    with pytest.raises(ToolError, match="run it first"):
+        s.validate_against_measurements(mid, "nope")

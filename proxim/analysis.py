@@ -274,7 +274,8 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
                 continue     # internal kinds (pipeline steps, batches) are absorbed, not completed
             out.append({"kind": "empty_kind", "component": kind, "severity": "error",
                         "message": f"no item of kind {kind!r} completed; its latency statistics are empty"})
-        elif n < 30:
+        elif n < 30 and not (r.stop_reason == "exhausted" and getattr(r, "random_streams", None) == 0):
+            # (a list worked through to its end with nothing drawn at random is exact, however short)
             out.append({"kind": "few_samples", "component": kind, "severity": "warning",
                         "message": f"only {n} item{'' if n == 1 else 's'} of kind {kind!r} completed; percentiles are "
                                    f"unreliable below 30"})

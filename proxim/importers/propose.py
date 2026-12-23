@@ -455,6 +455,9 @@ def propose_load_curve(runs: list[MeasurementRun], prefix: str, direction: str |
     return spec, report
 
 
+ROW_KINDS = ("service", "wait", "arrival", "step")     # what a csv row's kind says of the row, not of the item
+
+
 def replay_items(run: MeasurementRun, by: str = "record", components: list[str] | None = None) -> list[dict[str, Any]]:
     """The measured items themselves, as a Source's `replay` list: the model then works through exactly what was
     measured, not draws from a distribution fitted to it. `by="record"` gives one item per record, in the run's
@@ -470,7 +473,10 @@ def replay_items(run: MeasurementRun, by: str = "record", components: list[str] 
         groups: dict[str, list[float]] = {}
         for r in recs:
             groups.setdefault(r["component"], []).append(r["duration"])
-        return [{"work": float(sum(d) / len(d)), "name": c, "measured": len(d)} for c, d in groups.items()]
+        kinds = {r["component"]: str(r["kind"]) for r in recs if run.source == "csv" and r.get("kind")
+                 and str(r["kind"]).strip().lower() not in ROW_KINDS}
+        return [{"work": float(sum(d) / len(d)), "name": c, "measured": len(d)} | ({"kind": kinds[c]} if c in kinds else {})
+                for c, d in groups.items()]
     timed = all(r.get("start") is not None for r in recs)
     if timed:
         recs = sorted(recs, key=lambda r: r["start"])
@@ -479,6 +485,8 @@ def replay_items(run: MeasurementRun, by: str = "record", components: list[str] 
     for r in recs:
         item: dict[str, Any] = {"at": float(r["start"] - t0)} if timed else {}
         item.update(work=float(r["duration"]), name=r["component"])
+        if run.source == "csv" and r.get("kind") and str(r["kind"]).strip().lower() not in ROW_KINDS:
+            item["kind"] = str(r["kind"])                   # a csv's own classes (rush, normal) are the items' kinds
         if r.get("size") is not None:
             item["size"] = float(r["size"])
         out.append(item)

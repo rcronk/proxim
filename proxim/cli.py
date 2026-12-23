@@ -229,7 +229,8 @@ def cmd_diagram(a) -> int:
         r = None
         if a.results:
             r = Results.from_dict(json.loads(Path(a.results).read_text(encoding="utf-8")))
-        elif a.duration or a.items:
+        elif a.duration or a.items or ((animate or a.max_wall is not None) and m.is_finite()):
+            # a fixed batch needs no end named: an animation of it runs it; a plain picture is of the structure
             level = "trace" if animate else "off"
             r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level=level,
                       log_max_rows=None if animate else 0, **_watch(a))

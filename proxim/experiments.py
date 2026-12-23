@@ -34,8 +34,6 @@ class RunConfig:
     def __post_init__(self):
         self.duration = to_base(self.duration, "time") if self.duration is not None else None
         self.warmup = to_base(self.warmup, "time") if self.warmup else 0.0
-        if self.duration is None and self.items is None and self.wall_time is None:
-            raise ModelError("RunConfig needs a duration, an item count or a wall-time limit")
 
     def to_dict(self) -> dict[str, Any]:
         return {"duration": self.duration, "warmup": self.warmup, "items": self.items, "wall_time": self.wall_time,
@@ -238,7 +236,7 @@ def compare(a: ReplicationSet, b: ReplicationSet, metric: str, level: float = 0.
         raise MetricError(unknown_metric(metric, set(a.metrics()) | set(b.metrics())))
     diff = vb - va
     c = _ci(diff, level)
-    if n > 1 and c["std"] > 0:
+    if n > 1 and c["std"] > 1e-12 * max(1.0, float(np.mean(np.abs(va)))):
         p = float(sps.ttest_rel(vb, va).pvalue)
     else:
         p = 0.0 if c["mean"] != 0 else 1.0

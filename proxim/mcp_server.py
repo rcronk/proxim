@@ -94,7 +94,8 @@ class Session:
 
     def _results(self, result_id: str) -> Results:
         if result_id not in self.results:
-            raise ToolError(f"unknown result_id {result_id!r}; known: {list(self.results)}")
+            hint = "; that is a model: run it first and pass the result_id" if result_id in self.models else ""
+            raise ToolError(f"unknown result_id {result_id!r}; known: {list(self.results)}{hint}")
         return self.results[result_id]
 
     def _measurement(self, mid: str) -> MeasurementRun:
@@ -221,7 +222,7 @@ class Session:
         from .sil import swap_comparison
         m = self._model(model_id)
         self._check_reps(replications, 2)
-        cfg = self._config(duration, warmup, items)
+        cfg = self._config(duration, warmup, items, model=m)
         try:
             res = swap_comparison(m, component, implementation, cfg, replications, base_seed=base_seed, metrics=metrics,
                                   parallel=parallel)
@@ -269,7 +270,8 @@ class Session:
             raise ToolError("give a component type or a spec name")
         if fidelity:
             d["fidelity"] = fidelity
-        comp = component_from_dict(d)
+        from .model import _replay_from_file
+        comp = component_from_dict(_replay_from_file(d, None))      # replay: {csv: ...} or {run: ...}, from the working directory
         m.add(comp)
         return {"model_id": model_id, "component": comp.to_dict(), "inputs": comp.input_names, "outputs": comp.output_names}
 
@@ -444,7 +446,7 @@ class Session:
         if max_events < 1:
             raise ToolError("max_events must be at least 1")
         m = self._model(model_id)
-        cfg = self._config(duration, warmup, items)          # max_events caps the replay, not the run
+        cfg = self._config(duration, warmup, items, model=m)          # max_events caps the replay, not the run
         r = m.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, max_events=cfg.max_events,
                   wall_time=cfg.wall_time, log_level="trace", log_max_rows=None)
         rid = self._id("r")
@@ -501,7 +503,7 @@ class Session:
         finished, colour the diagram by the run and download results.json."""
         from .live import LiveServer
         m = self._model(model_id)
-        cfg = self._config(duration, warmup, items)          # bounds the duration; wall time is the run's pace
+        cfg = self._config(duration, warmup, items, model=m)          # bounds the duration; wall time is the run's pace
         if speed is not None and speed < 0:
             raise ToolError("speed cannot be negative (0 means unpaced)")
         if len(self.live_views) >= 8:
@@ -566,7 +568,7 @@ class Session:
         (mean difference, CI, p-value), so compare_scenarios is only needed for other pairs."""
         m = self._model(model_id)
         self._check_reps(replications, len(scenarios))
-        cfg = self._config(duration, warmup, items)
+        cfg = self._config(duration, warmup, items, model=m)
         scs = []
         for sc in scenarios:
             if not isinstance(sc, dict):
@@ -612,7 +614,7 @@ class Session:
         """Run a parameter sweep and report the best value for a metric."""
         m = self._model(model_id)
         self._check_reps(replications, len(values))
-        cfg = self._config(duration, warmup, items)
+        cfg = self._config(duration, warmup, items, model=m)
         exp = run_experiment(m, _sweep(path, values), replications, cfg, parallel=parallel)
         eid = self._id("e")
         self.experiments[eid] = exp
@@ -631,7 +633,7 @@ class Session:
         step durations are scaled. `significant` comes from the paired replications and is unreliable below 3."""
         m = self._model(model_id)
         self._check_reps(replications)
-        cfg = self._config(duration, warmup, items)
+        cfg = self._config(duration, warmup, items, model=m)
         res = analysis.sensitivity(m, cfg, objective, minimize, replications, speedup, capacity_delta, parallel=parallel)
         res.pop("experiment", None)
         return res
@@ -648,7 +650,7 @@ class Session:
         if trials < 1 or trials > self.limits.max_trials:
             raise ToolError(f"trials must be between 1 and {self.limits.max_trials}")
         self._check_reps(replications)
-        cfg = self._config(duration, warmup, items)
+        cfg = self._config(duration, warmup, items, model=m)
         res = _optimize(m, space, objective, cfg, minimize, trials, replications, method, seed, constraints, parallel)
         oid = self._id("o")
         self.optimizations[oid] = res
@@ -809,7 +811,7 @@ class Session:
         m = self._model(model_id)
         if trials < 1 or trials > self.limits.max_trials:
             raise ToolError(f"trials must be between 1 and {self.limits.max_trials}")
-        cfg = self._config(duration, warmup, items)
+        cfg = self._config(duration, warmup, items, model=m)
         mm = {k: tuple(v) for k, v in metric_map.items()} if metric_map else None
         res = _calibrate(m, self._measurement(measurement_id), space, cfg, trials, replications, method, seed, parallel,
                          metrics=metrics, metric_map=mm, store=self.store, label=label)

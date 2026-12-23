@@ -271,9 +271,13 @@ def _param_lines(comp: Component) -> list[tuple[str, str | None]]:
     lines = []
     order = [p for p in SHOWN_PARAMS if p in comp.param_specs] + \
             [p for p, s in comp.param_specs.items() if s.required and p not in SHOWN_PARAMS and p not in HIDDEN_PARAMS]
+    replay = comp.values.get("replay") if comp.type_name == "Source" else None
+    if replay is not None:
+        total = sum(float(x.get("work") or 0) for x in getattr(comp, "_replay", []))
+        lines.append((_clip(f"replay: {len(replay)} items" + (f", {format_quantity(total, 'time')} of work" if total else "")), None))
     for name in order:
         v = comp.values.get(name)
-        if v is None or name in HIDDEN_PARAMS:
+        if v is None or name in HIDDEN_PARAMS or (replay is not None and name == "interarrival"):
             continue
         spec = comp.param_specs.get(name)
         base = getattr(v, "value", v)

@@ -66,7 +66,8 @@ def import_csv(src: str | Path, component_col: str | list[str] | None = None, st
     if dur is None and not (start and end):
         raise ImportError_(f"csv: need a duration column or start and end columns; headers: {headers}")
     run = MeasurementRun(source="csv", metadata={"file": name, "columns": {"component": comp, "start": start, "end": end,
-                                                                           "duration": dur, "wait": wait, "size": size}})
+                                                                           "duration": dur, "wait": wait, "size": size,
+                                                                           "kind": kind}})
     if comps:
         run.metadata["columns"]["component"] = comps
     used = set(comps or [comp]) | {start, end, dur, wait, size, kind} | set(where)

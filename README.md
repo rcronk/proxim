@@ -123,6 +123,31 @@ its own work (and size, priority, kind, attributes), at its own time when it giv
 `Server` with no `service_time` takes each item's work. `proxim measurements RUN.json
 --replay` prints a measurement run as such a list (one item per record, or `--replay
 component` for one per component at its mean), and `replay_items` does the same in Python.
+A whole batch model, with rush jobs first:
+
+```yaml
+name: print-shop
+components:
+  - name: jobs
+    type: Source
+    params:
+      replay:
+        - {work: 45 min, kind: normal, priority: 1}
+        - {work: 5 min, kind: rush, priority: 0}
+        - {at: 30 min, work: 8 min, kind: rush, priority: 0}
+  - {name: printers, type: Server, params: {capacity: 2}}
+  - {name: out, type: Sink}
+connections:
+  - {from: jobs, to: printers, queue: {discipline: priority}}
+  - {from: printers, to: out}
+```
+
+`proxim run shop.yaml` gives the finishing time; `proxim experiment shop.yaml --sweep
+printers.capacity=1,2,3 --metric last_completion` compares pools. A queue that chooses
+(priority, lifo, random) chooses among everything that arrived at the same instant. A CSV
+column of the jobs' own classes (`kind`: rush, normal) becomes the items' kinds, and CSV times
+may carry units (`45 min`).
+
 A model file can name the measurements instead of holding the list: `replay: {csv:
 data/tests.csv, columns: {component: [file, test]}, where: {run: 1}, by: component}` or
 `replay: {run: tests.json}`, read relative to the model file.

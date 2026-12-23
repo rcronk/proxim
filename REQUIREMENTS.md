@@ -946,6 +946,31 @@ exist (a TypeError since it was written). It now takes `columns` and `where` and
 anything else; `replay_items` is a tool; `run` finishes a fixed batch with no duration and its
 summary has `last_completion`.
 
+### Changes from the second cold-drive agent round on batch models (2026-12-23)
+
+A fresh agent modelled a print shop's night of 12 jobs, rush and normal, on 1 to 3 printers,
+through the CLI and through `Session`, and checked four cases by hand: all four matched to the
+digit. 18 points; tests in `tests/test_agent_round_replay.py`.
+
+| Finding | Change |
+|---|---|
+| With a priority queue, the job listed first was taken by an idle printer before the rush jobs of the same instant had landed, so "rush first" depended on list order (rush mean 58 min instead of 13) | A queue that chooses (priority, lifo, random) picks one zero-delay step later, among everything that arrived at that instant. First come, first served is untouched (golden digest unchanged). A wrong result since the first version. |
+| `experiment`, `sensitivity`, `optimize`, `diagram --animate` and the Session's tools refused a fixed batch without a duration ("RunConfig needs ...") | They run it to its end, as `run` does. A model that never runs out is told which Source has neither `count` nor `replay`. |
+| A csv's `kind` column of the jobs' own classes was stored and then dropped | Values other than service, wait, arrival and step become the replay items' kinds; the column is listed in the metadata. CSV times may carry units. |
+| The diagram labelled a replay Source `interarrival: 0 s` | `replay: 12 items, 3.533 h of work`. |
+| `sensitivity` on identical replications leaked a scipy warning | The paired test is skipped when the differences do not vary. |
+| "percentiles are unreliable below 30" on every batch | Not said of a list worked to its end with nothing drawn at random. |
+| `add_component` refused `replay: {csv: ...}`; `validate_against_measurements` given a model id said only "unknown result_id" | The file form works there (read from the working directory); the message says to run the model first. |
+| The README had no whole model file near the replay text | A print-shop batch in full, with the priority queue. |
+
+Not changed: throughput and utilization of a batch run with a duration longer than its work
+are diluted in `experiment` without the note `run` gives; the Bottlenecks table still says
+`saturated True` for a busy batch (the Stability note explains it); wait has no per-kind metric
+path (only the latency breakdown's mean); replications of a model with nothing random are run
+and given p-values all the same; `optimize` prints its objective in bare seconds; `compare`
+has no pooled mapping from a replay model's Server to all of a run's components; `import csv`
+prints a summary block per component, long for a run of single-record components.
+
 ### Depth sweep under blktrace (2026-12-22)
 
 Seven more captures of the same disk: fio random 4 KiB direct reads (libaio, two seconds each) at
