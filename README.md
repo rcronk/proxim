@@ -124,7 +124,9 @@ the device. The summary per depth is in
 `proxim propose RUN1.json --prefix NAME --sweep RUN2.json RUN3.json ...` does that fit from
 the imported captures themselves: given one device at three or more queue depths it adds a
 `Server` spec, `<prefix>/<component>-under-load`, with the `load_factor` fitted across them
-and the fit's error at each depth. One capture alone shows only the depth its workload
+and the fit's error at each depth. With five depths or more it also tries a slowdown that
+levels off and keeps whichever form predicts each capture better from the others (both errors
+are printed). One capture alone shows only the depth its workload
 reached. Hold a depth out and compare a model against it before trusting the curve. Import the
 captures with one `--device MAJ,MIN=NAME` so the specs carry the device's name, not a file's.
 Add the fio imports of the same jobs to `--sweep` and the answer also has the time outside the

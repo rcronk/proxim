@@ -891,3 +891,24 @@ connections:
 """)
     r = m.run(duration=1, warmup=0.1, seed=1)
     assert r.components["disk"]["throughput"] == pytest.approx(4000, rel=0.01)
+
+
+def test_imp_a_sweep_picks_the_form_that_predicts_a_left_out_depth_better():
+    """Decided with the user 2026-12-22: besides a straight line past a knee, fit a slowdown that levels off, and
+    keep whichever predicts each capture better from the others."""
+    import math
+    from proxim.importers import propose_load_curve
+    depths = (1, 2, 4, 8, 16, 32, 64, 128)
+    level = lambda busy: 100e-6 * (1 + 1.5 * (1 - math.exp(-max(0.0, busy - 2) / 12)))
+    spec, rep = propose_load_curve([_depth_run(q, level(0.9 * q)) for q in depths], prefix="lab")
+    assert rep["form"] == "saturating" and "exp(" in spec.params["load_factor"]["expr"]
+    assert rep["rise"] == pytest.approx(1.5, rel=0.2) and max(abs(p["relative_error"]) for p in rep["points"]) < 0.05
+    assert rep["forms"]["saturating"]["left_out_error"] < rep["forms"]["linear"]["left_out_error"]
+    assert "levels off" in rep["note"]
+    line = lambda busy: 100e-6 * (1 + 0.05 * max(0.0, busy - 4))
+    spec, rep = propose_load_curve([_depth_run(q, line(0.9 * q)) for q in depths], prefix="lab")
+    assert rep["form"] == "linear" and "exp(" not in spec.params["load_factor"]["expr"]
+    assert rep["slope"] == pytest.approx(0.05, rel=0.15)
+    # three depths cannot tell the forms apart: the line, and the report says why
+    spec, rep = propose_load_curve([_depth_run(q, level(0.9 * q)) for q in (1, 8, 64)], prefix="lab")
+    assert rep["form"] == "linear" and "saturating" not in rep["forms"]

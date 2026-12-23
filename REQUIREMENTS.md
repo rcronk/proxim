@@ -392,7 +392,8 @@ Open now:
 
 - The motion of the replay and the live view has been checked in screenshots only.
 
-Closed 2026-12-22 (decided without the user, who was away; to be confirmed):
+Closed 2026-12-22 (decided without the user, who was away; confirmed by the user the same day
+with one change: also fit a slowdown that levels off):
 
 - Device parallelism from a trace. `propose --sweep` (library `propose_load_curve`, MCP
   `sweep_measurement_ids`) takes captures of one device at three or more queue depths and
@@ -402,8 +403,12 @@ Closed 2026-12-22 (decided without the user, who was away; to be confirmed):
   simulation is run for the fit. On the real sweep, fitted on depths 1, 4, 16 and 64 (slope
   0.04, knee 5.3, worst fit -5.7% at depth 4), a closed loop built from the spec gave depths
   2, 8 and 32 within 6.8% on IOPS and 8.1% on time in the device. The form is one straight
-  line past a knee because that is what this disk showed; a device with a different shape
-  will show it in the per-depth errors the proposal prints.
+  line past a knee because that is what this disk showed. With five depths or more a second
+  form, `1 + rise x (1 - exp(-max(0, state.busy - knee) / scale))`, is fitted too; each form
+  predicts every capture from the others, and the levelling form is used only when its error
+  there is under 0.8 of the line's (it has one more parameter to earn). Both errors are in the
+  answer (`load_curve.forms`). On the real sweep at all seven depths the line predicts a
+  left-out depth within 6.4% on average and the levelling form within 12.1%, so the line stays.
 ## 10. Implementation status of Should and May items (v1.0)
 
 Where it stands (2026-12-22, answering "is this tool useful yet?"): yes for three

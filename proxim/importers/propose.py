@@ -276,6 +276,55 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
     return specs, fits
 
 
+def _g(v: float) -> float:
+    return float(f"{v:.4g}")
+
+
+def _fit_line(x: np.ndarray, y: np.ndarray) -> dict[str, Any]:
+    """y = slope x max(0, x - knee), least squares on the relative error of 1 + y."""
+    best = (math.inf, 0.0, 0.0)
+    for k in np.linspace(0.0, float(x.max()), 401)[:-1]:
+        h = np.maximum(0.0, x - k)
+        a = max(0.0, float((y * h).sum() / (h * h).sum())) if (h * h).sum() > 0 else 0.0
+        err = float((((a * h - y) / (1.0 + y)) ** 2).sum())
+        if err < best[0] - 1e-15:
+            best = (err, a, float(k))
+    slope, knee = _g(best[1]), _g(best[2])
+    return {"form": "linear", "slope": slope, "knee": knee,
+            "curve": lambda n: slope * np.maximum(0.0, n - knee),
+            "expr": f"1 + {slope} * max(0, state.busy - {knee})",
+            "words": f"1 + {slope} x max(0, in flight - {knee})"}
+
+
+def _fit_levelling(x: np.ndarray, y: np.ndarray) -> dict[str, Any]:
+    """y = rise x (1 - exp(-max(0, x - knee) / scale)): a slowdown that levels off at `rise`."""
+    best = (math.inf, 0.0, 0.0, 1.0)
+    top = float(x.max())
+    for k in np.linspace(0.0, top, 81)[:-1]:
+        for sc in np.geomspace(max(top / 200, 1e-3), top * 4, 60):
+            h = 1.0 - np.exp(-np.maximum(0.0, x - k) / sc)
+            a = max(0.0, float((y * h).sum() / (h * h).sum())) if (h * h).sum() > 0 else 0.0
+            err = float((((a * h - y) / (1.0 + y)) ** 2).sum())
+            if err < best[0] - 1e-15:
+                best = (err, a, float(k), float(sc))
+    rise, knee, scale = _g(best[1]), _g(best[2]), _g(best[3])
+    return {"form": "saturating", "rise": rise, "knee": knee, "scale": scale,
+            "curve": lambda n: rise * (1.0 - np.exp(-np.maximum(0.0, n - knee) / scale)),
+            "expr": f"1 + {rise} * (1 - exp(-max(0, state.busy - {knee}) / {scale}))",
+            "words": f"1 + {rise} x (1 - exp(-max(0, in flight - {knee}) / {scale})), a slowdown that levels off at "
+                     f"{1 + rise:.3g} times the base"}
+
+
+def _left_out_error(fit_form, x: np.ndarray, y: np.ndarray) -> float:
+    """Mean relative error of each capture's time when the form is fitted to the others (the base stays in)."""
+    errs = []
+    for i in range(1, len(x)):
+        keep = np.arange(len(x)) != i
+        f = fit_form(x[keep], y[keep])
+        errs.append(abs(float(f["curve"](x[i])) - y[i]) / (1.0 + y[i]))
+    return float(np.mean(errs))
+
+
 def propose_load_curve(runs: list[MeasurementRun], prefix: str, direction: str | None = None,
                        author: str | None = None) -> tuple[Spec, dict[str, Any]]:
     """One Server from several captures of the same device at different queue depths (a depth sweep).
@@ -324,31 +373,41 @@ def propose_load_curve(runs: list[MeasurementRun], prefix: str, direction: str |
     base = points[0]
     x = np.array([p["in_flight"] for p in points])
     y = np.array([p["mean"] / base["mean"] - 1.0 for p in points])
-    best = (math.inf, 0.0, 0.0)
-    for k in np.linspace(0.0, float(x.max()), 401)[:-1]:
-        h = np.maximum(0.0, x - k)
-        a = max(0.0, float((y * h).sum() / (h * h).sum())) if (h * h).sum() > 0 else 0.0
-        err = float((((a * h - y) / (1.0 + y)) ** 2).sum())
-        if err < best[0] - 1e-15:
-            best = (err, a, float(k))
-    _, slope, knee = best
-    slope, knee = float(f"{slope:.4g}"), float(f"{knee:.4g}")
+    lin = _fit_line(x, y)
+    forms = {"linear": {"left_out_error": _left_out_error(_fit_line, x, y), "slope": lin["slope"], "knee": lin["knee"]}}
+    chosen, why = lin, ""
+    if len(points) >= 5:
+        sat = _fit_levelling(x, y)
+        forms["saturating"] = {"left_out_error": _left_out_error(_fit_levelling, x, y), "rise": sat["rise"],
+                               "knee": sat["knee"], "scale": sat["scale"]}
+        # the form with more parameters has to earn them: clearly better at predicting a capture from the others
+        if forms["saturating"]["left_out_error"] < 0.8 * forms["linear"]["left_out_error"]:
+            chosen = sat
+        why = (f" Each capture predicted from the others: {forms['linear']['left_out_error']:.1%} off on average with "
+               f"the straight line, {forms['saturating']['left_out_error']:.1%} with the form that levels off")
+    else:
+        why = (f" {len(points)} depths cannot tell a straight line from a slowdown that levels off (that takes five): "
+               f"the straight line is used")
+    for f in forms.values():
+        f["left_out_error"] = round(f["left_out_error"], 4)
     rows = []
     for p in points:
-        fitted = base["mean"] * (1 + slope * max(0.0, p["in_flight"] - knee))
+        fitted = float(base["mean"] * (1 + chosen["curve"](p["in_flight"])))
         rows.append({"depth": p["depth"], "mean_in_flight": p["in_flight"], "measured": p["mean"], "fitted": fitted,
                      "relative_error": round(fitted / p["mean"] - 1, 4), "requests": len(p["durations"]),
                      "measurement_id": p["run"].id})
-    flat = slope * max(0.0, float(x.max()) - knee) < 0.05
+    flat = float(chosen["curve"](float(x.max()))) < 0.05
     params: dict[str, Any] = {"capacity": max(depths), "service_time": _empirical_spec(np.asarray(base["durations"]))}
     if not flat:
-        params["load_factor"] = {"expr": f"1 + {slope} * max(0, state.busy - {knee})"}
+        params["load_factor"] = {"expr": chosen["expr"]}
+    formula = chosen["words"]
     worst = max(rows, key=lambda q: abs(q["relative_error"]))
-    report = {"direction": direction, "base_depth": base["depth"], "base_mean": base["mean"], "slope": slope, "knee": knee,
+    report = {"direction": direction, "base_depth": base["depth"], "base_mean": base["mean"], "form": chosen["form"],
+              **{k: chosen[k] for k in ("slope", "knee", "rise", "scale") if k in chosen}, "forms": forms,
               "flat": flat, "capacity": max(depths), "points": rows,
               "note": (f"the time in the device does not change with load across these depths (under 5%)" if flat else
-                       f"time in the device = the depth-{base['depth']} time x (1 + {slope} x max(0, in flight - {knee})); "
-                       f"worst fit at depth {worst['depth']}: {worst['relative_error']:+.1%}")
+                       f"time in the device = the depth-{base['depth']} time x ({formula}); "
+                       f"worst fit at depth {worst['depth']}: {worst['relative_error']:+.1%}.") + why
                       + ". The fit is to the captures themselves: hold a depth out and compare a model against it "
                         "before trusting the curve beyond them. Outside the deepest depth it is an extrapolation"}
     report["base_requests"] = len(base["durations"])
@@ -388,7 +447,7 @@ def propose_load_curve(runs: list[MeasurementRun], prefix: str, direction: str |
                             + f"Storage device from {len(points)} captures at queue depths {sorted(depths)} ({direction}s). "
                             f"capacity is the deepest depth captured, which the device held all at once; the service "
                             f"time is the depth-{base['depth']} distribution"
-                            + ("" if flat else f", multiplied by 1 + {slope} x max(0, in flight - {knee}) as fitted across the depths"),
+                            + ("" if flat else f", multiplied by {formula} as fitted across the depths"),
                 tags=[base["run"].source, "measured", "storage", "load-dependent"], params=params,
                 provenance=Provenance(source="measurement", measurement_id=base["run"].id, author=author,
                                       date=base["run"].collected_at[:10] or None,
