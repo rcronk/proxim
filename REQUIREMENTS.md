@@ -390,7 +390,10 @@ The four questions this section opened with are settled (2026-12-21, in the code
 
 Open now:
 
-- The motion of the replay and the live view has been checked in screenshots only.
+- The live view's motion has been checked in screenshots only. The replay was watched by the
+  user on a phone on 2026-12-22 (the CI pipeline over 8 h, sent as a file): it rendered, and
+  tokens flowed between the nodes. Smoothness and speed were not remarked on. The live page
+  draws with the same code; what is unwatched there is the pacing against the wall clock.
 
 Closed 2026-12-22 (decided without the user, who was away; confirmed by the user the same day
 with one change: also fit a slowdown that levels off):
