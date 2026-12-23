@@ -102,9 +102,11 @@ class Session:
             raise ToolError(f"unknown measurement_id {mid!r}; known: {list(self.measurements)}")
         return self.measurements[mid]
 
-    def _config(self, duration, warmup, items, max_events=None) -> RunConfig:
-        if duration is None and items is None:
-            raise ToolError("give a duration (e.g. '8 h' or seconds) or an item count to stop the run")
+    def _config(self, duration, warmup, items, max_events=None, model=None) -> RunConfig:
+        if duration is None and items is None and not (model is not None and model.is_finite()):
+            raise ToolError("give a duration (e.g. '8 h' or seconds) or an item count to stop the run"
+                            + ("" if model is None else ": only a model whose every Source has a count or a replay "
+                               "list, with no loop, runs to its end unasked"))
         dur = to_base(duration, "time") if duration is not None else None
         if dur is not None and dur > self.limits.max_duration:
             raise ToolError(f"duration {dur} s exceeds the limit of {self.limits.max_duration} s")
@@ -309,9 +311,11 @@ class Session:
     @_guard
     def run(self, model_id: str, duration: Any = None, seed: int = 0, warmup: Any = 0, items: int | None = None,
             max_events: int | None = None) -> dict:
-        """Run the model once. duration/warmup accept seconds or unit strings like '8 h', '30 min', '14 d', '2 w' (list_units). Returns a result_id and summary."""
+        """Run the model once. duration/warmup accept seconds or unit strings like '8 h', '30 min', '14 d', '2 w' (list_units).
+        A fixed batch (every Source has a count or a replay list, no loop) needs neither duration nor items: it runs
+        until the batch is done, and the summary's last_completion is its finishing time. Returns a result_id and summary."""
         m = self._model(model_id)
-        cfg = self._config(duration, warmup, items, max_events)
+        cfg = self._config(duration, warmup, items, max_events, model=m)
         r = m.run(duration=cfg.duration, seed=seed, warmup=cfg.warmup, items=cfg.items, max_events=cfg.max_events,
                   wall_time=cfg.wall_time, log_level="warning", log_max_rows=10_000)
         rid = self._id("r")
@@ -319,7 +323,8 @@ class Session:
         return {"result_id": rid, "model_id": model_id, "summary": self._summary(r)}
 
     def _summary(self, r: Results) -> dict:
-        d = {"stop_reason": r.stop_reason, "end_time": r.end_time, "event_count": r.event_count,
+        d = {"stop_reason": r.stop_reason, "end_time": r.end_time, "last_completion": r.last_completion,
+             "event_count": r.event_count,
              "wall_seconds": round(r.wall_seconds, 3), "throughput": r.throughput, "items": r.items,
              "bottlenecks": analysis.bottlenecks(r)[:5], "stability": analysis.stability(r)}
         real = {n: {k: c.get(k) for k in ("implementation", "calls", "failed", "dropped", "errors", "utilization", "timed_by")}
@@ -659,14 +664,28 @@ class Session:
         """Import real measurements. kind: csv, github_actions, gitlab_ci, fio, blktrace, iperf3, ping, json (a saved run).
         source: a file path, or for github_actions 'owner/repo' to fetch live (needs GITHUB_TOKEN). A csv has columns
         component, duration (or start,end) and optionally kind (service|wait|arrival: a wait row is a queue wait, an
-        arrival row's gap feeds a Source spec), size and attributes; options {columns: {component: ..., duration: ...}}
-        renames columns. blktrace takes the text `blkparse` prints (not the binary trace): per device and direction
+        arrival row's gap feeds a Source spec) and size; options {columns: {component: ..., duration: ...}}
+        says which column plays which part (component, start, end, duration, wait, size, kind; component may be a
+        list of columns, joined by "::", so that tests are not pooled by file) and {where: {run: "1"}} keeps only
+        those rows; metadata.ignored_columns lists the columns that played no part. blktrace takes the text `blkparse` prints (not the binary trace): per device and direction
         the time in the device (D to C) as duration, the queue time (Q to D) as wait, and the arrival gaps; options
         {devices: {"8,0": "sda"}, processes: ["fio"]} names devices and keeps only the requests those processes
         queued (other programs, journal and writeback share a real disk; metadata.processes_seen lists them). describe_measurements shows the result."""
         options = options or {}
         if kind == "csv":
-            run = import_csv(source, **options)
+            roles = ("component", "start", "end", "duration", "wait", "size", "kind")
+            unknown = sorted(set(options) - {"columns", "where", "default_component"} - {r + "_col" for r in roles})
+            cols = options.get("columns") or {}
+            if unknown or not isinstance(cols, dict) or set(cols) - set(roles):
+                raise ToolError("csv takes the options columns ({component: ..., duration: ...}; the parts are "
+                                + ", ".join(roles) + "), where ({column: value}) and default_component; not "
+                                + ", ".join(unknown or sorted(set(cols) - set(roles)) if isinstance(cols, dict) else ["that"]))
+            kw = {k: v for k, v in options.items() if k != "columns"}
+            kw.update({r + "_col": c for r, c in cols.items()})
+            try:
+                run = import_csv(source, **kw)
+            except ProximError as e:
+                raise ToolError(str(e)) from None
         elif kind == "github_actions":
             if "/" in source and not Path(source).exists():
                 run = import_github_actions(fetch_github_actions(source, **options))
@@ -746,6 +765,22 @@ class Session:
         return compare_to_measurements(self._results(result_id), self._measurement(measurement_id), metric_map)
 
     @_guard
+    def replay_items(self, measurement_id: str, by: str = "record", components: list[str] | None = None) -> dict:
+        """A measurement run as a Source's `replay` list: the measured items themselves, one for one, in place of
+        draws from a fitted distribution (a batch of unlike tasks: a test suite's tests, a night's jobs). by
+        "record": one item per record with its duration as work, its component as name and, when every record has
+        a start, its arrival time `at`. by "component": one item per component with the mean duration of its
+        records (a batch measured several times). Put the list in a Source's params as `replay`; a Server with no
+        service_time takes each item's work, and a model of such Sources needs no duration: it runs until the
+        batch is done, and `last_completion` is the finishing time."""
+        from .importers import replay_items as _replay
+        try:
+            items = _replay(self._measurement(measurement_id), by=by, components=components)
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        return {"measurement_id": measurement_id, "by": by, "count": len(items), "total_work": sum(i["work"] for i in items),
+                "replay": items}
+
     def describe_measurements(self, measurement_id: str, fio_measurement_id: str | None = None) -> dict:
         """A measurement run's components with their duration and wait sample counts and statistics, for building
         a metric_map. For a blktrace run, fio_measurement_id (the fio import of the same job) adds
@@ -885,7 +920,7 @@ TOOL_METHODS = [
     "describe_model", "add_component", "remove_component", "add_resource", "connect", "set_parameter", "validate_model",
     "run", "get_results", "get_metric", "list_metrics", "analyze_bottlenecks", "critical_path", "explain", "diagram", "animate",
     "live", "live_status", "stop_live",
-    "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "import_measurements", "propose_specs",
+    "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "import_measurements", "replay_items", "propose_specs",
     "validate_against_measurements", "describe_measurements", "calibrate", "calibration_history", "record_prediction", "check_prediction", "list_predictions",
     "save_session", "load_session", "list_units", "status",
 ]

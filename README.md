@@ -332,7 +332,7 @@ Tools (45): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `cr
 `add_resource`, `connect`, `set_parameter`, `validate_model`, `run`, `get_results`,
 `get_metric`, `list_metrics`, `analyze_bottlenecks`, `critical_path`, `explain`, `diagram`, `animate`,
 `run_experiment`, `compare_scenarios`, `sweep`, `sensitivity`, `optimize`,
-`import_measurements`, `propose_specs`, `validate_against_measurements`, `describe_measurements`,
+`import_measurements`, `replay_items`, `propose_specs`, `validate_against_measurements`, `describe_measurements`,
 `calibrate`, `calibration_history`, `record_prediction`, `check_prediction`, `list_predictions`,
 `save_session`, `load_session`, `list_units`, `status`. Every call is bounded (simulated duration, events, replications, trials, wall time)
 so an agent cannot start an unbounded run. Results are referenced by id and sessions can be

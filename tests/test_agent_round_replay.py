@@ -137,3 +137,30 @@ def test_csv_import_names_columns_joins_them_and_filters_rows(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["records"] == 2
     assert main(["import", "csv", str(p), "--column", "secs"]) == 2 and "ROLE=COLUMN" in capsys.readouterr().err
     assert main(["import", "fio", str(p), "--where", "run=1"]) == 2
+
+
+def test_mcp_session_replays_a_measured_batch(tmp_path):
+    """The same path through the Session tools: csv columns, the replay list, a run with no duration."""
+    from proxim.mcp_server import Session, ToolError
+    p = tmp_path / "t.csv"
+    p.write_text("run,file,test,secs\n1,fa,t1,1.0\n1,fa,t2,3.0\n2,fa,t1,1.2\n2,fa,t2,3.2\n")
+    s = Session()
+    got = s.import_measurements("csv", str(p), {"columns": {"component": ["file", "test"], "duration": "secs"}})
+    assert got["components"] == ["fa::t1", "fa::t2"] and got["metadata"]["ignored_columns"] == ["run"]
+    assert s.import_measurements("csv", str(p), {"columns": {"duration": "secs", "component": "file"},
+                                                 "where": {"run": "1"}})["records"] == 2
+    for bad in ({"colums": {}}, {"columns": {"durations": "secs"}}, {"columns": {"duration": "nope"}}):
+        with pytest.raises(ToolError):
+            s.import_measurements("csv", str(p), bad)
+    rep = s.replay_items(got["measurement_id"], by="component")
+    assert rep["count"] == 2 and rep["total_work"] == pytest.approx(4.2) and rep["replay"][0]["name"] == "fa::t1"
+    with pytest.raises(ToolError, match="by must be"):
+        s.replay_items(got["measurement_id"], by="file")
+    mid = s.import_model(yaml.safe_dump(batch(rep["replay"], capacity=2).to_dict()))["model_id"]
+    out = s.run(mid)
+    assert out["summary"]["stop_reason"] == "exhausted" and out["summary"]["last_completion"] == pytest.approx(3.1)
+    flow = Model.from_dict({"name": "flow", "components": [
+        {"name": "a", "type": "Source", "params": {"interarrival": 1.0}}, {"name": "z", "type": "Sink"}],
+        "connections": [{"from": "a", "to": "z"}]})
+    with pytest.raises(ToolError, match="runs to its end unasked"):
+        s.run(s.import_model(yaml.safe_dump(flow.to_dict()))["model_id"])

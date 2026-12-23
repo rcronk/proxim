@@ -927,6 +927,12 @@ short by design (documented); the trace log does not carry a replay item's `name
 `replay: {from: run.json}` and a ready-made model from `measurements --replay` (the list is
 pasted by hand).
 
+The same path through the MCP tools, with a test: `import_measurements` for a csv said
+`options {columns: ...}` renamed columns but passed the option on as an argument that did not
+exist (a TypeError since it was written). It now takes `columns` and `where` and refuses
+anything else; `replay_items` is a tool; `run` finishes a fixed batch with no duration and its
+summary has `last_completion`.
+
 ### Depth sweep under blktrace (2026-12-22)
 
 Seven more captures of the same disk: fio random 4 KiB direct reads (libaio, two seconds each) at

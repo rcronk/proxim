@@ -351,8 +351,9 @@ class Model:
             warm = to_base(warmup, "time") if warmup else 0.0
         except UnitError as e:
             raise ModelError(str(e)) from None
-        to_the_end = dur is None and items is None and wall_time is None and predicate is None
-        if to_the_end and not self.is_finite():
+        unasked = dur is None and items is None and predicate is None
+        to_the_end = unasked and self.is_finite()            # a limit on real time may still cut it short
+        if unasked and wall_time is None and not to_the_end:
             raise ModelError("this model never runs out of work, so the run needs an end: a duration (--duration), a "
                              "number of completed items (--items) or a limit on real time (--max-wall). Only a model "
                              "whose every Source has a `count` or a `replay` list, and no loop, runs to its end unasked")
