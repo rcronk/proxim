@@ -1,7 +1,9 @@
 """Turn a MeasurementRun into library specs with fitted distributions (IMP-5, DST-3)."""
 from __future__ import annotations
 
+import math
 import re
+from collections import Counter
 
 from typing import Any
 
@@ -265,3 +267,77 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
                               tags=[run.source, "measured"], params=params, provenance=prov))
     _ = summary
     return specs, fits
+
+
+def propose_load_curve(runs: list[MeasurementRun], prefix: str, direction: str | None = None,
+                       author: str | None = None) -> tuple[Spec, dict[str, Any]]:
+    """One Server from several captures of the same device at different queue depths (a depth sweep).
+
+    A single capture shows the concurrency its workload reached and the service time at that load, not what the
+    device does at another. Across a sweep the mean time in the device is fitted as
+    `base x (1 + slope x max(0, in flight - knee))`: `base` is the shallowest capture's service-time distribution,
+    `in flight` each capture's mean number in the device. The spec's capacity is the deepest depth seen (the device
+    held that many at once), and its `load_factor` reads `state.busy`."""
+    if direction is None:
+        seen = Counter(c.split("/")[-1] for r in runs for c in r.components() if "queue_depth" in r.extras.get(c, {}) and "/" in c)
+        direction = seen.most_common(1)[0][0] if seen else "read"
+    points = []
+    for r in runs:
+        comps = [c for c in r.components() if c.endswith("/" + direction) and "queue_depth" in r.extras.get(c, {})]
+        if not comps:
+            continue
+        c, e = comps[0], r.extras[comps[0]]
+        lo, hi = e.get("window") or (-math.inf, math.inf)
+        d = [x["duration"] for x in r.records if x["component"] == c and x.get("duration") is not None
+             and (x.get("end") is None or lo <= x["end"] <= hi)]
+        if d:
+            points.append({"run": r, "component": c, "depth": int(e["queue_depth"]),
+                           "in_flight": float(e.get("mean_in_flight") or e["queue_depth"]), "durations": d,
+                           "mean": float(np.mean(d))})
+    depths = {p["depth"] for p in points}
+    if len(depths) < 3:
+        raise ValueError(f"a load curve needs captures of one device at at least three different queue depths; got "
+                         f"{len(points)} run(s) with a {direction!r} component that records a queue depth, at depth(s) "
+                         f"{sorted(depths) or 'none'}. Import each capture (blktrace, or fio) and pass them all")
+    points.sort(key=lambda p: (p["depth"], p["in_flight"]))
+    base = points[0]
+    x = np.array([p["in_flight"] for p in points])
+    y = np.array([p["mean"] / base["mean"] - 1.0 for p in points])
+    best = (math.inf, 0.0, 0.0)
+    for k in np.linspace(0.0, float(x.max()), 401)[:-1]:
+        h = np.maximum(0.0, x - k)
+        a = max(0.0, float((y * h).sum() / (h * h).sum())) if (h * h).sum() > 0 else 0.0
+        err = float((((a * h - y) / (1.0 + y)) ** 2).sum())
+        if err < best[0] - 1e-15:
+            best = (err, a, float(k))
+    _, slope, knee = best
+    slope, knee = float(f"{slope:.4g}"), float(f"{knee:.4g}")
+    rows = []
+    for p in points:
+        fitted = base["mean"] * (1 + slope * max(0.0, p["in_flight"] - knee))
+        rows.append({"depth": p["depth"], "mean_in_flight": p["in_flight"], "measured": p["mean"], "fitted": fitted,
+                     "relative_error": round(fitted / p["mean"] - 1, 4), "requests": len(p["durations"]),
+                     "measurement_id": p["run"].id})
+    flat = slope * max(0.0, float(x.max()) - knee) < 0.05
+    params: dict[str, Any] = {"capacity": max(depths), "service_time": _empirical_spec(np.asarray(base["durations"]))}
+    if not flat:
+        params["load_factor"] = {"expr": f"1 + {slope} * max(0, state.busy - {knee})"}
+    worst = max(rows, key=lambda q: abs(q["relative_error"]))
+    report = {"direction": direction, "base_depth": base["depth"], "base_mean": base["mean"], "slope": slope, "knee": knee,
+              "flat": flat, "capacity": max(depths), "points": rows,
+              "note": (f"the time in the device does not change with load across these depths (under 5%)" if flat else
+                       f"time in the device = the depth-{base['depth']} time x (1 + {slope} x max(0, in flight - {knee})); "
+                       f"worst fit at depth {worst['depth']}: {worst['relative_error']:+.1%}")
+                      + ". The fit is to the captures themselves: hold a depth out and compare a model against it "
+                        "before trusting the curve beyond them. Outside the deepest depth it is an extrapolation"}
+    ids = ", ".join(p["run"].id for p in points)
+    spec = Spec(name=f"{prefix}/{spec_slug(base['component'])}-under-load", type="Server",
+                description=f"Storage device from {len(points)} captures at queue depths {sorted(depths)} ({direction}s). "
+                            f"capacity is the deepest depth captured, which the device held all at once; the service "
+                            f"time is the depth-{base['depth']} distribution"
+                            + ("" if flat else f", multiplied by 1 + {slope} x max(0, in flight - {knee}) as fitted across the depths"),
+                tags=[base["run"].source, "measured", "storage", "load-dependent"], params=params,
+                provenance=Provenance(source="measurement", measurement_id=base["run"].id, author=author,
+                                      date=base["run"].collected_at[:10] or None,
+                                      notes=f"load curve fitted across measurements {ids}; {report['note']}"))
+    return spec, report

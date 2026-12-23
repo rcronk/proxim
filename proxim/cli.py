@@ -450,6 +450,14 @@ def cmd_import(a) -> int:
 def cmd_propose(a) -> int:
     run = MeasurementRun.load(a.run)
     specs, fits = propose_specs(run, a.prefix, a.author, tz_offset_hours=a.tz_offset, burst_window=a.burst_window)
+    curve = None
+    if a.sweep:
+        from .importers import propose_load_curve
+        try:
+            spec, curve = propose_load_curve([run] + [MeasurementRun.load(p) for p in a.sweep], a.prefix, author=a.author)
+        except ValueError as e:
+            raise ProximError(str(e)) from None
+        specs.append(spec)
     if a.save:
         lib = default_library()
         for s in specs:
@@ -460,7 +468,10 @@ def cmd_propose(a) -> int:
         shown = [_summarize_samples(d) for d in shown]
         for f in fits:
             f.pop("alternatives", None)
-    _emit({"specs": shown, "fits": fits}, "json" if a.format == "json" else "yaml")
+    out = {"specs": shown, "fits": fits}
+    if curve:
+        out["load_curve"] = curve if a.format == "json" else _short_floats(curve)
+    _emit(out, "json" if a.format == "json" else "yaml")
     if not a.full:
         print("(empirical sample lists are summarized; pass --full to print them, --save to write them)", file=sys.stderr)
     return 0
@@ -923,6 +934,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tz-offset", type=float, default=0.0, help="hours to add to UTC for the hourly arrival profile")
     p.add_argument("--burst-window", type=float, default=None,
                    help="seconds: arrivals this close together become one arrival with a `burst` of items")
+    p.add_argument("--sweep", nargs="+", metavar="RUN", default=None,
+                   help="other captures of the same device at other queue depths (three depths or more in all): also "
+                        "proposes one Server, <prefix>/<component>-under-load, whose service time grows with the number "
+                        "in flight as fitted across them")
     p.add_argument("--save", action="store_true", help="save specs into the user library (PROXIM_LIBRARY or ~/.proxim/library)")
     p.add_argument("--full", action="store_true", help="print empirical sample lists and fit alternatives in full")
     p.add_argument("--format", choices=["yaml", "json"], default="yaml")

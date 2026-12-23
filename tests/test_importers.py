@@ -774,3 +774,58 @@ connections:
 """)
     assert main(["metrics", str(model), "--duration", "50", "--override", "work.capacity=3", "--filter", "work.capacity"]) == 0
     assert "| 3 " in capsys.readouterr().out
+
+
+def _depth_run(depth, mean, n=600, name="dev/read"):
+    """A blktrace-like run: n requests of about `mean` in the device with `depth` of them in flight."""
+    import numpy as np
+    from proxim.importers.base import MeasurementRun
+    rng = np.random.default_rng(depth)
+    run = MeasurementRun(source="blktrace", metadata={"time_base": "relative"})
+    d = rng.gamma(20, mean / 20, n)
+    for i, x in enumerate(d):
+        run.add(name, duration=float(x), wait=1e-6, start=i * 1e-4, end=i * 1e-4 + float(x), kind="io")
+    run.set_extra(name, queue_depth=depth, peak_in_flight=depth, mean_in_flight=0.9 * depth, iops=0.9 * depth / d.mean(),
+                  total_ios=n, window=[0.0, 1e9])
+    return run.use_content_id()
+
+
+def test_imp_a_depth_sweep_gives_a_load_dependent_device(tmp_path, capsys):
+    """Open question closed with the real sweep: several captures of one device at different depths give one Server
+    whose service time grows with the number in flight, since one capture shows only what its workload reached."""
+    from proxim.importers import propose_load_curve
+    from proxim.model import Model
+    from proxim.cli import main
+    from proxim.mcp_server import Session
+    truth = lambda busy: 100e-6 * (1 + 0.05 * max(0.0, busy - 4))
+    runs = [_depth_run(q, truth(0.9 * q)) for q in (1, 2, 4, 8, 16, 32)]
+    spec, report = propose_load_curve(runs, prefix="lab")
+    assert spec.type == "Server" and spec.params["capacity"] == 32
+    assert "state.busy" in spec.params["load_factor"]["expr"]
+    assert report["slope"] == pytest.approx(0.05, rel=0.15) and report["knee"] == pytest.approx(4, abs=1.5)
+    assert max(abs(p["relative_error"]) for p in report["points"]) < 0.05
+    assert report["base_depth"] == 1 and len(report["points"]) == 6
+    # the spec, in a closed loop of 24 (a depth it never saw), gives the device time the truth has there
+    m = Model("loop")
+    from proxim.components.basic import Source, Server
+    from proxim.components.routing import Merge
+    m.add(Source("req", interarrival=0.0, count=24, first_at_start=True))
+    m.add(Merge("again", inputs=["new", "back"]))
+    m.add(Server("disk", **spec.params))
+    m.connect("req", "again.new"); m.connect("again", "disk"); m.connect("disk", "again.back")
+    r = m.run(duration=0.5, warmup=0.05, seed=1)
+    assert r.components["disk"]["service"]["mean"] == pytest.approx(truth(24), rel=0.08)
+    # too few depths, or runs that are not of a device, are refused in words
+    with pytest.raises(Exception, match="at least three"):
+        propose_load_curve(runs[:2], prefix="lab")
+    # CLI and MCP
+    paths = []
+    for q, run in zip((1, 2, 4, 8, 16, 32), runs):
+        p = tmp_path / f"d{q}.json"; run.save(p); paths.append(str(p))
+    assert main(["propose", paths[0], "--prefix", "lab", "--sweep", *paths[1:]]) == 0
+    out = capsys.readouterr().out
+    assert "load_factor" in out and "state.busy" in out and "lab/dev/read-under-load" in out
+    s = Session()
+    ids = [s.import_measurements("json", p)["measurement_id"] for p in paths]
+    got = s.propose_specs(ids[0], "lab", sweep_measurement_ids=ids[1:])
+    assert any(x["name"] == "lab/dev/read-under-load" for x in got["specs"]) and got["load_curve"]["points"]

@@ -121,6 +121,12 @@ on depths 4, 16 and 64, it predicts depths 2, 8 and 32 within 6.0% on IOPS and 7
 the device. The summary per depth is in
 [examples/data/disk_blktrace_sweep.json](examples/data/disk_blktrace_sweep.json).
 
+`proxim propose RUN1.json --prefix NAME --sweep RUN2.json RUN3.json ...` does that fit from
+the imported captures themselves: given one device at three or more queue depths it adds a
+`Server` spec, `<prefix>/<component>-under-load`, with the `load_factor` fitted across them
+and the fit's error at each depth. One capture alone shows only the depth its workload
+reached. Hold a depth out and compare a model against it before trusting the curve.
+
 A model with no Sink is a closed loop: a `Source` with a `count` releases a fixed population
 that circulates through a `Merge`. Nothing completes, so item latency is empty and the report
 says so in a note; read the loop from the device's `throughput` and from the `Merge`'s `cycle`,

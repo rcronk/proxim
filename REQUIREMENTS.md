@@ -390,12 +390,20 @@ The four questions this section opened with are settled (2026-12-21, in the code
 
 Open now:
 
-- Device parallelism from a trace. A blktrace capture gives the concurrency a workload
-  reached, not what the device could serve; the disk example calibrates `capacity` and a
-  slowdown under load from a depth sweep. Should `propose` take several captures at
-  different depths and fit both?
 - The motion of the replay and the live view has been checked in screenshots only.
 
+Closed 2026-12-22 (decided without the user, who was away; to be confirmed):
+
+- Device parallelism from a trace. `propose --sweep` (library `propose_load_curve`, MCP
+  `sweep_measurement_ids`) takes captures of one device at three or more queue depths and
+  proposes one Server: capacity is the deepest depth captured, the service time is the
+  shallowest capture's distribution, and `load_factor` is `1 + slope x max(0, state.busy -
+  knee)` fitted to the mean time in the device against the mean number in flight. No
+  simulation is run for the fit. On the real sweep, fitted on depths 1, 4, 16 and 64 (slope
+  0.04, knee 5.3, worst fit -5.7% at depth 4), a closed loop built from the spec gave depths
+  2, 8 and 32 within 6.8% on IOPS and 8.1% on time in the device. The form is one straight
+  line past a knee because that is what this disk showed; a device with a different shape
+  will show it in the per-depth errors the proposal prints.
 ## 10. Implementation status of Should and May items (v1.0)
 
 Where it stands (2026-12-22, answering "is this tool useful yet?"): yes for three

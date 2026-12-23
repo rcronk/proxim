@@ -698,22 +698,33 @@ class Session:
 
     @_guard
     def propose_specs(self, measurement_id: str, prefix: str, author: str | None = None, tz_offset_hours: float = 0.0,
-                      burst_window: float | None = None, full: bool = False, add_to_library: bool = False) -> dict:
+                      burst_window: float | None = None, full: bool = False, add_to_library: bool = False,
+                      sweep_measurement_ids: list[str] | None = None) -> dict:
         """Fit distributions to a measurement run and propose library specs with measurement provenance.
         tz_offset_hours shifts the hourly arrival profile to local time; burst_window (seconds) folds arrivals
         that close together into one arrival with a `burst` of items. Nothing is saved by this call alone:
         add_to_library=true adds the proposed specs, as fitted, to this session's library so models can name them
         (`spec: <name>`); create_spec(spec, save=true) writes one to the user library on disk. Long empirical sample
         lists are summarized in the answer; full=true returns them whole (pass those, never a summary, to
-        create_spec)."""
+        create_spec). sweep_measurement_ids: other captures of the same storage device at other queue depths
+        (three depths or more in all); adds one Server spec, <prefix>/<component>-under-load, whose service time grows
+        with the number in flight as fitted across them, and `load_curve` with the fit at each depth."""
         specs, fits = _propose(self._measurement(measurement_id), prefix, author, tz_offset_hours=tz_offset_hours,
                                burst_window=burst_window)
+        curve = None
+        if sweep_measurement_ids:
+            from .importers import propose_load_curve
+            spec, curve = propose_load_curve([self._measurement(measurement_id)]
+                                             + [self._measurement(i) for i in sweep_measurement_ids], prefix, author=author)
+            specs.append(spec)
         shown = [s.to_dict() for s in specs]
         if not full:
             shown = [summarize_samples(d) for d in shown]
             for f in fits:
                 f.pop("alternatives", None)
         out = {"measurement_id": measurement_id, "specs": shown, "fits": fits}
+        if curve:
+            out["load_curve"] = curve
         if add_to_library:
             for s in specs:
                 self.library.add(s, overwrite=True, save=False)
