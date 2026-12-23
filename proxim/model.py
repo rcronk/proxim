@@ -306,9 +306,11 @@ class Model:
     def run(self, duration: Any = None, seed: int = 0, warmup: Any = 0.0, items: int | None = None,
             wall_time: float | None = None, predicate=None, log_level: str = "info",
             realtime_factor: float | None = None, max_events: int | None = None,
-            log_max_rows: int | None = 1_000_000, on_event=None, on_engine=None) -> Results:
+            log_max_rows: int | None = 1_000_000, on_event=None, on_engine=None, progress=None) -> Results:
         """Run once and collect Results. `on_event(row)` sees every event-log row as it is logged and
-        `on_engine(engine)` is called with the engine before the first event: the hooks a live view uses (VIS-7)."""
+        `on_engine(engine)` is called with the engine before the first event: the hooks a live view uses (VIS-7).
+        `progress=(after, fn)` calls `fn(engine, elapsed)` once the run has taken `after` seconds of real time; it
+        returns when it wants to be called next."""
         problems = self.validate()
         errors = [p for p in problems if p.severity == "error"]
         if errors:
@@ -362,7 +364,7 @@ class Model:
 
         engine.on_warmup_end(_reset)
         try:
-            engine.run(until=dur, items=items, wall_time=wall_time, predicate=predicate)
+            engine.run(until=dur, items=items, wall_time=wall_time, predicate=predicate, progress=progress)
         finally:
             for comp in flat.values():
                 comp.finish()

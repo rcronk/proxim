@@ -868,6 +868,13 @@ Also seen: a `proxim diagram examples/nvme_storage_stack.yaml --duration "2 h"` 
 earlier session at 12:02 was still running nine hours later on one core. Two simulated hours of
 an NVMe stack is billions of events; `diagram` gives no estimate and has no limit.
 
+Fixed the next day, with tests: `run` and `diagram` say on stderr, once a run has taken 10 s of
+real time and again each time it has taken twice as long, how much simulated time is done and
+how long is left at that rate; `--max-wall TIME` gives up then and keeps what ran. On that same
+command the first note reads "3.284 s of 2 h simulated, 6110528 events; about 6.087 h more at
+this rate". The engine takes the hook as `Model.run(progress=(after, fn))`. `experiment`,
+`sensitivity` and `optimize` make many runs and still say nothing while they work.
+
 The last two points, closed after the sweep, each with a test: a `Merge` times an item that
 comes round again (`components.<merge>.cycle`, the time of one pass of a closed loop, named in
 the `closed_loop` note); and a shared resource no longer counts a request granted at once as

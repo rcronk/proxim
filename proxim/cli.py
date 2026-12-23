@@ -92,10 +92,59 @@ def _load_model(a) -> Model:
     return m
 
 
+PROGRESS_AFTER = 10.0        # seconds of real time before a single run says how far it has got
+
+
+def _watch(a) -> dict:
+    """What a single run is given so that a long one says so: a wall-time limit from --max-wall, and a note on
+    stderr after PROGRESS_AFTER seconds and then each time the run has taken twice as long again."""
+    limit = None
+    if a.max_wall is not None:
+        try:
+            limit = float(to_base(a.max_wall, "time"))
+        except Exception:
+            raise ProximError(f"--max-wall must be a length of real time, e.g. 30 or '5 min', not {a.max_wall!r}") from None
+        if limit <= 0:
+            raise ProximError("--max-wall must be more than 0")
+    try:
+        dur = float(to_base(a.duration, "time")) if a.duration is not None else None
+    except Exception:
+        dur = None                                              # the run itself reports a bad duration
+
+    def tell(engine, elapsed):
+        done = None
+        if dur:
+            done = engine.now / dur
+            where = f"{format_quantity(engine.now, 'time')} of {format_quantity(dur, 'time')} simulated"
+        elif a.items:
+            done = engine.completed_items / a.items
+            where = f"{engine.completed_items} of {a.items} items"
+        else:
+            where = f"t = {format_quantity(engine.now, 'time')}"
+        left = (f"about {format_quantity(elapsed * (1 - done) / done, 'time')} more at this rate" if done
+                else "no way to tell yet how much more")
+        end = (f"--max-wall stops it at {format_quantity(limit, 'time')}" if limit
+               else "Ctrl-C stops it and keeps nothing; --max-wall TIME gives up then and keeps what ran")
+        print(f"still running after {format_quantity(elapsed, 'time')}: {where}, {engine.event_count} events; "
+              f"{left}. {end}", file=sys.stderr, flush=True)
+        return max(elapsed * 2, 1.0)
+
+    return {"wall_time": limit, "progress": (PROGRESS_AFTER, tell)}
+
+
+def _stopped_early(a, r) -> None:
+    if r.stop_reason == "wall_time":
+        of = f" of {a.duration}" if a.duration else ""
+        print(f"stopped after {format_quantity(float(to_base(a.max_wall, 'time')), 'time')} of real time "
+              f"at t = {format_quantity(r.end_time, 'time')}{of} ({r.event_count} events): the results cover that much",
+              file=sys.stderr)
+
+
 def cmd_run(a) -> int:
     m = _load_model(a)
     r = m.run(duration=a.duration, seed=a.seed, warmup=a.warmup, items=a.items, log_level=a.log_level,
-              realtime_factor=a.realtime_factor)
+              realtime_factor=a.realtime_factor, **_watch(a))
+    _stopped_early(a, r)
     if a.log:
         r.event_log.write(a.log)
     if a.save:
@@ -180,7 +229,8 @@ def cmd_diagram(a) -> int:
         elif a.duration or a.items:
             level = "trace" if animate else "off"
             r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level=level,
-                      log_max_rows=None if animate else 0)
+                      log_max_rows=None if animate else 0, **_watch(a))
+            _stopped_early(a, r)
             print(f"ran {m.name}: duration {a.duration or '-'}, warmup {a.warmup or 0}, seed {a.seed}, "
                   f"{r.event_count} events", file=sys.stderr)
     if animate:
@@ -801,6 +851,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="run a model once and report")
     p.add_argument("model")
     run_args(p)
+    p.add_argument("--max-wall", default=None, metavar="TIME",
+                   help="give up after this much real time (e.g. 30 or '5 min') and keep what ran; a run still going after "
+                        "10 s says on stderr how far it is and how long is left")
     p.add_argument("--override", action="append", help="path=value (repeatable)")
     p.add_argument("--swap", action="append", metavar="NAME=IMPL",
                    help="run a real implementation in place of a component: NAME='python real.py', "
@@ -818,6 +871,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("diagram", help="draw a model: SVG/DOT/PNG, or an HTML animation of a run (VIS)")
     p.add_argument("model", help="model YAML, or a results JSON saved with `proxim run --save`")
     run_args(p)
+    p.add_argument("--max-wall", default=None, metavar="TIME",
+                   help="give up after this much real time (e.g. 30 or '5 min') and keep what ran; a run still going after "
+                        "10 s says on stderr how far it is and how long is left")
     p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     p.add_argument("--override", action="append", help="path=value (repeatable)")
     p.add_argument("--results", default=None, help="results JSON to color the diagram from (else --duration runs the model)")

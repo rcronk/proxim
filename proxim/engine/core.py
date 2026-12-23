@@ -177,7 +177,9 @@ class Engine:
         self.run(until=t)
 
     def run(self, until: float | None = None, items: int | None = None, wall_time: float | None = None,
-            predicate: Callable[["Engine"], bool] | None = None) -> StopReason:
+            predicate: Callable[["Engine"], bool] | None = None, progress=None) -> StopReason:
+        """`progress` is `(after, fn)`: once `after` seconds of real time have passed, `fn(engine, elapsed)` is
+        called and returns the elapsed time at which it wants to be called again."""
         self._schedule_warmup()
         self.stop_reason = StopReason.RUNNING
         env = self._env
@@ -186,6 +188,9 @@ class Engine:
         wall_start = _time.perf_counter()
         n = 0
         queue, step = env._queue, env.step
+        watch = wall_time is not None or progress is not None
+        limit = math.inf if wall_time is None else wall_time
+        due, tell = progress if progress is not None else (math.inf, None)
         while True:
             if items is not None and self.completed_items >= items:
                 self.stop_reason = StopReason.ITEMS
@@ -196,9 +201,13 @@ class Engine:
             if self.max_events is not None and self.event_count >= self.max_events:
                 self.stop_reason = StopReason.MAX_EVENTS
                 break
-            if wall_time is not None and (n & 63) == 0 and _time.perf_counter() - wall_start >= wall_time:
-                self.stop_reason = StopReason.WALL_TIME
-                break
+            if watch and (n & 63) == 0:
+                elapsed = _time.perf_counter() - wall_start
+                if elapsed >= limit:
+                    self.stop_reason = StopReason.WALL_TIME
+                    break
+                if elapsed >= due:
+                    due = tell(self, elapsed)
             t = queue[0][0] if queue else math.inf
             if t == math.inf and until is None:
                 self.stop_reason = StopReason.EXHAUSTED
