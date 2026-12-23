@@ -271,7 +271,8 @@ def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig 
         if not res["improved"]:
             res["comparison"].setdefault("warnings", []).append(
                 f"calibration did not improve on the uncalibrated model (score before {b}, after {a}); "
-                f"widen or change the search space, or the model's structure is what is wrong")
+                f"try more trials ({trials} {method} were run, and few random trials can miss a good value inside "
+                f"the space), widen or change the search space, or the model's structure is what is wrong")
         res["calibrated_params"] = calibrated_params(Model.from_dict(res["model"]), res["best"]["overrides"])
         if store is not None:
             res["calibration_id"] = store.save_calibration(

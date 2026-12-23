@@ -829,3 +829,14 @@ def test_imp_a_depth_sweep_gives_a_load_dependent_device(tmp_path, capsys):
     ids = [s.import_measurements("json", p)["measurement_id"] for p in paths]
     got = s.propose_specs(ids[0], "lab", sweep_measurement_ids=ids[1:])
     assert any(x["name"] == "lab/dev/read-under-load" for x in got["specs"]) and got["load_curve"]["points"]
+
+
+def test_imp_a_handful_of_samples_is_not_fitted_a_shape():
+    """Two flush requests were proposed as a uniform distribution between them."""
+    from proxim.importers.base import MeasurementRun
+    run = MeasurementRun(source="csv")
+    for d in (0.00029, 0.00129):
+        run.add("flush", duration=d)
+    specs, fits = propose_specs(run, prefix="lab")
+    assert specs[0].params["service_time"] == {"dist": "empirical", "samples": [0.00029, 0.00129]}
+    assert "too few to fit a shape" in fits[0]["note"]

@@ -766,10 +766,11 @@ points. Fixed, each with a test unless marked:
 | `--map comp:iops` worked and was not in the help; `types -v` did not say `interarrival` is required or how a Merge's inputs are named; the README promised metrics from `types -v` | Help text, `required`, the port syntax, and the README points at `proxim metrics` (no test for the help text). |
 | The sweep example: 72 s with one line of progress, a data file with no account of how it was made, a service-input row 2.7% off | Progress line with the count, an `about` in the data file, the per-pass outside time; the service-input row is now within 1.3% and the held-out depths within 6.0% and 7.0%. |
 
-Not changed: `calibrate` with eight random trials can miss a scale that lies inside the space and
-says "no improvement" when it does; a two-sample flush is still proposed as a spec; a blktrace
-import without `--device` names components after the file, so `compare` against a model needs
-`--map`.
+Changed a little later, with a test for the first: fewer than five samples are not fitted a
+shape (the samples themselves are the spec, with a note); and when `calibrate` does not improve
+on the model it says how many trials of which method ran and that few random trials can miss a
+good value. Not changed: a blktrace import without `--device` names components after the file,
+so `compare` against a model needs `--map`.
 
 The last two points, closed after the sweep, each with a test: a `Merge` times an item that
 comes round again (`components.<merge>.cycle`, the time of one pass of a closed loop, named in

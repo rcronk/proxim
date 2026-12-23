@@ -39,6 +39,12 @@ def _fit_samples(samples: list[float]) -> tuple[dict[str, Any], dict[str, Any]]:
     if n == 1 or np.ptp(x) == 0:
         return {"dist": "constant", "value": float(x[0])}, {"family": "constant", "n": n, "params": {"value": float(x[0])},
                                                            "aic": None, "ks_statistic": 0.0, "p_value": 1.0}
+    if n < MIN_FIT:
+        # two flush requests fitted a uniform between them: a shape cannot be read from so few
+        spec = Empirical(samples=[float(v) for v in x]).to_spec()
+        return spec, {"family": "empirical", "n": n, "params": {}, "aic": None, "ks_statistic": None, "p_value": None,
+                      "note": f"{n} samples are too few to fit a shape; the samples themselves are used",
+                      "check": _check_spec(spec, x)}
     results = fit(x)
     best = results[0]
     report = best.to_dict()
@@ -58,6 +64,7 @@ def _fit_samples(samples: list[float]) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 MAX_EMPIRICAL = 2000
+MIN_FIT = 5
 
 
 def _empirical_spec(x: np.ndarray) -> dict[str, Any]:
