@@ -11,7 +11,7 @@ from proxim.model import Model
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = sorted(glob.glob(str(ROOT / "examples" / "*.yaml")))
 DURATIONS = {"ci_pipeline": ("6 h", "30 min"), "nvme_storage_stack": ("0.2 s", "0.02 s"), "packing_line": ("4 h", "20 min"),
-             "home_projects": ("3 d", "6 h"), "home_projects_ci": ("3 d", "6 h")}
+             "home_projects": ("3 d", "6 h"), "home_projects_ci": ("3 d", "6 h"), "test_suite": ("5 min", 0)}
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[Path(p).stem for p in EXAMPLES])
@@ -35,3 +35,9 @@ def test_closed_loop_script_runs(tmp_path):
                          timeout=600, cwd=tmp_path)
     assert out.returncode == 0, out.stderr[-2000:]
     assert "predicted vs actual" in out.stdout
+
+
+def test_the_test_suite_example_reproduces_the_measured_serial_run():
+    """Three serial runs took 83.5 to 84.7 s of wall time; one worker in the model takes the same."""
+    r = Model.load(ROOT / "examples" / "test_suite.yaml").run(items=1, seed=1)
+    assert r.items["job"]["latency"]["mean"] == pytest.approx(84.0, abs=1.5)
