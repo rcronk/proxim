@@ -284,7 +284,16 @@ def propose_load_curve(runs: list[MeasurementRun], prefix: str, direction: str |
     device does at another. Across a sweep the mean time in the device is fitted as
     `base x (1 + slope x max(0, in flight - knee))`: `base` is the shallowest capture's service-time distribution,
     `in flight` each capture's mean number in the device. The spec's capacity is the deepest depth seen (the device
-    held that many at once), and its `load_factor` reads `state.busy`."""
+    held that many at once), and its `load_factor` reads `state.busy`.
+
+    blktrace runs are the device; fio runs given with them are not points on the curve (fio's latency includes time
+    above the device) but, matched by depth, give the time outside the device per pass as a line in the depth:
+    `report["outside"]`, for the Delay at a depth that was not measured. fio runs alone are fitted as they are."""
+    traces = [r for r in runs if r.source != "fio"]
+    fios = [r for r in runs if r.source == "fio"]
+    only_fio = not traces
+    if not only_fio:
+        runs = traces
     if direction is None:
         seen = Counter(c.split("/")[-1] for r in runs for c in r.components() if "queue_depth" in r.extras.get(c, {}) and "/" in c)
         direction = seen.most_common(1)[0][0] if seen else "read"
@@ -294,18 +303,23 @@ def propose_load_curve(runs: list[MeasurementRun], prefix: str, direction: str |
         if not comps:
             continue
         c, e = comps[0], r.extras[comps[0]]
+        if e.get("queue_depth") is None:
+            continue
         lo, hi = e.get("window") or (-math.inf, math.inf)
         d = [x["duration"] for x in r.records if x["component"] == c and x.get("duration") is not None
              and (x.get("end") is None or lo <= x["end"] <= hi)]
         if d:
-            points.append({"run": r, "component": c, "depth": int(e["queue_depth"]),
+            w = [x["wait"] for x in r.records if x["component"] == c and x.get("wait") is not None]
+            points.append({"run": r, "component": c, "depth": int(e["queue_depth"]), "wait": float(np.mean(w)) if w else 0.0,
                            "in_flight": float(e.get("mean_in_flight") or e["queue_depth"]), "durations": d,
                            "mean": float(np.mean(d))})
     depths = {p["depth"] for p in points}
     if len(depths) < 3:
         raise ValueError(f"a load curve needs captures of one device at at least three different queue depths; got "
                          f"{len(points)} run(s) with a {direction!r} component that records a queue depth, at depth(s) "
-                         f"{sorted(depths) or 'none'}. Import each capture (blktrace, or fio) and pass them all")
+                         f"{sorted(depths) or 'none'}. Import each blktrace capture and pass them all"
+                         + (f" ({len(fios)} fio run(s) given with them are used for the time outside the device, not "
+                            f"for the curve)" if fios and not only_fio else ""))
     points.sort(key=lambda p: (p["depth"], p["in_flight"]))
     base = points[0]
     x = np.array([p["in_flight"] for p in points])
@@ -337,9 +351,41 @@ def propose_load_curve(runs: list[MeasurementRun], prefix: str, direction: str |
                        f"worst fit at depth {worst['depth']}: {worst['relative_error']:+.1%}")
                       + ". The fit is to the captures themselves: hold a depth out and compare a model against it "
                         "before trusting the curve beyond them. Outside the deepest depth it is an extrapolation"}
+    report["base_requests"] = len(base["durations"])
+    report["measured"] = ("fio's completion latency, which includes time above the device" if only_fio else
+                          "time in the device (issue to completion) of the requests within each job's window")
+    if fios and not only_fio:
+        outside = []
+        for p in points:
+            for f in fios:
+                fc = [c for c in f.components() if c.endswith("/" + direction) and f.extras.get(c, {}).get("pass_time")
+                      and f.extras[c].get("configured_iodepth") == p["depth"]]
+                if fc:
+                    outside.append({"depth": p["depth"], "pass_time": f.extras[fc[0]]["pass_time"],
+                                    "outside_per_pass": f.extras[fc[0]]["pass_time"] - p["mean"] - p["wait"],
+                                    "fio_measurement_id": f.id})
+                    break
+        if len({o["depth"] for o in outside}) >= 2:
+            dx = np.array([o["depth"] for o in outside], dtype=float)
+            dy = np.array([o["outside_per_pass"] for o in outside])
+            c1, c0 = (float(v) for v in np.polyfit(dx, dy, 1))
+            for o in outside:
+                o["fitted"] = c0 + c1 * o["depth"]
+            report["outside"] = {"intercept": c0, "per_request": c1, "points": outside,
+                                 "note": f"time outside the device per pass of a closed loop (depth / IOPS from fio, less "
+                                         f"the trace's time in the device and queue wait) = {c0 * 1e6:.4g} us + "
+                                         f"{c1 * 1e6:.4g} us x depth: the Delay to put beside the device at a depth "
+                                         f"that was not measured"}
+        else:
+            report["outside_note"] = (f"{len(fios)} fio run(s) were given, and fewer than two match a capture's depth "
+                                      f"(by fio's iodepth) with one direction moving: no line for the time outside")
     ids = ", ".join(p["run"].id for p in points)
-    spec = Spec(name=f"{prefix}/{spec_slug(base['component'])}-under-load", type="Server",
-                description=f"Storage device from {len(points)} captures at queue depths {sorted(depths)} ({direction}s). "
+    named = {p["component"] for p in points}
+    stem = spec_slug(base["component"]) if len(named) == 1 else direction
+    spec = Spec(name=f"{prefix}/{stem}-under-load", type="Server",
+                description=("Storage job from fio alone: the times are fio's completion latency, which includes time "
+                             "above the device, so no separate Delay belongs beside this. " if only_fio else "")
+                            + f"Storage device from {len(points)} captures at queue depths {sorted(depths)} ({direction}s). "
                             f"capacity is the deepest depth captured, which the device held all at once; the service "
                             f"time is the depth-{base['depth']} distribution"
                             + ("" if flat else f", multiplied by 1 + {slope} x max(0, in flight - {knee}) as fitted across the depths"),

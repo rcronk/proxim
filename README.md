@@ -125,9 +125,16 @@ the device. The summary per depth is in
 the imported captures themselves: given one device at three or more queue depths it adds a
 `Server` spec, `<prefix>/<component>-under-load`, with the `load_factor` fitted across them
 and the fit's error at each depth. One capture alone shows only the depth its workload
-reached. Hold a depth out and compare a model against it before trusting the curve.
+reached. Hold a depth out and compare a model against it before trusting the curve. Import the
+captures with one `--device MAJ,MIN=NAME` so the specs carry the device's name, not a file's.
+Add the fio imports of the same jobs to `--sweep` and the answer also has the time outside the
+device as a line in the depth (`load_curve.outside`): the `Delay` for a depth that was not
+measured. A fio import records `pass_time` (depth / IOPS), to compare a closed loop's `cycle`
+against: `--map components.loop.cycle.mean=job/read:pass_time`. On the sweep above, fitted on
+depths 1, 4, 16 and 64, a loop built this way gave depths 8 and 32 within 7.2% on IOPS and
+8.2% on time in the device.
 
-A model with no Sink is a closed loop: a `Source` with a `count` releases a fixed population
+A model with no Sink is a closed loop: a `Source` with a `count` (and no `interarrival`) releases a fixed population
 that circulates through a `Merge`. Nothing completes, so item latency is empty and the report
 says so in a note; read the loop from the device's `throughput` and from the `Merge`'s `cycle`,
 the time one item takes to come round again.
@@ -277,6 +284,8 @@ Modules: `proxim.model`, `proxim.components.*`, `proxim.distributions`, `proxim.
 ## MCP server for agents
 
 ```bash
+# The same tools from Python, without a server: proxim.mcp_server.Session; each method is a tool,
+# help(Session.<name>) is its description (import_measurements, propose_specs, import_model, run, ...)
 uv run proxim-mcp            # stdio; or: uv run proxim mcp -- --max-duration 1e7
 ```
 

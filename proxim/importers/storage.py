@@ -83,6 +83,10 @@ def import_fio(src: Any, samples_per_job: int = 2000) -> MeasurementRun:
             run.set_extra(comp, iops=float(d.get("iops", 0.0)), bandwidth=float(d.get("bw_bytes", d.get("bw", 0) * 1024)),
                           queue_depth=qd, configured_iodepth=qd, block_size=bs, total_ios=int(d.get("total_ios", 0)),
                           latency_mean=float(clat.get("mean", 0.0)) * scale, rw=opts.get("rw"))
+        moving = [x for x in ("read", "write", "trim") if (job.get(x) or {}).get("iops")]
+        if len(moving) == 1 and int(opts.get("numjobs", 1) or 1) == 1:
+            # one pass of a closed loop of `iodepth` requests; a little over the latency, which stops at completion
+            run.set_extra(f"{name}/{moving[0]}", pass_time=qd / float(job[moving[0]]["iops"]))
         sync = job.get("sync") or {}
         if sync.get("total_ios"):          # fsync/fdatasync calls: often most of a syncing job's time
             lat = sync.get("lat_ns") or {}

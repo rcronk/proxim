@@ -30,7 +30,8 @@ class Source(Component):
     type_name = "Source"
     outputs = ["out"]
     params = {
-        "interarrival": Param("time", required=True, description="time between items"),
+        "interarrival": Param("time", required=True, description="time between items (may be left out with `count`: "
+                                                               "the whole population is then released at the start)"),
         "kind": Param(kind="string", default="item", description="item kind label"),
         "count": Param("count", description="stop after this many items"),
         "start": Param("time", default=0.0, description="time of first possible arrival"),
@@ -49,6 +50,9 @@ class Source(Component):
     def __init__(self, name, **values):
         if values.get("schedule") is not None and "interarrival" not in values:
             values["interarrival"] = 86400.0  # satisfies the required param; the schedule drives timing
+        if values.get("count") is not None and "interarrival" not in values and values.get("schedule") is None:
+            values["interarrival"] = 0.0      # a fixed population (a closed loop's stock): all of it at the start
+            values.setdefault("first_at_start", True)
         super().__init__(name, **values)
         self._attr_values = {k: resolve_attr(v) for k, v in (self.values.get("attrs") or {}).items()}
         prof = self.values.get("profile")

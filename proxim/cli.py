@@ -447,14 +447,23 @@ def cmd_import(a) -> int:
     return 0
 
 
+def _load_run(path) -> MeasurementRun:
+    try:
+        return MeasurementRun.load(path)
+    except FileNotFoundError:
+        raise ProximError(f"no such measurement run: {path} (a JSON file written by `proxim import ... --out`)") from None
+    except (json.JSONDecodeError, KeyError, TypeError) as e:
+        raise ProximError(f"{path} is not a measurement run written by `proxim import` ({type(e).__name__}: {e})") from None
+
+
 def cmd_propose(a) -> int:
-    run = MeasurementRun.load(a.run)
+    run = _load_run(a.run)
     specs, fits = propose_specs(run, a.prefix, a.author, tz_offset_hours=a.tz_offset, burst_window=a.burst_window)
     curve = None
     if a.sweep:
         from .importers import propose_load_curve
         try:
-            spec, curve = propose_load_curve([run] + [MeasurementRun.load(p) for p in a.sweep], a.prefix, author=a.author)
+            spec, curve = propose_load_curve([run] + [_load_run(p) for p in a.sweep], a.prefix, author=a.author)
         except ValueError as e:
             raise ProximError(str(e)) from None
         specs.append(spec)
@@ -506,7 +515,7 @@ def _parse_metric_map(items: list[str] | None) -> dict | None:
 def cmd_compare(a) -> int:
     from .validation import compare_to_measurements, metric_map_for
     m = _load_model(a)
-    run = MeasurementRun.load(a.run)
+    run = _load_run(a.run)
     r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level="off", log_max_rows=0)
     from .validation import no_match_message
     mm = _parse_metric_map(a.map) or metric_map_for(r, run)
@@ -584,7 +593,7 @@ def _parse_space(items: list[str]) -> dict:
 def cmd_calibrate(a) -> int:
     from .validation import calibrate
     m = _load_model(a)
-    run = MeasurementRun.load(a.run)
+    run = _load_run(a.run)
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     store = ResultsStore(a.store) if a.store else None
     try:
@@ -601,7 +610,7 @@ def _calibrate_cli(calibrate, m, run, cfg, store, a):
 
 
 def _calibrate_report(res, a) -> int:
-    m, run, store = _load_model(a), MeasurementRun.load(a.run), a.store
+    m, run, store = _load_model(a), _load_run(a.run), a.store
     if store is not None and res.get("calibration_id"):
         print(f"saved calibration {res['calibration_id']} to {a.store}", file=sys.stderr)
     if a.format == "json":
@@ -699,7 +708,7 @@ def _short_floats(obj):
     return obj
 
 
-_FACT_DIMS = {"bandwidth": "data_rate", "block_size": "data", "mean_request_bytes": "data", "latency_mean": "time",
+_FACT_DIMS = {"pass_time": "time", "bandwidth": "data_rate", "block_size": "data", "mean_request_bytes": "data", "latency_mean": "time",
               "span": "time"}
 
 
@@ -714,7 +723,7 @@ def _fact(v, key: str | None = None) -> str:
 
 
 def cmd_measurements(a) -> int:
-    run = MeasurementRun.load(a.run)
+    run = _load_run(a.run)
     summary = run.summary()
     if a.format == "json":
         _emit({"id": run.id, "source": run.source, "collected_at": run.collected_at, "records": len(run.records),
@@ -736,7 +745,7 @@ def cmd_measurements(a) -> int:
         print("\nRun metadata: " + ", ".join(f"{k} {_fact(v, k)}" for k, v in run.metadata.items() if v not in (None, {}, [])))
     if getattr(a, "fio", None):
         from .importers import time_outside_device
-        rows = time_outside_device(run, MeasurementRun.load(a.fio))
+        rows = time_outside_device(run, _load_run(a.fio))
         if not rows:
             raise ProximError(f"no read/write/discard component is in both {a.run} and {a.fio}; the first must be a "
                               f"blktrace import and --fio a fio import of the same job")
@@ -935,9 +944,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--burst-window", type=float, default=None,
                    help="seconds: arrivals this close together become one arrival with a `burst` of items")
     p.add_argument("--sweep", nargs="+", metavar="RUN", default=None,
-                   help="other captures of the same device at other queue depths (three depths or more in all): also "
-                        "proposes one Server, <prefix>/<component>-under-load, whose service time grows with the number "
-                        "in flight as fitted across them")
+                   help="other captures of the same device at other queue depths (three depths or more in all; give "
+                        "RUN before this option): also proposes one Server, <prefix>/<component>-under-load, whose "
+                        "service time grows with the number in flight as fitted across them. Give blktrace imports; "
+                        "add the fio imports of the same jobs and the answer also has the time outside the device "
+                        "as a line in the depth, for the Delay at a depth that was not measured")
     p.add_argument("--save", action="store_true", help="save specs into the user library (PROXIM_LIBRARY or ~/.proxim/library)")
     p.add_argument("--full", action="store_true", help="print empirical sample lists and fit alternatives in full")
     p.add_argument("--format", choices=["yaml", "json"], default="yaml")

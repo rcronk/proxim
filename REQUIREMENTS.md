@@ -772,6 +772,28 @@ on the model it says how many trials of which method ran and that few random tri
 good value. Not changed: a blktrace import without `--device` names components after the file,
 so `compare` against a model needs `--map`.
 
+### Changes from the cold-drive agent round on `propose --sweep` (2026-12-22)
+
+A fresh agent fitted depths 1, 4, 16 and 64 and predicted 8 and 32 through the CLI and through
+`Session` (IOPS -4.2% and -7.2%, time in the device +6.8% and +8.2%), then tried three mistakes.
+It raised 12 points. Fixed, each with a test unless marked:
+
+| Seen | Change |
+|---|---|
+| A fio import among the sweep runs was fitted as a point on the curve (fio's latency, not time in the device): knee 5.3 became 1.8, and the fit looked better | Trace runs are the curve. fio runs given with them are matched by depth and give the time outside the device per pass as a line in the depth (`load_curve.outside`; 21.6 us + 0.70 us x depth on the real sweep). fio runs alone are fitted as they are and the spec says its times include the path above the device. |
+| Nothing said what Delay to use at a depth that was not measured | The same line. |
+| `compare` had only fio's latency to hold a closed loop's cycle against (+8.4% where one pass is +4.3%) | A fio import records `pass_time` (iodepth / IOPS) for a job with one direction moving. |
+| The sweep's spec was named after the depth-1 file | When the captures' components differ in name the spec is `<prefix>/<direction>-under-load`; the README says to import a sweep with `--device`. |
+| Depth-1 mean 153.8 us in the proposal and 154.7 us in `measurements`, unexplained | `load_curve.measured` says the requests are those within each job's window, with `base_requests`. |
+| A missing sweep file was a raw `[Errno 2]` | "no such measurement run", for every command that loads one. |
+| A fixed population still needed an `interarrival`, which had to be guessed | `count` without `interarrival` releases the whole population at the start. |
+| The README did not mention `Session` | Two lines beside the MCP command (no test). |
+
+Not changed: `Session` refuses `process` for `processes` (the refusal names the right option, and
+unknown options being refused is an earlier decision); `--sweep` before the run swallows it
+(the help now says to give the run first); a spec's date is UTC; a closed loop at depth 32 takes
+about 5 s of wall time per simulated second.
+
 The last two points, closed after the sweep, each with a test: a `Merge` times an item that
 comes round again (`components.<merge>.cycle`, the time of one pass of a closed loop, named in
 the `closed_loop` note); and a shared resource no longer counts a request granted at once as

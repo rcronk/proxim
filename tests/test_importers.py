@@ -840,3 +840,54 @@ def test_imp_a_handful_of_samples_is_not_fitted_a_shape():
     specs, fits = propose_specs(run, prefix="lab")
     assert specs[0].params["service_time"] == {"dist": "empirical", "samples": [0.00029, 0.00129]}
     assert "too few to fit a shape" in fits[0]["note"]
+
+
+def _fio_at(depth, iops, lat_ns=160000, name="job"):
+    return import_fio({"jobs": [{"jobname": name, "job options": {"iodepth": str(depth), "rw": "randread"}, "read": {
+        "total_ios": 4000, "iops": iops, "clat_ns": {"mean": lat_ns, "min": lat_ns * 0.9, "max": lat_ns * 1.2,
+                                                     "percentile": {"50.000000": lat_ns}}}}]}).use_content_id()
+
+
+def test_imp_a_sweep_with_fio_runs_gives_the_delay_for_any_depth(tmp_path, capsys):
+    """Cold drive on --sweep: a fio import among the captures was fitted as if it were time in the device, and
+    nothing said what Delay to use at a depth that was not measured."""
+    from proxim.importers import propose_load_curve
+    from proxim.cli import main
+    truth = lambda busy: 100e-6 * (1 + 0.05 * max(0.0, busy - 4))
+    depths = (1, 4, 16, 32)
+    blk = [_depth_run(q, truth(0.9 * q), name=f"cap{q}/read") for q in depths]
+    fio = [_fio_at(q, q / (float(sum(b.durations(f"cap{q}/read")) / 600) + 1e-6 + 20e-6 + 0.5e-6 * q)) for q, b in zip(depths, blk)]
+    spec, report = propose_load_curve(blk + fio, prefix="lab")
+    assert report["slope"] == pytest.approx(0.05, rel=0.15)                # fio's latency is not a point on the curve
+    assert [p["depth"] for p in report["points"]] == [1, 4, 16, 32]
+    out = report["outside"]
+    assert out["intercept"] == pytest.approx(20e-6, rel=0.02) and out["per_request"] == pytest.approx(0.5e-6, rel=0.05)
+    assert "Delay" in out["note"] and len(out["points"]) == 4
+    assert spec.name == "lab/read-under-load"                              # the captures' names differ: none is used
+    # fio runs alone are fio's latency, and the proposal says so
+    only = [_fio_at(q, 1000.0 * q, lat_ns=1e9 * truth(q)) for q in depths]
+    spec2, rep2 = propose_load_curve(only, prefix="lab")
+    assert "fio's completion latency" in spec2.description and "outside" not in rep2
+    # a fio run records the time of one pass, to compare a closed loop's cycle against
+    assert fio[1].extras["job/read"]["pass_time"] == pytest.approx(4 / fio[1].extras["job/read"]["iops"])
+    # CLI: a missing file is an error in words
+    p = tmp_path / "b.json"; blk[0].save(p)
+    assert main(["propose", str(p), "--prefix", "x", "--sweep", str(tmp_path / "nope.json")]) == 2
+    assert "no such measurement run" in capsys.readouterr().err.lower()
+
+
+def test_cmp_a_fixed_population_needs_no_interarrival():
+    from proxim.model import Model
+    m = Model.from_yaml("""
+name: loop
+components:
+  - {name: requests, type: Source, params: {count: 4}}
+  - {name: loop, type: Merge, params: {inputs: [new, back]}}
+  - {name: disk, type: Server, params: {capacity: 4, service_time: 0.001}}
+connections:
+  - {from: requests, to: loop.new}
+  - {from: loop, to: disk}
+  - {from: disk, to: loop.back}
+""")
+    r = m.run(duration=1, warmup=0.1, seed=1)
+    assert r.components["disk"]["throughput"] == pytest.approx(4000, rel=0.01)
