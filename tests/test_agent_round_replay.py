@@ -199,3 +199,35 @@ connections: [{from: tests, to: workers}, {from: workers, to: done}]
         p.write_text(text.replace("{csv: data/t.csv, columns: {component: [file, test], duration: secs}, by: component}", bad))
         with pytest.raises(ModelError, match=word):
             Model.load(str(p))
+
+
+def test_priority_chooses_among_everything_that_arrived_at_the_same_instant():
+    """Second cold drive (a print shop's batch): with a priority queue, the job listed first was taken by the idle
+    printer before the rush jobs beside it had landed, so "rush first" depended on the order of the list."""
+    jobs = [{"work": 45, "kind": "normal", "priority": 1}, {"work": 30, "kind": "normal", "priority": 1},
+            {"work": 5, "kind": "rush", "priority": 0}, {"work": 2, "kind": "rush", "priority": 0},
+            {"work": 10, "kind": "rush", "priority": 0}, {"work": 7, "kind": "rush", "priority": 0}]
+
+    def shop(printers, discipline="priority"):
+        return Model.from_dict({"name": "shop", "components": [
+            {"name": "jobs", "type": "Source", "params": {"replay": jobs}},
+            {"name": "printers", "type": "Server", "params": {"capacity": printers}},
+            {"name": "out", "type": "Sink"}],
+            "connections": [{"from": "jobs", "to": "printers", "queue": {"discipline": discipline}},
+                            {"from": "printers", "to": "out"}]})
+
+    r = shop(1).run()
+    assert r.items["rush"]["latency"]["mean"] == pytest.approx((5 + 7 + 17 + 24) / 4)      # was 45 more
+    assert r.last_completion == pytest.approx(99)
+    r = shop(2).run()
+    assert sorted([r.items["rush"]["latency"]["min"], r.items["rush"]["latency"]["max"]]) == [pytest.approx(2), pytest.approx(12)]
+    assert r.items["rush"]["latency"]["mean"] == pytest.approx((5 + 2 + 12 + 12) / 4)
+    assert r.components["printers"]["wait"]["count"] == 6
+    # first come, first served is as it was
+    assert shop(1, "fifo").run().items["rush"]["latency"]["mean"] == pytest.approx((80 + 82 + 92 + 99) / 4)
+    # a later arrival to an idle printer is served at once
+    late = Model.from_dict({"name": "late", "components": [
+        {"name": "jobs", "type": "Source", "params": {"replay": [{"work": 1}, {"at": 10, "work": 1}]}},
+        {"name": "p", "type": "Server"}, {"name": "out", "type": "Sink"}],
+        "connections": [{"from": "jobs", "to": "p", "queue": {"discipline": "priority"}}, {"from": "p", "to": "out"}]})
+    assert late.run().last_completion == pytest.approx(11)

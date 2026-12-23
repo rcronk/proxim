@@ -266,6 +266,7 @@ class PortQueue:
         self._items: Any = deque() if spec.discipline == "fifo" else []
         self._getters: deque = deque()
         self._putters: deque = deque()
+        self._choosing = False
         self._rng = engine.rng(name + ".queue") if spec.discipline == "random" else None
         self.length = LevelMonitor(engine.now)
         self.wait = SampleMonitor()
@@ -301,13 +302,15 @@ class PortQueue:
     def put(self, item: Item):
         evt = self.engine.event()
         now = self.engine.now
-        if self._getters and not self._items:
+        if self._getters and not self._items and self.spec.discipline == "fifo":
             getter = self._getters.popleft()
             self.accepted += 1
             self.wait.add(0.0)
             getter.succeed(item)
             evt.succeed()
             return evt
+        if self._getters and self.spec.discipline != "fifo":
+            self._choose_later()
         if self.spec.capacity is not None and len(self._items) >= self.spec.capacity:
             if self.spec.on_full == "drop":
                 self.dropped += 1
@@ -321,8 +324,36 @@ class PortQueue:
         evt.succeed()
         return evt
 
+    def _choose_later(self) -> None:
+        # the discipline chooses among the items present: let every arrival of this instant land first (a batch
+        # released at once, a rush job beside a normal one), then choose
+        if not self._choosing:
+            self._choosing = True
+            pick = self.engine.event()
+            pick._ok = True
+            pick._value = None
+            pick.callbacks.append(self._choose)
+            self.engine._env.schedule(pick, 2, 0.0)          # after the instant's ordinary events
+
+    def _choose(self, _evt) -> None:
+        self._choosing = False
+        while self._getters and self._items:
+            entered, item = self._pop()
+            self.wait.add(self.engine.now - entered)
+            self._getters.popleft().succeed(item)
+            if self._putters:
+                pevt, pitem = self._putters.popleft()
+                self.accepted += 1
+                self._push(pitem)
+                pevt.succeed()
+
     def get(self):
         evt = self.engine.event()
+        if self.spec.discipline != "fifo":
+            self._getters.append(evt)
+            if self._items:
+                self._choose_later()
+            return evt
         if self._items:
             entered, item = self._pop()
             self.wait.add(self.engine.now - entered)
