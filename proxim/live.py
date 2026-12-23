@@ -140,12 +140,30 @@ class LiveServer:
     def __exit__(self, *exc) -> None:
         self.close()
 
+    def _now(self) -> float:
+        """Where the run is. A paced engine sleeps inside one step until the next event is due, and its own clock
+        stays at the last event until then: the position is worked out from the wall clock, as the engine does,
+        and held between the last event and the next (a run that cannot keep up is where its events are)."""
+        eng = self._engine
+        if eng is None:
+            return 0.0
+        now = eng.now
+        if not self.speed or self.state != "running":
+            return now
+        env = eng._env
+        try:
+            paced = env.env_start + (_time.monotonic() - env.real_start) / env.factor
+            nxt = env._queue[0][0] if env._queue else now
+        except (AttributeError, IndexError):
+            return now
+        return max(now, min(paced, nxt, self.duration if self.duration is not None else math.inf))
+
     def status(self) -> dict:
         eng = self._engine
         # completed: items that reached a Sink since the warmup (the report counts completions per item kind)
         d = {"state": self.state, "url": self.url if self._httpd else None, "speed": self.speed,
              "duration": self.duration, "items": self.items, "seed": self.seed, "viewers": len(self._clients),
-             "viewers_ever": self._viewers_ever, "time": eng.now if eng else 0.0,
+             "viewers_ever": self._viewers_ever, "time": self._now(),
              "events": eng.event_count if eng else 0, "completed": eng.completed_items if eng else 0,
              "in_flight": len(self._state)}
         if self.state == "waiting":
@@ -221,7 +239,7 @@ class LiveServer:
         last = None
         while not self._finished.is_set():
             eng = self._engine
-            ev = {"k": "time", "t": eng.now if eng else 0.0, "events": max(0, eng.event_count) if eng else 0,
+            ev = {"k": "time", "t": self._now(), "events": max(0, eng.event_count) if eng else 0,
                   "completed": eng.completed_items if eng else 0, "state": self.state}
             if ev != last:                       # the page runs its own clock between messages
                 self._broadcast(ev)

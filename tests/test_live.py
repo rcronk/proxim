@@ -383,3 +383,25 @@ def test_vis7_stop_button_does_not_stay_on_stopping(ci):
     """Seen in Chrome: after a stop the run was DONE and the button still read 'Stopping...'."""
     page = live_html(ci, None)
     assert "stopBtn.textContent = 'Stopped'" in page
+
+
+def test_vis7_the_clock_sent_to_viewers_moves_between_events():
+    """Measured in a real browser (headless Chrome, 2026-12-23): the page's clock ran up to 0.2 s behind and jumped
+    at each event, because the server sent the time of the last event while the engine slept towards the next. The
+    position now comes from the wall clock, as the engine's own pacing does."""
+    import time
+    m = Model.from_dict({"name": "sparse", "components": [
+        {"name": "a", "type": "Source", "params": {"interarrival": 1000.0}},
+        {"name": "z", "type": "Sink"}], "connections": [{"from": "a", "to": "z"}]})
+    with LiveServer(m, duration=4000, speed=1000, start="now") as srv:         # an event a second of real time
+        time.sleep(0.15)
+        seen = []
+        for _ in range(6):
+            seen.append((time.monotonic(), srv.status()["time"]))
+            time.sleep(0.12)
+        steps = [(t1 - t0, s1 - s0) for (t0, s0), (t1, s1) in zip(seen, seen[1:])]
+        assert all(ds > 0 for _, ds in steps)                                   # it was the same number for a second
+        assert all(ds == pytest.approx(dt * 1000, rel=0.5) for dt, ds in steps)
+        assert seen[-1][1] <= 4000
+        srv.stop()
+        assert srv.wait(5) is not None and srv.status()["time"] <= 4000

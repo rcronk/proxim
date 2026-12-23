@@ -1268,9 +1268,13 @@ function targets(){
     if (qText[node]) qText[node].textContent = (w || b) ? (w + ' · ' + b) : '';
     const r = nodeRect[node]; if (r){ const cap = nodes[node].cap || 1; const load = Math.min(1, b / cap);
       r.setAttribute('fill-opacity', (0.35 + 0.65 * load).toFixed(2)); } } }
+let drawnAt = null;
 function draw(jump){
+  // a token closes a quarter of the way to its place per 60th of a second, whatever the screen's refresh rate
+  const now = performance.now(), dt = drawnAt === null ? 16.7 : Math.min(100, Math.max(0, now - drawnAt)); drawnAt = now;
+  const k = 1 - Math.pow(0.75, dt / 16.7);
   for (const id in items){ const it = items[id]; if (it.tx === undefined) continue;
-    if (jump){ it.x = it.tx; it.y = it.ty; } else { it.x += (it.tx - it.x) * 0.25; it.y += (it.ty - it.y) * 0.25; }
+    if (jump){ it.x = it.tx; it.y = it.ty; } else { it.x += (it.tx - it.x) * k; it.y += (it.ty - it.y) * k; }
     it.el.setAttribute('transform', 'translate(' + it.x.toFixed(1) + ',' + it.y.toFixed(1) + ')'); } }
 function ensure(ev){ let it = items[ev.i]; if (!it){ const kind = ev.kind || kindOf[ev.i] || 'item'; kindOf[ev.i] = kind;
     it = {kind: kind, el: shape(kind), node: null, state: 'none'}; layer.appendChild(it.el); items[ev.i] = it; } return it; }

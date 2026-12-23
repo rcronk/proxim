@@ -393,7 +393,16 @@ Open now:
 - The live view's motion has been checked in screenshots only. The replay was watched by the
   user on a phone on 2026-12-22 (the CI pipeline over 8 h, sent as a file): it rendered, and
   tokens flowed between the nodes. Smoothness and speed were not remarked on. The live page
-  draws with the same code; what is unwatched there is the pacing against the wall clock.
+  draws with the same code. Its pacing was measured on 2026-12-23 in headless Chrome, with a
+  sampler added to the page through a proxy (no person watched): the CI pipeline at 10
+  simulated minutes a second and the packing line in real time. The page's clock ran at
+  0.9993 to 1.0005 of the intended rate, never backwards, at 60 frames a second with no gap
+  over 36 ms, with up to 23 tokens on screen. One flaw: the clock ran up to 0.2 s behind and
+  jumped at each event, because the server sent the time of the last event while the engine
+  slept towards the next. The server now sends the paced position (`LiveServer._now`, with a
+  test); measured again, the clock stays within 20 ms and its largest step is 1.04 of an
+  even one. Token motion closed a quarter of the distance per frame, so it was twice as fast
+  on a 120 Hz screen; it now goes by elapsed time. Still not seen by a person: the live page.
 
 Closed 2026-12-22 (decided without the user, who was away; confirmed by the user the same day
 with one change: also fit a slowdown that levels off):
