@@ -98,8 +98,8 @@ def no_match_message(r: Results, run: MeasurementRun) -> str:
     simulated = ", ".join(sorted(r.components)) or "none"
     kinds = ", ".join(sorted(r.items)) or "none"
     return (f"no simulated metric matched a measured component. Measured components: {measured}. "
-            f"Model components: {simulated}; item kinds: {kinds}. Name the mapping with metric_map "
-            f"(<metric path> -> (<measured component>, duration|wait, <stat>)).")
+            f"Model components: {simulated}; item kinds: {kinds}. Name the mapping: --map <metric path>=<measured component>:<duration|wait>:<stat> on the "
+            f"command line, metric_map {{<metric path>: [<measured component>, duration|wait, <stat>]}} elsewhere.")
 
 
 def coerce_metric_map(metric_map: dict | None) -> dict[str, tuple[str, str, str]] | None:
@@ -161,7 +161,8 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
             # a 2.5 us block-layer wait in front of a 150 us service is nothing, whatever its own mean is
             scale = max((abs(v) for v in (_measured_value(summary, comp, f, "mean")[0] for f in ("duration", "wait")
                                           if field in ("duration", "wait")) if v), default=None)
-            if (entry["relative_error"] is not None and scale and abs(measured) < NEGLIGIBLE * abs(scale)
+            if (entry["relative_error"] is not None and abs(entry["relative_error"]) >= 0.005 and scale
+                    and abs(measured) < NEGLIGIBLE * abs(scale)
                     and abs(predicted - measured) < NEGLIGIBLE * abs(scale)):
                 # both sides are next to nothing beside the component's own mean: 0 against 2 us is not "-100%"
                 entry["negligible"] = True
@@ -174,7 +175,10 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
         out[path] = entry
     if thin:
         # one line for all of them: a model of one job has one sample behind every metric
-        if r.stop_reason == "exhausted":
+        if r.stop_reason == "exhausted" and getattr(r, "random_streams", None) == 0:
+            advice = ("nothing in the model is drawn at random and it ran to the end of its work, so these are exact "
+                      "for the items it was given: more of them, not more runs, is what would add samples")
+        elif r.stop_reason == "exhausted":
             advice = ("the run ended because the model had nothing left to do, so a longer run adds none: run it "
                       "with other seeds to see how much the numbers move")
         else:

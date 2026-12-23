@@ -971,7 +971,7 @@ def test_imp_measured_items_become_a_replay_list(tmp_path, capsys):
     assert main(["measurements", str(p), "--replay", "component"]) == 0
     io = capsys.readouterr()
     replay = yaml.safe_load(io.out)["replay"]
-    assert [x["name"] for x in replay] == ["test_a", "test_b", "test_c"] and "3 items, one per component" in io.err
+    assert [x["name"] for x in replay] == ["test_a", "test_b", "test_c"] and "3 items, each with the mean" in io.err
     m = Model.from_dict({"name": "suite", "components": [
         {"name": "files", "type": "Source", "params": {"replay": replay}},
         {"name": "workers", "type": "Server", "params": {"capacity": 2}},

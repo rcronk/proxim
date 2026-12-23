@@ -121,7 +121,7 @@ def _watch(a) -> dict:
             where = f"{engine.completed_items} of {a.items} items"
         else:
             where = f"t = {format_quantity(engine.now, 'time')}"
-        left = (f"about {format_quantity(elapsed * (1 - done) / done, 'time')} more at this rate" if done
+        left = (f"about {format_quantity(float(f'{elapsed * (1 - done) / done:.2g}'), 'time')} more at this rate" if done
                 else "no way to tell yet how much more")
         end = (f"--max-wall stops it at {format_quantity(limit, 'time')}" if limit
                else "Ctrl-C stops it and keeps nothing; --max-wall TIME gives up then and keeps what ran")
@@ -147,6 +147,9 @@ def cmd_run(a) -> int:
     _stopped_early(a, r)
     if a.log:
         r.event_log.write(a.log)
+        if not r.event_log.rows():
+            print(f"note: {a.log} is empty: nothing is logged at level {a.log_level}; items are logged at "
+                  f"--log-level trace", file=sys.stderr)
     if a.save:
         Path(a.save).write_text(r.to_json(include_model=True), encoding="utf-8")
     if a.charts:
@@ -231,8 +234,12 @@ def cmd_diagram(a) -> int:
             r = m.run(duration=a.duration, warmup=a.warmup, seed=a.seed, items=a.items, log_level=level,
                       log_max_rows=None if animate else 0, **_watch(a))
             _stopped_early(a, r)
-            print(f"ran {m.name}: duration {a.duration or '-'}, warmup {a.warmup or 0}, seed {a.seed}, "
+            did = (f"{format_quantity(r.end_time, 'time')} of {a.duration or 'the run'} (stopped by --max-wall)"
+                   if r.stop_reason == "wall_time" else f"duration {a.duration or '-'}")
+            print(f"ran {m.name}: {did}, warmup {a.warmup or 0}, seed {a.seed}, "
                   f"{r.event_count} events", file=sys.stderr)
+        elif a.max_wall is not None:
+            print("note: --max-wall limits a run, and nothing is run without --duration or --items", file=sys.stderr)
     if animate:
         if r is None:
             raise ProximError("an animation needs a run: give --duration (or --items), or a results JSON saved with "
@@ -479,6 +486,8 @@ IMPORTERS = {"csv": import_csv, "github_actions": import_github_actions, "gitlab
 def cmd_import(a) -> int:
     if (a.device or a.process) and a.kind != "blktrace":
         raise ProximError("--device and --process belong to a blktrace import; they do not apply to " + a.kind)
+    if (a.column or a.where) and a.kind != "csv":
+        raise ProximError("--column and --where belong to a csv import; they do not apply to " + a.kind)
     if a.kind == "blktrace":
         bad = [d for d in a.device or [] if "=" not in d]
         if bad:
@@ -490,6 +499,24 @@ def cmd_import(a) -> int:
                 how = "its number" if name == num else "the name in the trace's summary, which is the trace file's"
                 print(f"note: device {num} is called {name!r} ({how}); --device {num}=NAME names its components, "
                       f"so they match a model's without --map", file=sys.stderr)
+    elif a.kind == "csv":
+        roles = ("component", "start", "end", "duration", "wait", "size", "kind")
+        cols, where = {}, {}
+        for c in a.column or []:
+            role, _, name = c.partition("=")
+            if role not in roles or not name:
+                raise ProximError(f"--column {c!r} must look like ROLE=COLUMN, ROLE one of {', '.join(roles)} "
+                                  f"(component may be several columns: component=file,test)")
+            cols[role + "_col"] = name
+        for w in a.where or []:
+            col, eq, val = w.partition("=")
+            if not eq:
+                raise ProximError(f"--where {w!r} must look like COLUMN=VALUE")
+            where[col] = val
+        run = import_csv(a.source, where=where or None, **cols)
+        if run.metadata.get("ignored_columns"):
+            print(f"note: columns not used: {', '.join(run.metadata['ignored_columns'])} (--column component=A,B makes "
+                  f"the component from several columns; --where COLUMN=VALUE keeps only those rows)", file=sys.stderr)
     else:
         run = IMPORTERS[a.kind](a.source)
     run.use_content_id()
@@ -599,7 +626,7 @@ def cmd_compare(a) -> int:
         p_, mv = row.get("predicted"), row.get("measured")
         rel = row.get("relative_error")
         dim = analysis.metric_dimension(path)
-        rows.append([path, _f(p_, dim), _f(mv, dim), ("negligible" if row.get("negligible") else f"{rel:+.1%}") if rel is not None else "-",
+        rows.append([path, _f(p_, dim), _f(mv, dim), ("negligible" if row.get("negligible") else f"{rel + 0.0 if abs(rel) >= 0.0005 else 0.0:+.1%}") if rel is not None else "-",
                      str(row.get("n_measured", "")),
                      str(row.get("n_simulated") if row.get("n_simulated") is not None else "-")])
     print(f"# Compare: {m.name} vs measurement {run.id}\n")
@@ -803,7 +830,8 @@ def cmd_measurements(a) -> int:
             print("replay:")
             for it in items:
                 print("  - " + yaml.safe_dump(_short_floats(it), default_flow_style=True, sort_keys=False, width=10_000).strip())
-        print(f"({len(items)} items, one per {a.replay}: put the list in a Source's params; a Server with no "
+        how = "each with the mean duration of its component's records" if a.replay == "component" else "one per record"
+        print(f"({len(items)} items, {how}: put the list in a Source's params; a Server with no "
               f"service_time then takes each item's work)", file=sys.stderr)
         return 0
     summary = run.summary()
@@ -1018,6 +1046,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default=None, help="save the measurement run JSON here")
     p.add_argument("--device", action="append", metavar="MAJ,MIN=NAME",
                    help="blktrace only: name a device of the trace (8,0=sda); repeatable")
+    p.add_argument("--column", action="append", metavar="ROLE=COLUMN",
+                   help="csv only: which column is the component, start, end, duration, wait, size or kind, when its name "
+                        "does not say; component=file,test joins several columns into the component's name; repeatable")
+    p.add_argument("--where", action="append", metavar="COLUMN=VALUE",
+                   help="csv only: keep only the rows with this value in this column (run=1); repeatable")
     p.add_argument("--process", action="append", metavar="NAME",
                    help="blktrace only: keep the requests queued by this process (shell-style pattern, e.g. fio or "
                         "'postgres*'); repeatable. Without it every process on the disk is in the numbers")
@@ -1147,7 +1180,7 @@ def _batch_watch():
         left = (now - state["batch_start"]) * -(-(total - done) // w) / -(-done // w)
         more = f", {state['runs']} runs in all" if state["batches"] > 1 else ""
         print(f"still running after {format_quantity(elapsed, 'time')}: {done} of {total} runs of this batch done{more}; "
-              f"about {format_quantity(left, 'time')} more for this batch at this rate. Ctrl-C stops it and keeps nothing",
+              f"about {format_quantity(float(f'{left:.2g}'), 'time')} more for this batch at this rate. Ctrl-C stops it and keeps nothing",
               file=sys.stderr, flush=True)
 
     return tell

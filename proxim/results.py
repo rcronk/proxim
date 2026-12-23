@@ -25,7 +25,8 @@ class Results:
     def __init__(self, *, model: str, model_dict: dict | None, duration: float | None, warmup: float, seed: int,
                  stop_reason: str, event_count: int, wall_seconds: float, end_time: float, measured_time: float,
                  components: dict[str, dict], resources: dict[str, dict], items: dict[str, dict],
-                 wip: dict[str, dict], throughput: float, event_log=None):
+                 wip: dict[str, dict], throughput: float, event_log=None,
+                 last_completion: float | None = None, random_streams: int | None = None):
         self.model = model
         self.model_dict = model_dict
         self.duration = duration
@@ -42,13 +43,16 @@ class Results:
         self.wip = wip
         self.throughput = throughput
         self.event_log = event_log
+        self.last_completion = last_completion      # when the last item completed: a batch's finishing time
+        self.random_streams = random_streams        # 0: nothing was drawn at random, every seed gives these numbers
 
     def to_dict(self, include_model: bool = False, compact: bool = False) -> dict[str, Any]:
         """Plain-dict form. compact=True drops bulky per-item data (series, kept items, job records)."""
         d = {
             "model": self.model, "duration": self.duration, "warmup": self.warmup, "seed": self.seed,
             "stop_reason": self.stop_reason, "event_count": self.event_count, "wall_seconds": self.wall_seconds,
-            "end_time": self.end_time, "measured_time": self.measured_time, "throughput": self.throughput,
+            "end_time": self.end_time, "measured_time": self.measured_time, "last_completion": self.last_completion,
+            "random_streams": self.random_streams, "throughput": self.throughput,
             "components": self.components, "resources": self.resources, "items": self.items, "wip": self.wip,
         }
         if include_model:
@@ -94,6 +98,9 @@ class Results:
 
         for key in ("throughput", "components", "resources", "items", "wip"):
             walk(getattr(self, key), key, 0)
+        out["end_time"] = float(self.end_time)
+        if self.last_completion is not None:
+            out["last_completion"] = float(self.last_completion)
         return out
 
     @classmethod
@@ -108,4 +115,5 @@ class Results:
                    wall_seconds=d.get("wall_seconds", 0.0), end_time=d.get("end_time", 0.0),
                    measured_time=d.get("measured_time", 0.0), components=d.get("components", {}),
                    resources=d.get("resources", {}), items=d.get("items", {}), wip=d.get("wip", {}),
-                   throughput=d.get("throughput", 0.0))
+                   throughput=d.get("throughput", 0.0), last_completion=d.get("last_completion"),
+                   random_streams=d.get("random_streams"))

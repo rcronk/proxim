@@ -896,6 +896,37 @@ comes round again (`components.<merge>.cycle`, the time of one pass of a closed 
 the `closed_loop` note); and a shared resource no longer counts a request granted at once as
 queued for an instant (`queue.max` was 1 beside a wait of 0).
 
+### Changes from the cold-drive agent round on replay, progress and `--max-wall` (2026-12-23)
+
+A fresh agent took the per-test timings to finishing times on 1, 4 and 8 workers through the
+CLI alone (80.8 s, 22.3 s, 12.6 s before startup; 12.6 + 6 s is the README's 18.6 s), tried
+hand-made replay lists, long runs and `compare`. 18 points; tests in
+`tests/test_agent_round_replay.py`.
+
+| Finding | Change |
+|---|---|
+| The WIP mean of a kind whose first item arrived late was averaged from that arrival (1 instead of 0.004) | The level is counted from the start of the statistics. A wrong number, in every report since the first version. |
+| After `--max-wall` stopped a `diagram` run, the next line said "ran ...: duration 10 min" and the picture carried no mark | The line says how far it got and why; the title of every export says "run stopped early at t = ... of ...". |
+| A finite replay model would not run without `--duration` or `--items`; the error spoke of `run()` and a predicate | A model whose Sources all have `count` or `replay`, with no loop, runs until its last item is done. The error for any other model names the three options. |
+| The finishing time had no name | `last_completion` in the results, the Run table, `metrics` and metric paths (a time); `end_time` is a metric path too. A run that outlasts its work says its rates are averaged over idle time. |
+| A batch got a stability error for keeping its workers busy | An info note for a fixed batch, as for a closed loop. |
+| `compare` told a model with nothing random in it to try other seeds | The results count the random streams drawn from; at none, the warning says the numbers are exact for the items given. |
+| Equal small values were "negligible", with a warning; `-0.0%` | Under 0.5% apart is an error of 0.0%, in the score. |
+| `import csv` dropped the `run` and `test` columns without a word, so `--replay` gave three batches named by file and `--replay component` a mean per file that looked like a batch | `--column ROLE=COLUMN` (component may join several), `--where COLUMN=VALUE`, a note of the columns not used, and `--replay component` says its work is a mean. |
+| A misspelled replay key (`At`, `wrok`, `prioirty`) became an item attribute | Refused with the field it resembles; `attrs:` holds real attributes of such names. |
+| A wall-time stop showed in the report only as `wall_time` in a table | A warning with the share of the planned run covered. |
+| A replay list longer than the run | A warning with the number of items that never arrived. |
+| `--log FILE` at the default level wrote an empty file | A note that items are logged at `--log-level trace`. |
+| `diagram --max-wall` without a run was accepted in silence | A note. |
+| Wording: a mapping for `replay`, "is not a dimensionless", "1 items", "about 1.138 h more", `metric_map` before `--map` | Each reworded; the estimate has two figures. |
+
+Not changed: `compare` cannot set a batch's finishing time against a measured total (there is
+no measured fact to map it to; the example compares by hand); `priority` into a FIFO queue
+gives no warning (the README now says what it needs); `count` with `replay` cuts the list
+short by design (documented); the trace log does not carry a replay item's `name`;
+`replay: {from: run.json}` and a ready-made model from `measurements --replay` (the list is
+pasted by hand).
+
 ### Depth sweep under blktrace (2026-12-22)
 
 Seven more captures of the same disk: fio random 4 KiB direct reads (libaio, two seconds each) at

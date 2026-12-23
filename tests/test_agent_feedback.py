@@ -213,7 +213,7 @@ def test_compare_warns_about_few_simulated_samples():
     # population) is not told to run longer
     job = Model.from_dict({"name": "job", "components": [
         {"name": "a", "type": "Source", "params": {"count": 1, "kind": "req"}},
-        {"name": "s", "type": "Server", "params": {"service_time": "1 s"}},
+        {"name": "s", "type": "Server", "params": {"service_time": {"dist": "exponential", "mean": 1.0}}},
         {"name": "t", "type": "Server", "params": {"service_time": "1 s"}},
         {"name": "z", "type": "Sink"}],
         "connections": [{"from": "a", "to": "s"}, {"from": "s", "to": "t"}, {"from": "t", "to": "z"}]})

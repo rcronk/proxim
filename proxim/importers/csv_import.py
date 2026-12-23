@@ -25,9 +25,14 @@ def _pick(headers: list[str], candidates: tuple[str, ...]) -> str | None:
     return None
 
 
-def import_csv(src: str | Path, component_col: str | None = None, start_col: str | None = None,
+def import_csv(src: str | Path, component_col: str | list[str] | None = None, start_col: str | None = None,
                end_col: str | None = None, duration_col: str | None = None, wait_col: str | None = None,
-               size_col: str | None = None, kind_col: str | None = None, default_component: str = "process") -> MeasurementRun:
+               size_col: str | None = None, kind_col: str | None = None, default_component: str = "process",
+               where: dict[str, str] | None = None) -> MeasurementRun:
+    """One row per observation. Columns are found by their usual names or named here. `component_col` may be
+    several columns ("file,test" or a list): the component is then their values joined by "::", so a suite's
+    tests are told apart and not pooled by file. `where` keeps only the rows whose columns have these values
+    ({"run": "1"}). Columns that play no part are listed in the run's metadata (`ignored_columns`)."""
     if isinstance(src, Path) or (isinstance(src, str) and "\n" not in src):
         p = Path(src)
         if not p.exists():
@@ -41,7 +46,17 @@ def import_csv(src: str | Path, component_col: str | None = None, start_col: str
     headers = reader.fieldnames or []
     if not headers:
         raise ImportError_("csv: no header row")
-    comp = component_col or _pick(headers, COMPONENT_COLS)
+    if isinstance(component_col, str) and "," in component_col:
+        component_col = [c.strip() for c in component_col.split(",") if c.strip()]
+    comps = list(component_col) if isinstance(component_col, (list, tuple)) else None
+    comp = (comps[0] if comps else component_col) or _pick(headers, COMPONENT_COLS)
+    where = {str(k): str(v) for k, v in (where or {}).items()}
+    named = {"component": comps or component_col, "start": start_col, "end": end_col, "duration": duration_col,
+             "wait": wait_col, "size": size_col, "kind": kind_col}
+    for role, col in list(named.items()) + [("where", c) for c in where]:
+        for c in (col if isinstance(col, (list, tuple)) else [col] if col else []):
+            if c not in headers:
+                raise ImportError_(f"csv: no column {c!r} (for {role}); the columns are {', '.join(headers)}")
     start = start_col or _pick(headers, START_COLS)
     end = end_col or _pick(headers, END_COLS)
     dur = duration_col or _pick(headers, DURATION_COLS)
@@ -52,9 +67,21 @@ def import_csv(src: str | Path, component_col: str | None = None, start_col: str
         raise ImportError_(f"csv: need a duration column or start and end columns; headers: {headers}")
     run = MeasurementRun(source="csv", metadata={"file": name, "columns": {"component": comp, "start": start, "end": end,
                                                                            "duration": dur, "wait": wait, "size": size}})
+    if comps:
+        run.metadata["columns"]["component"] = comps
+    used = set(comps or [comp]) | {start, end, dur, wait, size, kind} | set(where)
+    ignored = [h for h in headers if h not in used]
+    if ignored:
+        run.metadata["ignored_columns"] = ignored
+    if where:
+        run.metadata["where"] = where
     for i, row in enumerate(reader, start=2):
+        if any((row.get(c) or "").strip() != v for c, v in where.items()):
+            continue
         try:
             component = (row.get(comp) if comp else None) or default_component
+            if comps:
+                component = "::".join((row.get(c) or "").strip() for c in comps)
             s = parse_time(row.get(start)) if start else None
             e = parse_time(row.get(end)) if end else None
             d = parse_time(row.get(dur)) if dur else None
@@ -68,5 +95,5 @@ def import_csv(src: str | Path, component_col: str | None = None, start_col: str
         except (ValueError, ImportError_) as ex:
             raise ImportError_(f"csv: row {i}: {ex}") from None
     if not run.records:
-        raise ImportError_("csv: no data rows")
+        raise ImportError_("csv: no data rows" + (f" where {', '.join(f'{c}={v}' for c, v in where.items())}" if where else ""))
     return run

@@ -597,7 +597,7 @@ class Component:
 
     def start(self) -> None:
         if type(self).process is not Component.process:
-            self.engine.process(self.process())
+            self._process = self.engine.process(self.process())
 
     def process(self):  # pragma: no cover - default has no behavior
         yield from ()

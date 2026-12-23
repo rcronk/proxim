@@ -132,15 +132,28 @@ def _closed_loop(r) -> bool:
             and any((c.get("throughput") or 0) > 0 for c in r.components.values()))
 
 
+def _fixed_batch(r) -> bool:
+    """Every Source hands out a fixed number of items (`count` or `replay`) into a Sink: a batch, not a flow."""
+    params = _component_params(r)
+    sources = [n for n, c in r.components.items() if c.get("type") == "Source"]
+    return (bool(sources) and not _closed_loop(r) and r.stop_reason in ("exhausted", "items")
+            and all(params.get(n, {}).get("count") is not None or params.get(n, {}).get("replay") is not None for n in sources))
+
+
 def stability(results: Results | dict) -> list[dict[str, Any]]:
     """Flag saturated components and queues or WIP that grow without bound (ANA-6)."""
     r = _as_results(results)
     issues = []
     closed = _closed_loop(r)
+    batch = _fixed_batch(r)
     for name, c in r.components.items():
         util = c.get("utilization")
         if util is not None:
-            if util >= 0.98 and closed:
+            if util >= 0.98 and batch:
+                issues.append({"component": name, "kind": "saturated", "severity": "info",
+                               "message": f"utilization {util:.3f}: busy for as long as the batch lasted, as a batch "
+                                          f"released faster than it can be worked keeps it; it sets the finishing time"})
+            elif util >= 0.98 and closed:
                 # a fixed population at least as large as the capacity keeps it busy by design; the queue cannot grow
                 issues.append({"component": name, "kind": "saturated", "severity": "info",
                                "message": f"utilization {util:.3f}: always busy, as a closed loop's population keeps "
@@ -192,7 +205,8 @@ def metric_dimension(path: str) -> str | None:
         return "time"
     if len(parts) >= 3 and parts[-3] == "latency_by_kind" and last in _STAT_KEYS:
         return "time"
-    if last in ("mean_latency", "mean_wait", "mean_in", "mean_duration", "measured_time", "wall_seconds"):
+    if last in ("mean_latency", "mean_wait", "mean_in", "mean_duration", "measured_time", "wall_seconds", "end_time",
+                "last_completion"):
         return "time"
     if last == "throughput":
         return "rate"
@@ -220,7 +234,23 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
                                + (f": components.{busiest}.throughput is the rate of passes "
                                   f"({r.components[busiest].get('throughput') or 0:.4g} a second), and one pass takes the "
                                   f"population divided by that rate (wait + service at each stage)" if busiest else "")})
+    if r.stop_reason == "wall_time":
+        of = f" of {_f(r.duration, 'time')} ({r.end_time / r.duration:.2%} of the planned run)" if r.duration else ""
+        out.append({"kind": "stopped_early", "component": "", "severity": "warning",
+                    "message": f"stopped by the limit on real time at t = {_f(r.end_time, 'time')}{of}; "
+                               f"every number here covers that much and no more"})
+    last = getattr(r, "last_completion", None)
+    if r.stop_reason == "exhausted" and r.duration and last is not None and last < 0.98 * r.end_time:
+        out.append({"kind": "ran_out_of_work", "component": "", "severity": "info",
+                    "message": f"the model had nothing left to do after {_f(last, 'time')} (last_completion), and the run "
+                               f"went on to {_f(r.end_time, 'time')}: rates and utilizations are averaged over all of "
+                               f"it. Leave the duration out and a fixed batch stops when it is done"})
     for name, c in r.components.items():
+        if c.get("type") == "Source" and c.get("replay_items") and params.get(name, {}).get("count") is None \
+                and r.stop_reason not in ("exhausted",) and c.get("handed_out", 0) < c["replay_items"]:
+            out.append({"kind": "replay_cut_short", "component": name, "severity": "warning",
+                        "message": f"{name}: {c['replay_items'] - c['handed_out']} of its {c['replay_items']} replay items "
+                                   f"had not arrived when the run ended at {_f(r.end_time, 'time')}"})
         if c.get("type") == "ExternalCall" and (c.get("timed_by") or {}).get("wall", 0) and c.get("calls"):
             mean = (c.get("service") or {}).get("mean")
             if mean is not None and mean < 0.01:
@@ -246,7 +276,8 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
                         "message": f"no item of kind {kind!r} completed; its latency statistics are empty"})
         elif n < 30:
             out.append({"kind": "few_samples", "component": kind, "severity": "warning",
-                        "message": f"only {n} items of kind {kind!r} completed; percentiles are unreliable below 30"})
+                        "message": f"only {n} item{'' if n == 1 else 's'} of kind {kind!r} completed; percentiles are "
+                                   f"unreliable below 30"})
     return out
 
 
@@ -381,8 +412,9 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
         return json.dumps(d, indent=2, default=str)
     lines = [f"# {title or r.model}", ""]
     lines += ["## Run", "",
-              _table(["duration", "warm-up", "measured", "seed", "stopped", "events", "wall time"],
-                     [[_f(r.duration, "time"), _f(r.warmup, "time"), _f(r.measured_time, "time"), str(r.seed),
+              _table(["duration", "warm-up", "measured", "last completion", "seed", "stopped", "events", "wall time"],
+                     [[_f(r.duration, "time"), _f(r.warmup, "time"), _f(r.measured_time, "time"),
+                       _f(getattr(r, "last_completion", None), "time"), str(r.seed),
                        r.stop_reason, str(r.event_count), f"{r.wall_seconds:.2f} s"]]), ""]
     wn = warnings(r)
     if wn:

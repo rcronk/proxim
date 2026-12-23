@@ -66,11 +66,15 @@ class SimContext:
         self.wip: dict[str, LevelMonitor] = {}
         self.completed: dict[str, int] = {}
         self.latency: dict[str, SampleMonitor] = {}
+        self.since = engine.now          # where the statistics start: 0, then the end of the warm-up
+        self.last_completion: float | None = None
 
     def _wip(self, kind: str) -> LevelMonitor:
         m = self.wip.get(kind)
         if m is None:
-            m = self.wip[kind] = LevelMonitor(self.engine.now)
+            # from the start of the statistics, not from the kind's first item: a kind that turns up late was
+            # at zero until then
+            m = self.wip[kind] = LevelMonitor(self.since)
         return m
 
     def new_item(self, kind: str = "item", created: float | None = None, **fields) -> Item:
@@ -93,6 +97,7 @@ class SimContext:
         self._wip(item.kind).decrement(self.engine.now)
         self.completed[item.kind] = self.completed.get(item.kind, 0) + 1
         self.latency.setdefault(item.kind, SampleMonitor()).add(self.engine.now - item.created)
+        self.last_completion = self.engine.now
         if count:
             self.engine.item_completed()
 
@@ -106,6 +111,8 @@ class SimContext:
         """The parked parent continues."""
 
     def reset(self, now: float) -> None:
+        self.since = now
+        self.last_completion = None
         for m in self.wip.values():
             m.reset(now)
         self.completed = {}
@@ -302,6 +309,30 @@ class Model:
             seen.setdefault((d, dp), q)
         return problems
 
+    def is_finite(self) -> bool:
+        """Every Source hands out a fixed number of items and nothing circulates: the run ends by itself."""
+        try:
+            flat, conns = self._flatten(self.components)
+        except ModelError:
+            return False
+        sources = [c for c in flat.values() if c.type_name == "Source"]
+        if not sources or any(c.values.get("count") is None and c.values.get("replay") is None for c in sources):
+            return False
+        nxt: dict[str, set[str]] = {}
+        for s, _, d, _, _ in conns:
+            nxt.setdefault(s, set()).add(d)
+        state: dict[str, int] = {}
+
+        def loops(n: str) -> bool:
+            state[n] = 1
+            for m in nxt.get(n, ()):
+                if state.get(m) == 1 or (m not in state and loops(m)):
+                    return True
+            state[n] = 2
+            return False
+
+        return not any(n not in state and loops(n) for n in list(nxt))
+
     # -- running ------------------------------------------------------------
     def run(self, duration: Any = None, seed: int = 0, warmup: Any = 0.0, items: int | None = None,
             wall_time: float | None = None, predicate=None, log_level: str = "info",
@@ -320,8 +351,11 @@ class Model:
             warm = to_base(warmup, "time") if warmup else 0.0
         except UnitError as e:
             raise ModelError(str(e)) from None
-        if dur is None and items is None and wall_time is None and predicate is None:
-            raise ModelError("run() needs a duration, an item count, a wall-time limit or a predicate")
+        to_the_end = dur is None and items is None and wall_time is None and predicate is None
+        if to_the_end and not self.is_finite():
+            raise ModelError("this model never runs out of work, so the run needs an end: a duration (--duration), a "
+                             "number of completed items (--items) or a limit on real time (--max-wall). Only a model "
+                             "whose every Source has a `count` or a `replay` list, and no loop, runs to its end unasked")
         if dur is not None and warm >= dur:
             raise ModelError("warmup must be shorter than duration")
         t0 = _time.perf_counter()
@@ -363,11 +397,20 @@ class Model:
             ctx.reset(now)
 
         engine.on_warmup_end(_reset)
+        if to_the_end:
+            # a fixed batch: over when every Source has handed out its last item and none is left in the model
+            # (a timer that keeps ticking, a Poller's say, would otherwise keep the run alive for ever)
+            sources = [c for c in flat.values() if c.type_name == "Source"]
+
+            def predicate(_engine):
+                return all(s._process.triggered for s in sources) and not any(m.current for m in ctx.wip.values())
         try:
             engine.run(until=dur, items=items, wall_time=wall_time, predicate=predicate, progress=progress)
         finally:
             for comp in flat.values():
                 comp.finish()
+        if to_the_end and engine.stop_reason.value == "predicate":
+            engine.stop_reason = type(engine.stop_reason)("exhausted")
         wall = _time.perf_counter() - t0
         return self._collect(engine, ctx, flat, dur, warm, seed, wall)
 
@@ -395,7 +438,8 @@ class Model:
                        stop_reason=engine.stop_reason.value, event_count=engine.event_count, wall_seconds=wall,
                        end_time=now, measured_time=measured, components=components, resources=resources,
                        items=items, wip=wip, throughput=(total / measured) if measured > 0 else 0.0,
-                       event_log=engine.event_log)
+                       event_log=engine.event_log, last_completion=ctx.last_completion,
+                       random_streams=engine.streams.drawn())
 
     # -- serialization (CMP-8) -----------------------------------------------
     def to_dict(self) -> dict[str, Any]:

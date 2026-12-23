@@ -164,7 +164,12 @@ def build_graph(model: Model, results: Results | dict | None = None, title: str 
         for k in r.items:
             if k not in kinds:
                 kinds.append(k)
-    g = Graph(nodes, edges, kinds, [], title or model.name, measured=r is not None)
+    shown = title or model.name
+    if r is not None and getattr(r, "stop_reason", "") == "wall_time":
+        # a run cut short by a limit on real time: the picture must say so, whoever sees only the file
+        of = f" of {format_quantity(r.duration, 'time')}" if r.duration else ""
+        shown += f" (run stopped early at t = {format_quantity(r.end_time, 'time')}{of})"
+    g = Graph(nodes, edges, kinds, [], shown, measured=r is not None)
     for n in nodes.values():
         if n.group:
             g.groups.setdefault(n.group, []).append(n.name)

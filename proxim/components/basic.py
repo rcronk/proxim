@@ -83,7 +83,10 @@ class Source(Component):
     @classmethod
     def _read_replay(cls, name, replay) -> list[dict]:
         from ..units import UnitError, to_base
-        if not isinstance(replay, (list, tuple)) or not replay:
+        if not isinstance(replay, (list, tuple)):
+            raise ModelError(f"{name}: replay must be a list of items, [{{work: '10 s'}}, {{at: '1 min', work: '2 s'}}], "
+                             f"not {type(replay).__name__}")
+        if not replay:
             raise ModelError(f"{name}: replay must list at least one item")
         out, last = [], 0.0
         for i, row in enumerate(replay, 1):
@@ -99,10 +102,18 @@ class Source(Component):
                     try:
                         item[k] = float(to_base(v, cls._REPLAY_FIELDS[k]))
                     except (UnitError, TypeError, ValueError) as e:
-                        raise ModelError(f"{name}: replay item {i}: {k} {v!r} is not a {cls._REPLAY_FIELDS[k]} ({e})") from None
+                        what = {"dimensionless": "number", "data": "size"}.get(cls._REPLAY_FIELDS[k], cls._REPLAY_FIELDS[k])
+                        raise ModelError(f"{name}: replay item {i}: {k} {v!r} is not a {what} ({e})") from None
                     if k != "priority" and item[k] < 0:
                         raise ModelError(f"{name}: replay item {i}: negative {k} {v!r}")
                 else:
+                    # anything else is an item attribute, but not a slip of the pen for one of the fields
+                    import difflib
+                    near = [f for f in (*cls._REPLAY_FIELDS, "kind", "attrs")
+                            if str(k).lower() == f or difflib.SequenceMatcher(None, str(k).lower(), f).ratio() >= 0.75]
+                    if near:
+                        raise ModelError(f"{name}: replay item {i}: {k!r} is not a field; did you mean {near[0]!r}? "
+                                         f"(an item attribute of that name goes under attrs: {{{k}: ...}})")
                     item["attrs"][str(k)] = v
             at = item.setdefault("at", last)
             if at < last:
@@ -113,6 +124,7 @@ class Source(Component):
         return out
 
     def _replayed(self):
+        self._handed_out = 0
         start = self.param("start") or 0.0
         limit = self.param("count")
         for row in self._replay:
@@ -130,6 +142,7 @@ class Source(Component):
             self.log("create", item, item_kind=item.kind)
             self.arrivals += 1
             self.generated += 1
+            self._handed_out += 1
             item.enter(self.full_name, self.now)
             yield self.send("out", item)
 
@@ -210,7 +223,11 @@ class Source(Component):
             day += 1
 
     def extra_stats(self, now):
-        return {"generated": self.generated, "arrivals": self.arrivals}
+        d = {"generated": self.generated, "arrivals": self.arrivals}
+        if self.values.get("replay") is not None:
+            d["replay_items"] = len(self._replay)
+            d["handed_out"] = self._handed_out          # since the start, whatever the warm-up reset
+        return d
 
 
 @registry.register

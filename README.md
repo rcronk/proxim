@@ -122,6 +122,18 @@ its own work (and size, priority, kind, attributes), at its own time when it giv
 `Server` with no `service_time` takes each item's work. `proxim measurements RUN.json
 --replay` prints a measurement run as such a list (one item per record, or `--replay
 component` for one per component at its mean), and `replay_items` does the same in Python.
+A model whose every Source is a `replay` list or has a `count`, with no loop, needs no
+`--duration`: it runs until the batch is done, and the finishing time is `last_completion`
+(in the report's Run table and in `proxim metrics`). `count` cuts a replay list short. A
+replayed `priority` (lower goes first) only orders the queue on a connection with `queue:
+{discipline: priority}`. A key that is nearly `at`, `work`, `size`, `priority` or `kind` is
+refused as a slip; real attributes of such a name go under `attrs:`.
+
+For that suite the CSV has a row per test and run (`run,component,test,duration`), so the
+import names the columns: `proxim import csv examples/data/test_suite_tests.csv --column
+component=component,test --out tests.json` makes each test its own component
+(`test_live::test_x`), `--where run=1` would keep one run, and the import says which columns
+it did not use.
 
 A saturated system, where queueing rather than timers sets the latency:
 [examples/disk_queue_depth.py](examples/disk_queue_depth.py) models this machine's disk
