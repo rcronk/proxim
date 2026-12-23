@@ -403,6 +403,9 @@ Open now:
   test); measured again, the clock stays within 20 ms and its largest step is 1.04 of an
   even one. Token motion closed a quarter of the distance per frame, so it was twice as fast
   on a 120 Hz screen; it now goes by elapsed time. Still not seen by a person: the live page.
+  The replay page was measured the same way (CI pipeline over 8 h, 6785 events, the whole span
+  in 13 s and in 3 s): 60 frames a second, no gap over 19 ms, the clock within 0.5% of the
+  speed the slider shows. Nothing to change there.
 
 Closed 2026-12-22 (decided without the user, who was away; confirmed by the user the same day
 with one change: also fit a slowdown that levels off):
