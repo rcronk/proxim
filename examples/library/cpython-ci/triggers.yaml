@@ -1,0 +1,12 @@
+name: cpython-ci/triggers
+type: Source
+description: Arrival process 'triggers' measured from github_actions
+params:
+  interarrival: {dist: weibull, shape: 0.6381803471125196, scale: 346.00980348220924}
+  profile: [0.6421, 0.4013, 0.6421, 1.0435, 0.5619, 0.1605, 0.8027, 0.7224, 0.4816,
+    1.4448, 2.8896, 2.6488, 1.6856, 1.6054, 1.5251, 0.5619, 2.0067, 1.5251, 0.3211,
+    0.8829, 0.8829, 0.3211, 0.2408, 0.0]
+tags: [github_actions, measured, arrivals]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: fit weibull to 299 arrival gaps; hourly profile from 300 instants (tz offset
+    +0 h)}

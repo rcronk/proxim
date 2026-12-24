@@ -1,0 +1,10 @@
+name: cpython-ci/windows/build-and-test-arm64-tail-call
+type: Step
+description: Step 'Windows / Build and test (arm64, tail-call)' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 782.3022353579784, std: 28.11753026805418}
+  failure: 0.0173
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 173 samples (ks=0.09172635901303938, p=0.10217087094362032);
+    failed 1.7% of recorded runs'}

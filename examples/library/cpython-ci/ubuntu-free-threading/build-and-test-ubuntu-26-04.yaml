@@ -1,0 +1,11 @@
+name: cpython-ci/ubuntu-free-threading/build-and-test-ubuntu-26-04
+type: Step
+description: Step 'Ubuntu (free-threading) / build and test (ubuntu-26.04)' measured
+  from github_actions
+params:
+  duration: {dist: lognormal, mean: 939.4235074708216, std: 203.07889514130645}
+  failure: 0.0092
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 218 samples (ks=0.09000048656123372, p=0.05494644092522982);
+    failed 0.9% of recorded runs'}

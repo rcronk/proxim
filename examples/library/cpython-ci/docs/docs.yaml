@@ -1,0 +1,10 @@
+name: cpython-ci/docs/docs
+type: Step
+description: Step 'Docs / Docs' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 28.75596062169036, scale: 4.434272476006292}
+  failure: 0.0647
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit gamma to 170 samples (ks=0.09675429307447792, p=0.07754483895660358);
+    failed 6.5% of recorded runs'}

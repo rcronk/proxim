@@ -170,7 +170,10 @@ class Pipeline(Component):
             step.exit(now)
             self.ctx.item_absorbed(step)
             if st.failed:
-                continue  # a sibling step already failed this job; drain the stragglers
+                # a sibling step already failed this job: the stragglers are drained, and the last one home lets it go
+                if not self._in_flight(st):
+                    yield from self._finish(st)
+                continue
             p_fail = self._failure[name]
             if p_fail > 0 and self.rng.random() < p_fail:
                 st.failed = name

@@ -171,10 +171,21 @@ def arrival_clusters(run: MeasurementRun, comp: str, window: float) -> tuple[lis
     return gaps, sizes
 
 
+def _is_job(run: MeasurementRun, comp: str) -> bool:
+    """Not a step of a job. A CI importer says which records are steps; a job of a reusable workflow is named
+    'Caller / job' by GitHub and is a job all the same. Elsewhere a slash still marks a part of something."""
+    if run.source in ("github_actions", "gitlab_ci"):
+        return _kinds(run, comp) != {"step"}
+    return "/" not in comp
+
+
 def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, min_samples: int = 1,
-                  tz_offset_hours: float = 0.0, burst_window: float | None = None) -> tuple[list[Spec], list[dict]]:
+                  tz_offset_hours: float = 0.0, burst_window: float | None = None,
+                  jobs_as_steps: bool = False) -> tuple[list[Spec], list[dict]]:
     """Fit a spec per measured component. `burst_window` (seconds) folds arrivals that land within
-    that window of each other into one arrival with a `burst` of several items."""
+    that window of each other into one arrival with a `burst` of several items. `jobs_as_steps` makes a
+    CI job a Step, not a Server: for a Pipeline whose steps are the jobs of a workflow run (the wait for a
+    runner is still proposed as a Delay beside it)."""
     specs: list[Spec] = []
     fits: list[dict] = []
     summary = run.summary()
@@ -208,7 +219,7 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
                               provenance=prov.model_copy(update={"notes": note})))
             continue
         waits = [w for w in run.waits(comp) if w is not None]
-        if waits and len(waits) >= max(1, min_samples) and ("/" not in comp or run.source == "blktrace"):
+        if waits and len(waits) >= max(1, min_samples) and (_is_job(run, comp) or run.source == "blktrace"):
             wd, wreport = fit_samples(waits)
             wreport["component"] = comp + " (wait)"
             fits.append(wreport)
@@ -240,7 +251,8 @@ def propose_specs(run: MeasurementRun, prefix: str, author: str | None = None, m
         if report.get("note"):
             notes += "; " + report["note"]
         prov = prov.model_copy(update={"notes": notes})
-        is_step = ("/" in comp and run.source in ("github_actions", "gitlab_ci")) or _kinds(run, comp) == {"step"}
+        is_step = _kinds(run, comp) == {"step"} or (
+            jobs_as_steps and run.source in ("github_actions", "gitlab_ci") and _kinds(run, comp) == {"job"})
         fail_rate = _failure_rate(run, comp)
         if is_step:
             params = {"duration": dist_spec}

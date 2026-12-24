@@ -1,0 +1,10 @@
+name: cpython-ci/macos/build-and-test-macos-26-intel
+type: Step
+description: Step 'macOS / build and test (macos-26-intel)' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 1677.936785348548, std: 311.0712715378255}
+  failure: 0.0319
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 251 samples (ks=0.06612614013110196, p=0.21279463949393118);
+    failed 3.2% of recorded runs'}

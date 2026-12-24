@@ -113,3 +113,24 @@ def test_step_items_name_their_pipeline_so_shared_pools_can_route_back():
     assert r.components["z1"]["completed"] == 4 and r.components["z2"]["completed"] == 4
     assert r.components["z1"]["latency"]["mean"] == pytest.approx(1.0)
     assert r.components["z2"]["latency"]["mean"] == pytest.approx(2.0)
+
+
+def test_cmp6_a_job_whose_step_failed_beside_running_siblings_leaves_when_they_are_home():
+    # found on a public project's workflow (2026-12-24): 46 parallel jobs, one fails, and the run never left the
+    # pipeline because nothing looked again once the stragglers came back
+    from proxim.model import Model
+    m = Model.from_dict({"components": [
+        {"name": "src", "type": "Source", "params": {"interarrival": 100, "kind": "run", "count": 200}},
+        {"name": "p", "type": "Pipeline", "params": {"steps": [
+            {"name": "a", "duration": 1}, {"name": "b", "duration": 10, "deps": ["a"], "failure": 0.3},
+            {"name": "c", "duration": 20, "deps": ["a"]}, {"name": "d", "duration": 1, "deps": ["b", "c"]}]}},
+        {"name": "pool", "type": "Server", "params": {"capacity": 10}},
+        {"name": "green", "type": "Sink"}, {"name": "red", "type": "Sink"}],
+        "connections": [{"from": "src", "to": "p.in"}, {"from": "p.steps", "to": "pool"}, {"from": "pool", "to": "p.done"},
+                        {"from": "p.out", "to": "green"}, {"from": "p.failed", "to": "red"}]})
+    r = m.run(duration=30_000, seed=1)       # steps go out and come back, so the model is a loop and needs an end
+    green, red = r.components["green"]["in_count"], r.components["red"]["in_count"]
+    assert green + red == 200 and 40 < red < 80
+    # a failed run leaves when its last sibling is home: b fails at 11 s, c comes home at 21 s
+    assert r.components["red"]["latency"]["max"] == 21
+    assert r.wip["run"]["current"] == 0

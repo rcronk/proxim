@@ -980,3 +980,17 @@ def test_imp_measured_items_become_a_replay_list(tmp_path, capsys):
     assert m.run(items=3).end_time == pytest.approx(4.1)          # test_a on one worker; b then c (3.2) on the other
     assert main(["measurements", str(p), "--replay", "--format", "json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["replay"]) == 9
+
+
+def test_imp1_a_job_carried_over_a_rerun_has_no_wait():
+    # found on a public project's history (2026-12-24): after a re-run the API gives a job that was not run again
+    # the re-run's created_at and its own earlier start, a "wait" of minus fourteen hours
+    jobs = {"jobs": [
+        {"id": 1, "run_id": 7, "name": "build", "status": "completed", "conclusion": "success",
+         "created_at": "2026-12-24T02:50:30Z", "started_at": "2026-12-23T12:24:55Z", "completed_at": "2026-12-23T12:28:36Z"},
+        {"id": 2, "run_id": 7, "name": "build", "status": "completed", "conclusion": "success",
+         "created_at": "2026-12-24T02:50:30Z", "started_at": "2026-12-24T02:50:40Z", "completed_at": "2026-12-24T02:54:40Z"}]}
+    run = import_github_actions(jobs)
+    assert run.durations("build") == pytest.approx([221.0, 240.0])
+    assert run.waits("build") == pytest.approx([10.0])
+    assert run.metadata["waits_unknown"] == 1

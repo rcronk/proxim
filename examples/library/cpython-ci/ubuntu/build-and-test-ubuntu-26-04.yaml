@@ -1,0 +1,10 @@
+name: cpython-ci/ubuntu/build-and-test-ubuntu-26-04
+type: Step
+description: Step 'Ubuntu / build and test (ubuntu-26.04)' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 693.6295209554298, std: 116.35596073265395}
+  failure: 0.0091
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 220 samples (ks=0.09643653956357823, p=0.031190515523931484);
+    failed 0.9% of recorded runs'}

@@ -1,0 +1,10 @@
+name: cpython-ci/ios
+type: Step
+description: Step 'iOS' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 105.57794609577418, scale: 13.024630392437949}
+  failure: 0.0078
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit gamma to 255 samples (ks=0.07665989963445075, p=0.09474414173901369);
+    failed 0.8% of recorded runs'}

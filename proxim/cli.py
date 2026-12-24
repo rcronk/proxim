@@ -576,7 +576,8 @@ def cmd_propose(a) -> int:
         print(f"note: the per-component specs come from the first run, {a.run}; the others only shape the load curve",
               file=sys.stderr)
     run = _load_run(a.run)
-    specs, fits = propose_specs(run, a.prefix, a.author, tz_offset_hours=a.tz_offset, burst_window=a.burst_window)
+    specs, fits = propose_specs(run, a.prefix, a.author, tz_offset_hours=a.tz_offset, burst_window=a.burst_window,
+                                jobs_as_steps=a.jobs_as_steps)
     curve = None
     if a.sweep:
         from .importers import propose_load_curve
@@ -1095,6 +1096,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prefix", required=True)
     p.add_argument("--author", default=None)
     p.add_argument("--tz-offset", type=float, default=0.0, help="hours to add to UTC for the hourly arrival profile")
+    p.add_argument("--jobs-as-steps", action="store_true",
+                   help="CI imports: propose each job as a Step, for a Pipeline whose steps are the jobs of a workflow run")
     p.add_argument("--burst-window", type=float, default=None,
                    help="seconds: arrivals this close together become one arrival with a `burst` of items")
     p.add_argument("--sweep", nargs="+", metavar="RUN", default=None,

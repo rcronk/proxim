@@ -1,0 +1,10 @@
+name: cpython-ci/hypothesis-tests-on-ubuntu
+type: Step
+description: Step 'Hypothesis tests on Ubuntu' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 536.0786569275798, std: 108.94436222811478}
+  failure: 0.0077
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 260 samples (ks=0.062082750841583545, p=0.25804525769090625);
+    failed 0.8% of recorded runs'}

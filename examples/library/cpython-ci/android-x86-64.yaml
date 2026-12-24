@@ -1,0 +1,10 @@
+name: cpython-ci/android-x86-64
+type: Step
+description: Step 'Android (x86_64)' measured from github_actions
+params:
+  duration: {dist: weibull, shape: 11.602441964770883, scale: 1320.073180462075}
+  failure: 0.0039
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit weibull to 257 samples (ks=0.06226520146423872, p=0.26097214646722766);
+    failed 0.4% of recorded runs'}

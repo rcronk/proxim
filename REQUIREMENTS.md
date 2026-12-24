@@ -1005,6 +1005,35 @@ against three at 110.9, within 5%). Decisions made without the user:
 Not built: prices carried by library specs (a hosted runner's price per minute), a cost per
 dropped or failed item, overtime rates by shift, costs that depend on an item's attributes.
 
+### A public project's CI: CPython (2026-12-24, fourth of the four directions)
+
+The user asked whether complex public GitHub Actions projects could be analysed. They can: the
+runs and jobs of any public repository are readable through `gh api` (GET only; 5,000 requests
+an hour with the user's own login). Ten projects were surveyed (uv, PyTorch, Airflow, Home
+Assistant, CPython, Next.js, Rust, Node, pandas, Grafana); CPython's "Tests" workflow was taken
+first: 53 jobs a run, 676 runner-minutes, 34 minutes to green. pandas "Unit Tests" (36 jobs, 741
+runner-minutes) and uv "CI" (64 jobs over three runner providers) are the next candidates.
+
+`examples/cpython_ci.yaml`, `examples/library/cpython-ci/` (specs proposed from 300 runs and
+12,056 jobs), `examples/cpython_ci_fetch.py`, and a test that holds the model to the measured
+numbers. The raw history is not in the repository. Results and the comparison with the
+measurements are in the README. Found and fixed on the way, each with a test:
+
+| Found | Change |
+|---|---|
+| A Pipeline run whose step failed while sibling steps were in flight never left: the stragglers were drained and nothing looked again. A third of the runs stayed in the pipeline for ever (WIP 293 where 5 is right). In the code since failures were added; the earlier CI model's steps were in sequence | The last straggler home lets the run go. |
+| A job kept from an earlier attempt of a re-run has the re-run's `created_at` and its own earlier start: 96 "waits" of minus one to minus fourteen hours | Such a job has no wait; `waits_unknown` counts them. |
+| A job of a reusable workflow is named "Caller / job"; `propose` took the slash for a job's step and made no wait spec | Jobs and steps are told apart by the importer's own record kind. |
+| No way to get a Pipeline whose steps are a run's jobs from `propose` | `--jobs-as-steps`. |
+
+Decisions made without the user: failure rates are scaled by 0.24 so that runs go green as often
+as they did, because failures come together and the model fails each job on its own; the macOS
+pool (41) is fitted to the mean wait; prices are GitHub's list prices read on the day.
+
+Not modelled: runs that run only some of the jobs (docs-only changes, CIFuzz on some paths),
+cancelled runs (one in ten), the organisation's other workflows on the same runners, correlated
+failures.
+
 ### Changes from the cold-drive agent round on costs (2026-12-24)
 
 A fresh agent: a kiosk optimized for net income, three deterministic models priced on paper first

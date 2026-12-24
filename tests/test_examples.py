@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = sorted(glob.glob(str(ROOT / "examples" / "*.yaml")))
 DURATIONS = {"ci_pipeline": ("6 h", "30 min"), "nvme_storage_stack": ("0.2 s", "0.02 s"), "packing_line": ("4 h", "20 min"),
              "home_projects": ("3 d", "6 h"), "home_projects_ci": ("3 d", "6 h"), "test_suite": ("5 min", 0),
-             "test_suite_by_test": (None, 0), "machine_shop": ("3 weeks", "1 week")}       # a fixed batch: it runs until it is done
+             "test_suite_by_test": (None, 0), "machine_shop": ("3 weeks", "1 week"),
+             "cpython_ci": ("1 d", "2 h")}       # a fixed batch: it runs until it is done
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[Path(p).stem for p in EXAMPLES])
@@ -61,3 +62,15 @@ def test_the_by_test_yaml_example_takes_its_list_from_the_csv_and_agrees_with_th
     r = Model.load(ROOT / "examples" / "test_suite_by_test.yaml").run()
     assert r.stop_reason == "exhausted" and r.items["test"]["completed"] == 351
     assert r.last_completion == pytest.approx(18.8, rel=0.10)             # 8 workers, measured 18.8 s
+
+
+def test_the_public_ci_model_reproduces_what_was_measured():
+    # CPython's Tests workflow, 2026-12-23 and 24: time to green p50 33.1 min and p90 38.0, 90% of runs green,
+    # a full run 10.75 USD at list price (examples/cpython_ci.yaml says where each number comes from)
+    r = Model.load(str(ROOT / "examples" / "cpython_ci.yaml")).run(duration="5 d", warmup="1 d", seed=1)
+    green, red = r.components["green"], r.components["red"]
+    assert green["latency"]["p50"] / 60 == pytest.approx(33.1, rel=0.05)
+    assert green["latency"]["p90"] / 60 == pytest.approx(38.0, rel=0.12)
+    assert green["in_count"] / (green["in_count"] + red["in_count"]) == pytest.approx(0.896, abs=0.04)
+    assert r.cost["per_item"] == pytest.approx(10.75, rel=0.03)
+    assert r.wip["run"]["mean"] < 10                              # nothing is left behind in the pipeline

@@ -1,0 +1,10 @@
+name: cpython-ci/ios-free-threading
+type: Step
+description: Step 'iOS (free-threading)' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 87.88695284839595, scale: 20.765783326980515}
+  failure: 0.0059
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit gamma to 169 samples (ks=0.047809501736972515, p=0.816666241201108);
+    failed 0.6% of recorded runs'}

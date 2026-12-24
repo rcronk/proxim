@@ -1,0 +1,8 @@
+name: cpython-ci/android-aarch64
+type: Step
+description: Step 'Android (aarch64)' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 62.61737388259113, scale: 4.888683800878623}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit gamma to 266 samples (ks=0.08602714196883182, p=0.03671138555887732)'}

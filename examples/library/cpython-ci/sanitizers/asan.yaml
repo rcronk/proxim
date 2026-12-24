@@ -1,0 +1,10 @@
+name: cpython-ci/sanitizers/asan
+type: Step
+description: Step 'Sanitizers / ASan' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 1072.4611548919881, std: 208.16329702927965}
+  failure: 0.0058
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 172 samples (ks=0.10567744814544738, p=0.03980367704741383);
+    failed 0.6% of recorded runs'}

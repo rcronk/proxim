@@ -1,0 +1,10 @@
+name: cpython-ci/docs/check-epub
+type: Step
+description: Step 'Docs / Check EPUB' measured from github_actions
+params:
+  duration: {dist: weibull, shape: 9.10860230852115, scale: 134.1126781157992}
+  failure: 0.0058
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit weibull to 171 samples (ks=0.05972028176849031, p=0.5550519663664912);
+    failed 0.6% of recorded runs'}

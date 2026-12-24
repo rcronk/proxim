@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 449 tests).
+and each is traced to a test (`uv run pytest`, 453 tests).
 
 ## Install
 
@@ -800,6 +800,50 @@ run with the item that triggered them (`on_error: fail` routes such items to `fa
 and, with `timeout`, the timeout becomes that call's service time). In-process callables
 (`fn`, `python:`) receive the Item object, or `(item, request)` when they take two arguments,
 so one handler can serve both the subprocess and the in-process form.
+
+## A public project's CI, from its own history
+
+Any public repository's GitHub Actions history can be read with `gh api`, so any public CI can be
+modelled from what it actually did. `examples/cpython_ci.yaml` is CPython's "Tests" workflow as it
+ran on 23 and 24 December 2026: 300 runs, 12,056 jobs.
+
+```bash
+python examples/cpython_ci_fetch.py python/cpython build.yml 3 raw.json   # GET requests only
+proxim import github_actions jobs.json --out run.json                     # jobs.json: raw.json's jobs that ran
+PROXIM_LIBRARY=examples/library proxim propose run.json --prefix cpython-ci --save --jobs-as-steps
+proxim run examples/cpython_ci.yaml --duration "8 d" --warmup "1 d"
+```
+
+`--jobs-as-steps` proposes each job as a Step, for a Pipeline whose steps are the jobs of a run. A
+run is change detection, then 46 build-and-test jobs side by side on six kinds of runner, then
+"All required checks pass".
+
+| | measured | model |
+|---|---|---|
+| time to green, median | 33.1 min | 33.8 min |
+| time to green, 90th percentile | 38.0 min | 39.9 min |
+| runs that go green (of those not cancelled) | 90% | 90% (fitted) |
+| list price of a full run | 10.75 USD | 10.87 USD |
+| mean wait for a macOS runner | 51 s | 54 s (pool size fitted) |
+
+What the model says (six replications of a week each):
+
+- **Nothing queues except macOS.** Linux and Windows jobs start within seconds. macOS jobs wait 51 s
+  on average and up to 20 minutes, and a pool of 41 reproduces that.
+- **Four jobs tie for the critical path**: iOS free-threading (longest in 37% of runs), Windows
+  free-threading arm64ec (16%), macOS Intel (16%), Windows free-threading x64 (16%). Making the
+  slowest one 20% faster buys 0.7 minutes of 33.8; making all four 20% faster buys 2.4.
+- **macOS is two thirds of the bill**: 6 of 46 jobs, 66% of the list price (about 1,950 USD a day
+  for 180 runs, which a public repository does not pay).
+- **The margin is thin.** Half again as many pushes takes the 90th percentile from 40 to 53 minutes;
+  a macOS pool of 30 takes it to 50; both together, to 1 h 45 min. The median hardly moves in
+  either case alone.
+
+Three things in proxim were wrong or missing for this and are fixed: a Pipeline run whose job
+failed while its siblings were still running never left the pipeline; a job kept from an earlier
+attempt of a re-run has a start before its creation in the API, which read as a wait of minus
+fourteen hours; and a job of a reusable workflow, named "Caller / job" by GitHub, was taken for a
+step.
 
 ## Design notes
 

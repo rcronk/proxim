@@ -44,7 +44,7 @@ def import_github_actions(src: Any) -> MeasurementRun:
     if not isinstance(jobs, list):
         raise ImportError_("github_actions: expected a list of jobs or {'jobs': [...]}")
     run = MeasurementRun(source="github_actions")
-    kept = skipped = 0
+    kept = skipped = carried = 0
     run_created: dict[Any, float] = {}
     for job in jobs:
         if isinstance(job, dict) and job.get("created_at"):
@@ -64,6 +64,11 @@ def import_github_actions(src: Any) -> MeasurementRun:
         attrs = {"conclusion": job.get("conclusion"), "runner": ",".join(labels) if labels else job.get("runner_name"),
                  "runner_name": job.get("runner_name"), "run_id": job.get("run_id"), "job_id": job.get("id")}
         wait = (started - created) if created is not None else None
+        if wait is not None and wait < 0:
+            # a job kept from an earlier attempt of a re-run: the API gives it the re-run's created_at and its
+            # own, earlier, start. How long it waited for a runner is not in the record
+            wait = None
+            carried += 1
         run.add(name, start=started, end=completed, wait=wait, kind="job", attrs=attrs)
         kept += 1
         for step in job.get("steps") or []:
@@ -77,6 +82,8 @@ def import_github_actions(src: Any) -> MeasurementRun:
     for a, b in zip(times, times[1:]):
         run.add("triggers", duration=b - a, start=a, end=b, kind="arrival")
     run.metadata.update({"jobs": kept, "skipped": skipped, "runs": len(times)})
+    if carried:
+        run.metadata["waits_unknown"] = carried     # jobs carried over a re-run (see above)
     if kept == 0:
         raise ImportError_("github_actions: no completed jobs found")
     return run

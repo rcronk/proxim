@@ -1,0 +1,11 @@
+name: cpython-ci/lazy-imports-enabled/run-tests-with-lazy-imports-all
+type: Step
+description: Step 'Lazy imports enabled / Run Tests with lazy_imports=all' measured
+  from github_actions
+params:
+  duration: {dist: lognormal, mean: 637.8632799687115, std: 107.85255039150461}
+  failure: 0.0114
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 176 samples (ks=0.1078260008544541, p=0.030903305044931995);
+    failed 1.1% of recorded runs'}
