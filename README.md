@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 299 tests).
+and each is traced to a test (`uv run pytest`, 380 tests).
 
 ## Install
 
@@ -114,6 +114,9 @@ With the startup time calibrated on a real two-worker run it predicted three, fo
 workers within 10%, 7% and 2% of real `pytest -n` runs, and shows why more than four buys
 nothing: one file, `test_live`, is 19 s of the 25. Splitting work by test instead of by file
 it predicted 18.7 s at eight workers; the real run took 18.8 s.
+The project took its own answer: the suite now runs on eight workers by default (pytest-xdist,
+`addopts = "-n 8"`), 18.5 to 19.2 s where one process takes 95 s; `uv run pytest -n 0` runs
+in one process.
 
 That second model is [examples/test_suite_by_test.yaml](examples/test_suite_by_test.yaml)
 (and [examples/test_suite_by_test.py](examples/test_suite_by_test.py) in Python): 351

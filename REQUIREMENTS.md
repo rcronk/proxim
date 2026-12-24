@@ -908,6 +908,24 @@ comes round again (`components.<merge>.cycle`, the time of one pass of a closed 
 the `closed_loop` note); and a shared resource no longer counts a request granted at once as
 queued for an instant (`queue.max` was 1 beside a wait of 0).
 
+### The suite's own answer applied (2026-12-24, chosen by the user)
+
+The model of the suite by test said eight workers would finish in 18.6 s and that more would
+buy nothing (startup plus the longest test). pytest-xdist is now a dev dependency and `-n 8`
+the default. Measured on this machine, loaded at 24 on 24 cores, with 380 tests where the
+model had 351: 18.5 to 20.7 s at eight workers over seven runs, 29.8 s at four (model 28.3),
+20.7 s at sixteen (model 16.1), 95 s in one process. Every run passed.
+
+The parallel runs raised a warning the serial ones never had: the experiment runner forks its
+worker processes, and a process with other threads (an xdist worker here; a live view or a
+threaded server elsewhere) can deadlock a forked child that inherits a held lock. Tried and
+taken back: starting the workers from a fork server whenever the process has threads. Counted
+as the operating system counts them, a process that has loaded the numerical libraries has
+dozens of threads, so it was always chosen, and a fork server re-imports the main script,
+which broke scripts run from another directory and would re-run any script without a
+`__main__` guard. Plain fork stays; the warning is filtered in the tests, and the hazard is
+open. No deadlock has been seen.
+
 ### Changes from the cold-drive agent round on replay, progress and `--max-wall` (2026-12-23)
 
 A fresh agent took the per-test timings to finishing times on 1, 4 and 8 workers through the

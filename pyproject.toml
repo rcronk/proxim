@@ -26,7 +26,11 @@ proxim = "proxim.cli:main"
 proxim-mcp = "proxim.mcp_server:main"
 
 [dependency-groups]
-dev = ["pytest>=8.0", "pytest-timeout>=2.3"]
+dev = [
+    "pytest>=8.0",
+    "pytest-timeout>=2.3",
+    "pytest-xdist>=3.9.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -38,4 +42,11 @@ packages = ["proxim"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 300
+# eight workers, tests handed out one at a time: about 19 s against 95 s serial (examples/test_suite_by_test.yaml
+# predicted 18.6 s). `-n 0` runs in this process, which is quicker for one file and needed under a debugger.
+addopts = "-n 8"
+filterwarnings = [
+    # the experiment runner forks its workers, and a pytest-xdist worker has threads of its own
+    "ignore:This process .* is multi-threaded, use of fork:DeprecationWarning",
+]
 markers = ["benchmark: performance budget tests", "slow: slow tests"]
