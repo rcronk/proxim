@@ -219,6 +219,10 @@ proposed spec via DST-3.
   (Markdown with charts as PNG or HTML).
 - ANA-6 Should flag unstable systems (arrival rate exceeding service
   capacity, queues growing without bound).
+- ANA-7 Should (added 2026-12-24): price a run from a `costs` section of the model: per
+  server-hour provided, per server-hour busy and per item for components and resources; a
+  value per completed item and a holding cost per item-hour for item kinds. Cost figures are
+  metrics like any other.
 
 ### 5.9 Validation loop (VAL)
 
@@ -952,6 +956,25 @@ items wait where their waiting is counted. Servers without either setting take t
 
 Not built: calendars with dates and holidays, a shared calendar named by several Servers,
 breakdowns counted in items served, a repair crew as a resource.
+
+### Cost (2026-12-24, second of the four directions)
+
+ANA-7: `proxim/costing.py`, `tests/test_costing.py`. A model's `costs:` section prices the run
+after it has finished, from the statistics already collected: server-hours provided (a Server's
+hours on shift), server-hours busy, items served, items completed and item-hours in the system
+(the time integral of work in progress). `Results.cost`, a Cost section in the report, `cost.*`
+metrics, `--override costs....`, MCP `set_costs` and a `cost` block in a run's summary. Checked
+by hand on a batch, and against M/M/c theory through the optimizer (two servers at 86.7 an hour
+against three at 110.9, within 5%). Decisions made without the user:
+
+- Costs are a section of the model, not parameters of components: every component type and
+  every resource can be priced without touching its class, and a model without the section
+  is untouched.
+- Amounts are plain numbers with one currency label; there is no money unit.
+- `per_hour` on a Server that draws on a shared resource is refused: the resource is priced.
+
+Not built: prices carried by library specs (a hosted runner's price per minute), a cost per
+dropped or failed item, overtime rates by shift, costs that depend on an item's attributes.
 
 ### Changes from the cold-drive agent round on replay, progress and `--max-wall` (2026-12-23)
 

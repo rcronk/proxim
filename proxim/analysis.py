@@ -400,6 +400,50 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
     return "\n".join(out)
 
 
+def money(v: Any, currency: str | None = None) -> str:
+    if v is None:
+        return "-"
+    v = float(v)
+    text = f"{v:,.2f}" if abs(v) >= 100 or v == 0 else f"{v:,.4g}"
+    return f"{text} {currency}" if currency else text
+
+
+def _count(v: Any) -> str:
+    return "-" if v is None else (f"{float(v):,.0f}" if abs(float(v)) >= 1000 else f"{float(v):.4g}")
+
+
+def cost_lines(cost: dict | None) -> list[str]:
+    """The Cost section of a report: what was spent where, what waiting cost, what was earned."""
+    if not cost:
+        return []
+    cur = cost.get("currency")
+    lines = ["## Cost", ""]
+    head = [["total cost", money(cost.get("total"), cur)], ["per hour", money(cost.get("per_hour"), cur)],
+            ["per completed item", money(cost.get("per_item"), cur)]]
+    if cost.get("holding"):
+        head[1:1] = [["of which capacity and use", money(cost.get("spend"), cur)],
+                     ["of which items held", money(cost.get("holding"), cur)]]
+    if cost.get("revenue"):
+        head += [["value of completed items", money(cost.get("revenue"), cur)], ["net", money(cost.get("net"), cur)],
+                 ["net per hour", money(cost.get("net_per_hour"), cur)]]
+    lines += [_table(["over the measured time", "amount"], head), ""]
+    rows = []
+    for where in ("components", "resources"):
+        for name, c in (cost.get(where) or {}).items():
+            rows.append([name if where == "components" else f"resources.{name}", _count(c.get("server_hours")),
+                         _count(c.get("busy_hours")), *(money(c.get(k)) if c.get(k) else "-" for k in ("provided", "busy", "items")),
+                         money(c.get("total"))])
+    if rows:
+        lines += [_table(["where", "server-hours provided", "server-hours busy", "for being there", "for being busy",
+                          "for items", "total"], rows), ""]
+    rows = [[kind, _f(int(c.get("completed") or 0)), money(c.get("revenue")) if c.get("revenue") else "-",
+             _count(c.get("item_hours")), money(c.get("holding")) if c.get("holding") else "-"]
+            for kind, c in (cost.get("items") or {}).items()]
+    if rows:
+        lines += [_table(["kind", "completed", "value", "item-hours in the system", "holding cost"], rows), ""]
+    return lines
+
+
 def report(results: Results | dict, fmt: str = "markdown", title: str | None = None) -> str:
     """Human (Markdown) or machine (JSON) report of one run (ANA-5)."""
     r = _as_results(results)
@@ -446,6 +490,7 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                      _f(r.wip.get(kind, {}).get("mean")), f"items.{kind}.latency"])
     lines += [_table(["kind", "completed", "throughput", "latency mean", "p50", "p95", "p99", "max", "wait mean", "WIP mean",
                       "metric"], rows), ""]
+    lines += cost_lines(r.cost)
     lines += ["## Components", ""]
     rows = []
     for name, c in r.components.items():

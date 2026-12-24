@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 404 tests).
+and each is traced to a test (`uv run pytest`, 422 tests).
 
 ## Install
 
@@ -290,6 +290,44 @@ proxim run examples/machine_shop.yaml --duration "8 weeks" --warmup "1 week"
 
 Clock times need no quotes in a model file: proxim reads `17:00` as written (plain YAML 1.1 would
 make it the number 1020).
+
+### What a run costs
+
+A model may say what its parts cost and what its items are worth. The run is then priced: nothing
+is simulated differently, the same statistics are turned into money.
+
+```yaml
+costs:
+  currency: EUR                                    # a label, optional
+  components:
+    machines: {per_hour: 60, per_busy_hour: 12}    # per server
+    packing: {per_hour: 28, per_item: 1.5}
+  resources:
+    runners: {per_hour: 0.48}                      # per slot of a shared resource
+  items:
+    order: {value: 95, holding_per_hour: 0.4}
+```
+
+- `per_hour` is paid for each server for each hour it is provided: its hours on shift when the
+  Server keeps `shifts`, every hour otherwise. Hours broken down are still paid.
+- `per_busy_hour` is paid for each server-hour spent serving (energy, metered machine time).
+- `per_item` is paid for each item served.
+- An item kind's `value` is earned when one completes; `holding_per_hour` is paid for each item for
+  each hour it is in the system, waiting or in service (counted from the work in progress, so
+  items that never finish cost too).
+- A Server that draws on a shared `resource` has no servers of its own: price the resource.
+
+The report gains a Cost section, and the run carries `cost.total`, `cost.spend` (capacity and use),
+`cost.holding`, `cost.revenue`, `cost.net`, `cost.per_hour`, `cost.net_per_hour`, `cost.per_item` and
+`cost.components.<name>.total`, all usable wherever a metric is: `experiment --metric`,
+`sensitivity`, `optimize --objective cost.per_hour`. Totals grow with the length of the run, so
+compare runs by the per-hour and per-item figures. An amount is overridden like a parameter:
+`--override costs.components.machines.per_hour=70`.
+
+```bash
+proxim experiment examples/machine_shop.yaml --duration "8 weeks" --warmup "1 week" \
+    --sweep machines.capacity=2,3,4 --metric cost.net_per_hour --metric items.order.latency.mean
+```
 
 ### Model YAML
 

@@ -26,7 +26,8 @@ class Results:
                  stop_reason: str, event_count: int, wall_seconds: float, end_time: float, measured_time: float,
                  components: dict[str, dict], resources: dict[str, dict], items: dict[str, dict],
                  wip: dict[str, dict], throughput: float, event_log=None,
-                 last_completion: float | None = None, random_streams: int | None = None):
+                 last_completion: float | None = None, random_streams: int | None = None, cost: dict | None = None):
+        self.cost = cost                            # the run priced by the model's costs section, or None
         self.model = model
         self.model_dict = model_dict
         self.duration = duration
@@ -55,6 +56,8 @@ class Results:
             "random_streams": self.random_streams, "throughput": self.throughput,
             "components": self.components, "resources": self.resources, "items": self.items, "wip": self.wip,
         }
+        if self.cost is not None:
+            d["cost"] = self.cost
         if include_model:
             d["model_dict"] = self.model_dict
             if self.event_log is not None and self.event_log.rows():
@@ -98,6 +101,8 @@ class Results:
 
         for key in ("throughput", "components", "resources", "items", "wip"):
             walk(getattr(self, key), key, 0)
+        if self.cost is not None:
+            walk(self.cost, "cost", 0)
         out["end_time"] = float(self.end_time)
         if self.last_completion is not None:
             out["last_completion"] = float(self.last_completion)
@@ -116,4 +121,4 @@ class Results:
                    measured_time=d.get("measured_time", 0.0), components=d.get("components", {}),
                    resources=d.get("resources", {}), items=d.get("items", {}), wip=d.get("wip", {}),
                    throughput=d.get("throughput", 0.0), last_completion=d.get("last_completion"),
-                   random_streams=d.get("random_streams"))
+                   random_streams=d.get("random_streams"), cost=d.get("cost"))

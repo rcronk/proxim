@@ -252,7 +252,7 @@ class Session:
         m = self._model(model_id)
         d = m.to_dict()
         out = {"model_id": model_id, "name": m.name, "components": d["components"], "connections": d["connections"],
-               "resources": d.get("resources", {}), "parameters": m.parameters(),
+               "resources": d.get("resources", {}), "costs": d.get("costs"), "parameters": m.parameters(),
                "problems": [p.to_dict() for p in m.validate()], **self.model_meta.get(model_id, {})}
         return out if full else summarize_samples(out)
 
@@ -291,6 +291,27 @@ class Session:
         return {"model_id": model_id, "resource": name, "spec": self._model(model_id).resources[name]}
 
     @_guard
+    def set_costs(self, model_id: str, costs: dict | None) -> dict:
+        """Say what the model's parts cost and its items are worth, so runs are priced (null removes it):
+        {currency: "USD", components: {name: {per_hour, per_busy_hour, per_item}}, resources: {name: {...}},
+        items: {kind: {value, holding_per_hour}}}. per_hour is paid per server for each hour it is provided (on
+        shift, for a Server with shifts), per_busy_hour per server-hour spent serving, per_item per item served;
+        value is earned per completed item, holding_per_hour paid per item per hour in the system. A run then
+        carries `cost` (total, per_hour, per_item, net, ...), usable as a metric: cost.per_hour, cost.net_per_hour.
+        One amount can be changed with set_parameter('costs.components.<name>.per_hour', 70)."""
+        from . import costing
+        m = self._model(model_id)
+        new = costing.read(costs)
+        flat, _ = m._flatten(m.components)
+        shared = {full: c.values["resource"] for full, c in flat.items()
+                  if "resource" in c.param_specs and c.values.get("resource")}
+        problems = costing.check_names(new, flat, m.resources, shared)
+        if problems:
+            raise ToolError("; ".join(problems))
+        m.costs = new
+        return {"model_id": model_id, "costs": new}
+
+    @_guard
     def connect(self, model_id: str, source: str, target: str, queue: dict | None = None) -> dict:
         """Connect 'component' or 'component.port' to another; optional queue {capacity, discipline, on_full}."""
         c = self._model(model_id).connect(source, target, queue)
@@ -298,7 +319,8 @@ class Session:
 
     @_guard
     def set_parameter(self, model_id: str, path: str, value: Any) -> dict:
-        """Set '<component>.<param>' or 'resources.<name>.<field>'. Value may be a number, unit string,
+        """Set '<component>.<param>', 'resources.<name>.<field>' or 'costs.<components|resources|items>.<name>.<amount>'.
+        Value may be a number, unit string,
         {dist: ...}, {expr: ...} or {scale: f} to scale an existing distribution."""
         m = self._model(model_id)
         new = m.with_overrides({path: value})
@@ -336,6 +358,9 @@ class Session:
                 for n, c in r.components.items() if c.get("type") == "ExternalCall"}
         if real:
             d["real_code"] = real
+        if r.cost:
+            d["cost"] = {k: r.cost.get(k) for k in ("currency", "total", "spend", "holding", "revenue", "net", "per_hour",
+                                                    "net_per_hour", "per_item") if r.cost.get(k) is not None}
         warn = analysis.warnings(r)
         if warn:
             d["warnings"] = warn
@@ -921,7 +946,7 @@ class Session:
 TOOL_METHODS = [
     "list_component_types", "list_specs", "get_spec", "create_spec", "create_model", "import_model", "import_model_file",
     "clone_model", "swap_component", "compare_swap", "export_model",
-    "describe_model", "add_component", "remove_component", "add_resource", "connect", "set_parameter", "validate_model",
+    "describe_model", "add_component", "remove_component", "add_resource", "set_costs", "connect", "set_parameter", "validate_model",
     "run", "get_results", "get_metric", "list_metrics", "analyze_bottlenecks", "critical_path", "explain", "diagram", "animate",
     "live", "live_status", "stop_live",
     "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "import_measurements", "replay_items", "propose_specs",

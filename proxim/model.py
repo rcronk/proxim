@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from . import yamlio
+from . import costing, yamlio
 
 from .components.base import (Component, Item, QueueSpec, PortQueue, registry, spec_value)
 from .components.composite import Composite
@@ -196,6 +196,7 @@ class Model:
         self.resources: dict[str, dict[str, Any]] = {}
         self.library_dirs: list[str] = []
         self.library_base: str | None = None      # where relative library_dirs were resolved from
+        self.costs: dict[str, Any] | None = None  # what things cost and items are worth (ANA-7, proxim/costing.py)
 
     # -- building -----------------------------------------------------------
     def add(self, component: Component) -> Component:
@@ -338,6 +339,10 @@ class Model:
             res = comp.values.get("resource") if "resource" in comp.param_specs else None
             if res and res not in self.resources:
                 problems.append(Problem("error", full, f"references unknown resource {res!r}"))
+        shared = {full: comp.values["resource"] for full, comp in flat.items()
+                  if "resource" in comp.param_specs and comp.values.get("resource")}
+        for text in costing.check_names(self.costs, flat, self.resources, shared):
+            problems.append(Problem("error", None, text))
         # queue spec conflicts on shared input ports
         seen: dict[tuple, QueueSpec] = {}
         for _, _, d, dp, q in conns:
@@ -475,6 +480,7 @@ class Model:
             wip[kind] = {"mean": m.time_weighted_mean(now), "max": m.max, "current": m.current,
                          "series": downsample(m.series())}
         total = sum(ctx.completed.values())
+        cost = costing.compute(self.costs, components, resources, items, wip, measured)
         try:
             model_dict = self.to_dict()
         except ModelError:
@@ -484,7 +490,7 @@ class Model:
                        end_time=now, measured_time=measured, components=components, resources=resources,
                        items=items, wip=wip, throughput=(total / measured) if measured > 0 else 0.0,
                        event_log=engine.event_log, last_completion=ctx.last_completion,
-                       random_streams=engine.streams.drawn())
+                       random_streams=engine.streams.drawn(), cost=cost)
 
     # -- serialization (CMP-8) -----------------------------------------------
     def to_dict(self) -> dict[str, Any]:
@@ -497,6 +503,8 @@ class Model:
             d["resources"] = copy.deepcopy(self.resources)
         d["components"] = [c.to_dict() for c in self.components.values()]
         d["connections"] = [c.to_dict() for c in self.connections]
+        if self.costs:
+            d["costs"] = copy.deepcopy(self.costs)
         return d
 
     @classmethod
@@ -522,6 +530,7 @@ class Model:
             spec = dict(spec)
             kind = spec.pop("kind", "counted")
             m.add_resource(name, kind=kind, **spec)
+        m.costs = costing.read(d.get("costs"))
         for c in d.get("components") or []:
             m.add(component_from_dict(_replay_from_file(c, base_dir)))
         for c in d.get("connections") or []:
@@ -563,6 +572,9 @@ class Model:
         d = copy.deepcopy(self.to_dict())   # to_dict shares nested lists (pipeline steps) with the live model
         for path, value in (overrides or {}).items():
             parts = path.split(".")
+            if parts[0] == "costs" and "costs" not in {c.get("name") for c in d["components"]}:
+                d["costs"] = costing.set_path(d.get("costs"), parts[1:], value) or {}
+                continue
             if parts[0] == "resources":
                 if len(parts) != 3 or parts[1] not in (d.get("resources") or {}):
                     raise ModelError(f"override {path!r}: unknown resource")

@@ -38,3 +38,12 @@ connections:
   - {from: orders, to: machines}
   - {from: machines, to: packing}
   - {from: packing, to: shipped}
+# What it costs: a machine 60 an hour on shift and 12 more an hour while cutting, the packer 28 an hour,
+# 1.50 of packaging a parcel; an order is worth 95 and each hour it spends in the shop costs 0.40 of goodwill.
+costs:
+  currency: EUR
+  components:
+    machines: {per_hour: 60, per_busy_hour: 12}
+    packing: {per_hour: 28, per_item: 1.5}
+  items:
+    order: {value: 95, holding_per_hour: 0.4}
