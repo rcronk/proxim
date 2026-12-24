@@ -291,7 +291,14 @@ def _param_lines(comp: Component) -> list[tuple[str, str | None]]:
         lines.append((_clip(f"{name}: {_value_text(comp, name, v)}"), _dist_name(v) if not isinstance(v, Distribution) or v.name != "constant" else None))
     if comp.raw_values.get("shifts"):
         from .components.availability import describe_shifts
-        lines.append((_clip(f"shifts: {describe_shifts(comp.raw_values['shifts'])}"), None))
+        windows = describe_shifts(comp.raw_values["shifts"]).split("; ")
+        shown = windows[0]
+        for k, w in enumerate(windows[1:], 1):
+            if len(f"shifts: {shown}; {w} (+{len(windows) - k - 1} more)") > MAX_LINE:
+                shown += f" (+{len(windows) - k} more)"
+                break
+            shown += "; " + w
+        lines.append((_clip(f"shifts: {shown}"), None))
     if comp.type_name == "Source" and comp.raw_values.get("profile"):
         prof = comp.raw_values["profile"]
         try:
@@ -313,6 +320,18 @@ def _static_callouts(g: Graph) -> None:
         if c.type_name == "Poller" and c.raw_values.get("downtime") is not None:
             up, down = c.values.get("uptime"), c.values.get("downtime")
             _callout(g, n, "outages", f"goes down: up {_value_text(c, 'uptime', up)}, down {_value_text(c, 'downtime', down)}")
+        if c.raw_values.get("shifts"):
+            from .components.availability import describe_shifts
+            hand = "paused until the next shift" if c.raw_values.get("off_shift") == "pause" else "finished first"
+            _callout(g, n, "working hours", f"on duty {describe_shifts(c.raw_values['shifts'])} (xN: servers on that "
+                                            f"shift); the job in hand at closing is {hand}")
+        if c.type_name == "Server" and c.raw_values.get("uptime") is not None:
+            wear = "working time" if c.raw_values.get("uptime_counts") == "busy" else "clock time"
+            after = "starts again" if c.raw_values.get("on_breakdown") == "restart" else "carries on"
+            _callout(g, n, "breakdowns", f"uptime counts {wear}; after a repair the job in hand {after}")
+        if c.type_name == "Source" and c.raw_values.get("hours"):
+            from .components.availability import describe_shifts
+            _callout(g, n, "hours", f"arrivals only {describe_shifts(c.raw_values['hours'])}; interarrival is the gap while open")
         if c.type_name == "Source" and c.raw_values.get("schedule"):
             _callout(g, n, "schedule", f"fires at {', '.join(map(str, c.raw_values['schedule']))} daily")
     for rb in g.resources:

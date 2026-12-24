@@ -47,7 +47,8 @@ def bottlenecks(results: Results | dict) -> list[dict[str, Any]]:
 
 
 _KNOBS = {
-    "Server": {"service_time": "scale", "capacity": "increment", "speed": "scale_up"},
+    "Server": {"service_time": "scale", "capacity": "increment", "speed": "scale_up", "uptime": "scale_up",
+               "downtime": "scale"},
     "ProcessorSharingServer": {"rate": "scale_up", "max_users": "increment"},
     "Delay": {"delay": "scale"},
     "Poller": {"period": "scale", "overhead": "scale"},
@@ -146,6 +147,7 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
     issues = []
     closed = _closed_loop(r)
     batch = _fixed_batch(r)
+    weekly = _keeps_a_week(r)
     for name, c in r.components.items():
         util = c.get("utilization")
         if util is not None:
@@ -165,7 +167,7 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
                 issues.append({"component": name, "kind": "near_saturation", "severity": "warning",
                                "message": f"utilization {util:.3f}: small demand increases will cause long queues"})
         q = c.get("queue_length") or {}
-        if q.get("current", 0) > 10 and q.get("mean", 0) > 0 and q["current"] > 3 * q["mean"]:
+        if not weekly and q.get("current", 0) > 10 and q.get("mean", 0) > 0 and q["current"] > 3 * q["mean"]:
             # A long queue at the end of the run is unbounded growth only when the server cannot drain it;
             # at moderate utilization it is a transient burst, worth a look but not an error.
             sev = "error" if util is None or util >= 0.95 else "warning"
@@ -175,9 +177,11 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
         if c.get("dropped", 0) > 0:
             issues.append({"component": name, "kind": "drops", "severity": "warning",
                            "message": f"{c['dropped']} items dropped at a full queue"})
+    if weekly:
+        issues += _weekly_growth(r)
     for kind, w in r.wip.items():
         series = w.get("series") or []
-        if len(series) >= 10 and w.get("mean", 0) > 0:
+        if not weekly and len(series) >= 10 and w.get("mean", 0) > 0:
             t = np.asarray([p[0] for p in series], dtype=float)
             v = np.asarray([p[1] for p in series], dtype=float)
             if np.ptp(t) > 0:
@@ -186,6 +190,55 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
                 if growth > 2 * w["mean"] and w.get("current", 0) > w["mean"]:
                     issues.append({"component": f"wip.{kind}", "kind": "growing_wip", "severity": "error",
                                    "message": f"work in progress for {kind!r} grows ~{growth:.1f} over the run"})
+    return issues
+
+
+WEEK = 7 * 86400.0
+
+
+def _keeps_a_week(r: Results) -> bool:
+    """Some Server keeps shifts or some Source keeps hours: queues rise and fall with the week by design."""
+    return any(p.get("shifts") or p.get("hours") or (isinstance(p.get("profile"), list) and len(p["profile"]) == 168)
+               for p in _component_params(r).values()) or any("on_duty" in c for c in r.components.values())
+
+
+def _mean_between(series, a: float, b: float) -> float | None:
+    """Time-weighted mean of a step series [(t, level), ...] over [a, b)."""
+    area = 0.0
+    for (t0, v), (t1, _) in zip(series, series[1:] + [(b, None)]):
+        lo, hi = max(t0, a), min(t1, b)
+        if hi > lo:
+            area += v * (hi - lo)
+    return area / (b - a) if b > a else None
+
+
+def _weekly_growth(r: Results) -> list[dict[str, Any]]:
+    """Growth in a model that keeps a weekly calendar: the first whole week against the last, hour for hour.
+    A queue left on Friday evening is the weekend's, not a trend."""
+    issues = []
+    start, end = r.end_time - r.measured_time, r.end_time
+    weeks = int((end - start) // WEEK)
+    if weeks < 2:
+        if any((w.get("current") or 0) > 0 for w in r.wip.values()):
+            issues.append({"component": "", "kind": "weekly_rhythm", "severity": "info",
+                           "message": "the model keeps working hours and the run measures less than two whole weeks: "
+                                      "what is queued at the end depends on the day and hour it ends, and growth "
+                                      "cannot be told from the weekly rhythm. Measure several whole weeks "
+                                      "(--duration '9 weeks' --warmup '1 week')"})
+        return issues
+    for kind, w in r.wip.items():
+        series = [(float(p[0]), float(p[1])) for p in (w.get("series") or [])]
+        if len(series) < 4:
+            continue
+        first = _mean_between(series, start, start + WEEK)
+        last = _mean_between(series, start + (weeks - 1) * WEEK, start + weeks * WEEK)
+        if first is None or last is None:
+            continue
+        if last > 1.5 * first + 3:
+            issues.append({"component": f"wip.{kind}", "kind": "growing_wip", "severity": "error",
+                           "message": f"work in progress for {kind!r} averaged {first:.1f} over the first measured week "
+                                      f"and {last:.1f} over the last of {weeks} (week against week, because the model "
+                                      f"keeps working hours): demand exceeds what the hours on duty can serve"})
     return issues
 
 
@@ -206,7 +259,7 @@ def metric_dimension(path: str) -> str | None:
     if len(parts) >= 3 and parts[-3] == "latency_by_kind" and last in _STAT_KEYS:
         return "time"
     if last in ("mean_latency", "mean_wait", "mean_in", "mean_duration", "measured_time", "wall_seconds", "end_time",
-                "last_completion"):
+                "last_completion", "lost_work"):
         return "time"
     if last == "throughput":
         return "rate"
@@ -507,10 +560,15 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                   "Utilization above is of the servers able to work. Here: the share of all servers and all hours "
                   "that were on shift, in working order, and busy.", ""]
         rows = [[name, _f(c.get("on_duty")), _f(c.get("availability")), _f(c.get("able")),
-                 _f(c.get("utilization_of_clock")), str(c.get("breakdowns", "-")), str(c.get("interrupted", 0)),
-                 _f(c.get("lost_work"), "time") if c.get("lost_work") else "-"] for name, c in part_time.items()]
+                 _f(c.get("utilization_of_clock")), str(c.get("breakdowns", "-")), str(c.get("interrupted", "-")),
+                 _f(c.get("lost_work"), "time") if c.get("lost_work") else "-", str(c.get("paused", "-")),
+                 f"{c['held_over']} at {c['closures']} closings" if c.get("closures") else "-"]
+                for name, c in part_time.items()]
         lines += [_table(["component", "on shift", "in working order", "able to work", "busy", "breakdowns",
-                          "jobs interrupted", "work lost to restarts"], rows), ""]
+                          "jobs stopped by a breakdown", "work lost to restarts", "jobs paused at a shift's end",
+                          "items held over a closing"], rows), ""]
+        lines += ["Able to work: in working order and on shift, or finishing the job in hand after hours. An item "
+                  "held over a closing waits until the next shift: that wait is in the wait and latency figures.", ""]
     real = {n: c for n, c in r.components.items() if c.get("type") == "ExternalCall"}
     if real:
         lines += ["## Real code in the loop", ""]
@@ -552,6 +610,11 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
             lines += [_table(["stage", "share", "mean wait", "mean in"],
                              [[s["stage"], f"{s['share']:.0%}", _f(s["mean_wait"], "time"), _f(s["mean_in"], "time")]
                               for s in b["stages"]]), ""]
+            stopped = [s["stage"] for s in b["stages"]
+                       if (r.components.get(s["stage"]) or {}).get("interrupted") or (r.components.get(s["stage"]) or {}).get("paused")]
+            if stopped:
+                lines += [f"Time in {', '.join(stopped)} includes the repairs and closed hours a job in hand sat "
+                          f"through (see Working time).", ""]
     cp = {k: v for k, v in cp.items() if v.get("most_common")}
     if cp:
         lines += ["## Critical path", ""]
@@ -611,8 +674,8 @@ def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str
                      "-" if c.get("exact") else f"{c['p_value']:.3g}",
                      "exact" if c.get("exact") else "yes" if c["significant"] else "no"] for name, c in comps.items()]
             if any(c.get("exact") for c in comps.values()):
-                lines += ["Exact: every replication gave the same difference, so nothing here is drawn at random and "
-                          "one replication says it all.", ""]
+                lines += ["Exact: every replication gave the same number on both sides, so the difference is not a "
+                          "matter of chance and one replication says it all.", ""]
             lines += [f"Paired differences vs {base}:", "",
                       _table(["scenario", "mean diff", "CI low", "CI high", "relative", "p-value", "significant"], rows), ""]
     return "\n".join(lines)

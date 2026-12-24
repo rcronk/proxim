@@ -336,6 +336,8 @@ class Model:
             for i in comp.input_names:
                 if (full, i) not in in_connected:
                     problems.append(Problem("warning", full, f"input port {i!r} is not connected"))
+            for text in (comp.check() if hasattr(comp, "check") else []):
+                problems.append(Problem("warning", full, text))
             res = comp.values.get("resource") if "resource" in comp.param_specs else None
             if res and res not in self.resources:
                 problems.append(Problem("error", full, f"references unknown resource {res!r}"))
@@ -592,6 +594,20 @@ class Model:
                 continue
             if len(parts) < 2:
                 raise ModelError(f"override {path!r}: expected '<component>.<param>'")
+            if len(parts) >= 4 and parts[-3] in ("shifts", "hours") and parts[-2].isdigit():
+                # one window of a calendar: machines.shifts.0.to = 23:00
+                comp = self._find_component_dict(d["components"], parts[:-3], path)
+                windows = [dict(w) for w in (comp.get("params") or {}).get(parts[-3]) or []]
+                i = int(parts[-2])
+                if i >= len(windows):
+                    raise ModelError(f"override {path!r}: {parts[-4]} has {len(windows)} window(s) in {parts[-3]}, "
+                                     f"numbered from 0")
+                if value is None:
+                    windows[i].pop(parts[-1], None)
+                else:
+                    windows[i][parts[-1]] = value
+                comp.setdefault("params", {})[parts[-3]] = windows
+                continue
             if len(parts) >= 4 and parts[-3] == "steps":
                 comp = self._find_component_dict(d["components"], parts[:-3], path)
                 self._override_step(comp, parts[-2], parts[-1], value, path)

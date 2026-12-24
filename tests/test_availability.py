@@ -36,7 +36,7 @@ def test_cmp11_the_job_in_hand_is_finished_or_paused_at_the_end_of_a_shift():
     # pause: the second job has done 1.5 h at noon and its last hour runs 08:00 to 09:00 the next day
     r = run({"shifts": shift, "off_shift": "pause"}, source=src)
     assert r.last_completion == pytest.approx(33 * H)
-    assert r.components["srv"]["interrupted"] == 1
+    assert r.components["srv"]["paused"] == 1
     assert r.components["srv"]["service"]["mean"] == pytest.approx(2.5 * H)   # working time, not the night
 
 
@@ -123,7 +123,7 @@ def test_breakdowns_and_shifts_together():
 @pytest.mark.parametrize("server, said", [
     ({"uptime": "3 h"}, "uptime needs downtime"),
     ({"shifts": [{"from": "08:00", "to": "17:00"}], "resource": "pool"}, "shared resource"),
-    ({"shifts": [{"from": 480, "to": "17:00"}]}, "in quotes"),
+    ({"shifts": [{"from": 480, "to": "17:00"}]}, "must be a clock time like 08:00"),
     ({"shifts": [{"start": "08:00", "to": "17:00"}]}, "did you mean 'from'"),
     ({"shifts": [{"days": "mon-fry", "from": "08:00", "to": "17:00"}]}, "unknown day 'fry'"),
     ({"shifts": [{"from": "08:00", "to": "17:00", "capacity": 3}]}, "has only 1"),
@@ -154,3 +154,135 @@ connections:
 def test_a_server_without_breakdowns_or_shifts_reports_as_before():
     s = run({}, items=3).components["srv"]
     assert "availability" not in s and "on_duty" not in s and "utilization_of_clock" not in s
+
+
+# ---- from the cold-drive round on shifts and breakdowns (2026-12-24) ---------------------------------------
+
+from proxim import analysis                                    # noqa: E402
+
+
+def test_round_a_source_keeps_hours_and_its_interarrival_is_the_gap_while_open():
+    # open 08:00 to 10:00 on weekdays, one arrival per half hour of open time, the first half an hour after opening:
+    # 08:30, 09:00, 09:30, 10:00 on Monday, then 08:30 on Tuesday (the clock stood still overnight)
+    src = {"type": "Source", "interarrival": "30 min", "work": "1 min", "count": 5,
+           "hours": [{"days": "mon-fri", "from": "08:00", "to": "10:00"}]}
+    r = run({}, source=src)
+    assert r.last_completion == pytest.approx(24 * H + 8.5 * H + 60)
+    # Friday's last arrival is followed by Monday's first
+    src = {**src, "count": 21}
+    assert run({}, source=src).last_completion == pytest.approx(7 * 24 * H + 8.5 * H + 60)
+    with pytest.raises(ModelError, match="does not go with profile"):
+        run({}, source={**src, "profile": [1] * 24})
+    with pytest.raises(ModelError, match="capacity belongs to a Server"):
+        run({}, source={**src, "hours": [{"from": "08:00", "to": "10:00", "capacity": 2}]})
+
+
+def test_round_a_profile_may_cover_the_week():
+    week = [0.0] * 168
+    week[24 + 9] = 1.0                                          # Tuesday 09:00 to 10:00 only
+    r = run({"service_time": "1 s"}, source={"type": "Source", "interarrival": {"dist": "exponential", "mean": "1 h"},
+                                             "profile": week}, duration=4 * 7 * 24 * H, seed=2)
+    n = r.components["src"]["out_count"]
+    assert 4 * 168 * 0.8 < n < 4 * 168 * 1.2                     # the mean rate over the week is kept
+    with pytest.raises(ModelError, match="or 168"):
+        run({}, source={"type": "Source", "interarrival": 1, "profile": [1] * 25})
+
+
+def test_round_uptime_must_be_positive_and_downtime_not_negative():
+    with pytest.raises(ModelError, match="uptime must be more than nothing"):
+        run({"uptime": "0 s", "downtime": "1 h"}, items=1)
+    with pytest.raises(ModelError, match="downtime must be nothing or more"):
+        run({"uptime": "5 h", "downtime": "-1 h"}, items=1)
+
+
+def test_round_settings_that_do_nothing_are_warned_about():
+    def problems(server):
+        m = Model.from_dict({"components": [{"name": "src", "type": "Source", "params": {"count": 1, "work": 1}},
+                                            {"name": "srv", "type": "Server", "params": server},
+                                            {"name": "done", "type": "Sink"}],
+                             "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
+        return [p.message for p in m.validate()]
+    assert problems({"off_shift": "pause"}) == ["off_shift does nothing without shifts"]
+    assert problems({"on_breakdown": "restart", "uptime_counts": "busy"}) == [
+        "on_breakdown does nothing without uptime and downtime", "uptime_counts does nothing without uptime and downtime"]
+    assert problems({"off_shift": "pause", "shifts": [{"from": "08:00", "to": "17:00"}]}) == []
+
+
+def test_round_stops_are_counted_by_cause_and_items_held_over_a_closing_are_counted():
+    # four 2.5 h jobs, on duty 08:00 to 12:00, paused at the end: the second job is paused on Monday and the
+    # fourth on Tuesday; at Monday's closing three jobs are in the shop, at Tuesday's one (it ends Wednesday 10:00)
+    r = run({"shifts": [{"from": "08:00", "to": "12:00"}], "off_shift": "pause"},
+            source={"type": "Source", "count": 4, "work": "150 min"})
+    s = r.components["srv"]
+    assert r.last_completion == pytest.approx(48 * H + 10 * H)
+    assert s["paused"] == 2 and "interrupted" not in s
+    assert (s["closures"], s["held_over"]) == (2, 3 + 1)
+    text = analysis.report(r)
+    assert "4 at 2 closings" in text and "includes the repairs and closed hours" in text
+    b = run({"uptime": "3 h", "downtime": "1 h"}, source={"type": "Source", "count": 3, "work": "2 h"}).components["srv"]
+    assert b["interrupted"] == 1 and "paused" not in b
+
+
+def test_round_one_window_of_a_calendar_can_be_overridden():
+    m = Model.from_dict({"components": [{"name": "src", "type": "Source", "params": {"count": 20, "work": "1 h"}},
+                                        {"name": "srv", "type": "Server",
+                                         "params": {"shifts": [{"days": "mon-fri", "from": "08:00", "to": "17:00"}]}},
+                                        {"name": "done", "type": "Sink"}],
+                         "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
+    longer = m.with_overrides({"srv.shifts.0.to": "18:00"})            # ten a day: done Tuesday 18:00
+    assert longer.run().last_completion == pytest.approx(24 * H + 18 * H)
+    with pytest.raises(ModelError, match="has 1 window"):
+        m.with_overrides({"srv.shifts.1.to": "18:00"})
+
+
+def test_round_stability_compares_week_with_week_when_the_model_keeps_hours():
+    def shop(gap):
+        return Model.from_dict({"components": [
+            {"name": "src", "type": "Source", "params": {"interarrival": {"dist": "exponential", "mean": gap}}},
+            {"name": "srv", "type": "Server", "params": {"service_time": {"dist": "exponential", "mean": "30 min"},
+                                                         "shifts": [{"days": "mon-fri", "from": "08:00", "to": "16:00"}]}},
+            {"name": "done", "type": "Sink"}],
+            "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
+    # 40 h on duty a week serve 80 jobs; one every 3 h brings 56: the weekend's queue is not growth
+    kinds = {i["kind"] for i in analysis.stability(shop("3 h").run(duration=9 * 7 * 24 * H, warmup=7 * 24 * H, seed=1))}
+    assert "growing_wip" not in kinds and "growing_queue" not in kinds
+    # one every 1.5 h brings 112: it grows week on week, and is said to
+    grown = [i for i in analysis.stability(shop("90 min").run(duration=9 * 7 * 24 * H, warmup=7 * 24 * H, seed=1))
+             if i["kind"] == "growing_wip"]
+    assert grown and "week against week" in grown[0]["message"]
+    # less than two weeks: no verdict, and a note why
+    short = analysis.stability(shop("3 h").run(duration=6 * 24 * H, seed=1))
+    assert [i["kind"] for i in short if i["kind"] in ("growing_wip", "growing_queue", "weekly_rhythm")] == ["weekly_rhythm"]
+
+
+def test_round_uptime_and_downtime_are_knobs_and_lost_work_is_a_time():
+    m = Model.load(str(__import__("pathlib").Path(__file__).resolve().parent.parent / "examples" / "machine_shop.yaml"))
+    paths = {k["path"] for k in analysis.knobs_for(m)}
+    assert {"machines.uptime", "machines.downtime"} <= paths
+    assert analysis.metric_dimension("components.m.lost_work") == "time"
+
+
+def test_round_pauses_are_in_the_event_log():
+    m = Model.from_dict({"components": [{"name": "src", "type": "Source", "params": {"count": 2, "work": "150 min"}},
+                                        {"name": "srv", "type": "Server",
+                                         "params": {"shifts": [{"from": "08:00", "to": "12:00"}], "off_shift": "pause"}},
+                                        {"name": "done", "type": "Sink"}],
+                         "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
+    rows = m.run(log_level="debug").event_log.rows()
+    kinds = [(row["kind"], row["time"]) for row in rows if row["kind"] in ("pause", "resume")]
+    assert kinds == [("pause", 12 * H), ("resume", 32 * H)]
+
+
+def test_round_a_difference_in_the_last_place_is_no_difference():
+    import numpy as np
+    from proxim.experiments import ReplicationSet, Scenario, compare
+
+    def reps(name, values):
+        rs = ReplicationSet(Scenario(name), list(range(len(values))), [])
+        rs.flat = [{"m": v} for v in values]
+        return rs
+    c = compare(reps("a", [0.3958333333333333] * 3), reps("b", [0.39583333333333337] * 3), "m")
+    assert c["mean_diff"] == 0 and c["exact"] and not c["significant"]
+    c = compare(reps("a", [0.5] * 3), reps("b", [0.25] * 3), "m")
+    assert c["exact"] and c["mean_diff"] == pytest.approx(-0.25)
+    assert np.isfinite(c["p_value"])

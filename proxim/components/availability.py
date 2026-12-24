@@ -20,16 +20,18 @@ _NEAR = {"start": "from", "begin": "from", "end": "to", "until": "to", "stop": "
 
 
 def _clock(t, owner: str, what: str) -> float:
+    if isinstance(t, int) and not isinstance(t, bool) and 0 <= t <= 24:
+        t = f"{t}:00"                       # a bare hour
     if isinstance(t, bool) or not isinstance(t, str):
-        raise ModelError(f"{owner}: shift {what} {t!r} must be a clock time in quotes, like '08:00'")
+        raise ModelError(f"{owner}: {what} {t!r} must be a clock time like 08:00 or 17:30")
     parts = t.strip().split(":")
     try:
         h, m = int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
         s = int(parts[2]) if len(parts) > 2 else 0
     except ValueError:
-        raise ModelError(f"{owner}: shift {what} {t!r} must look like 'HH:MM'") from None
+        raise ModelError(f"{owner}: {what} {t!r} must be a clock time like 08:00 or 17:30 (24 hours)") from None
     if len(parts) > 3 or not (0 <= m < 60 and 0 <= s < 60 and (0 <= h < 24 or (h, m, s) == (24, 0, 0))):
-        raise ModelError(f"{owner}: shift {what} {t!r} is not a time of day")
+        raise ModelError(f"{owner}: {what} {t!r} is not a time of day")
     return h * 3600.0 + m * 60.0 + s
 
 
@@ -101,7 +103,7 @@ class Calendar:
                                      "and capacity)")
             if "from" not in w or "to" not in w:
                 raise ModelError(f"{owner}: a shift needs both from and to, like {{from: '08:00', to: '17:00'}}")
-            start, end = _clock(w["from"], owner, "from"), _clock(w["to"], owner, "to")
+            start, end = _clock(w["from"], owner, "shift from"), _clock(w["to"], owner, "shift to")
             cap = w.get("capacity", capacity)
             if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap != int(cap) or cap < 0:
                 raise ModelError(f"{owner}: shift capacity {cap!r} must be a whole number of servers")

@@ -37,6 +37,10 @@ class Source(Component):
         "count": Param("count", description="stop after this many items"),
         "start": Param("time", default=0.0, description="time of first possible arrival"),
         "first_at_start": Param(kind="bool", default=False, description="emit the first item at `start`"),
+        "hours": Param(kind="list", description="when items arrive at all: [{days: mon-fri, from: 08:00, to: 18:00}], "
+                                                "written like a Server's shifts (time 0 is Monday 00:00). "
+                                                "`interarrival` is then the gap while open: the arrival clock "
+                                                "stands still outside these windows"),
         "priority": Param("dimensionless", default=0.0, description="item priority (lower is more urgent)"),
         "size": Param("data", default=0.0, description="item size in bytes"),
         "work": Param("time", description="work content in seconds at speed 1"),
@@ -69,10 +73,21 @@ class Source(Component):
             values.setdefault("first_at_start", True)
         super().__init__(name, **values)
         self._attr_values = {k: resolve_attr(v) for k, v in (self.values.get("attrs") or {}).items()}
+        self._hours = None
+        if self.values.get("hours") is not None:
+            for other in ("schedule", "profile", "replay"):
+                if self.values.get(other) is not None:
+                    raise ModelError(f"{name}: hours says when the interarrival clock runs; it does not go with {other}")
+            for w in self.values["hours"] if isinstance(self.values["hours"], (list, tuple)) else []:
+                if isinstance(w, dict) and "capacity" in w:
+                    raise ModelError(f"{name}: a window of hours has days, from and to; capacity belongs to a "
+                                     "Server's shifts")
+            self._hours = Calendar(self.values["hours"], 1, name)
         prof = self.values.get("profile")
         if prof is not None:
-            if not isinstance(prof, (list, tuple)) or len(prof) != 24 or any((not isinstance(w, (int, float))) or w < 0 for w in prof):
-                raise ModelError(f"{name}: profile must be 24 non-negative hourly weights")
+            if not isinstance(prof, (list, tuple)) or len(prof) not in (24, 168) or any((not isinstance(w, (int, float))) or w < 0 for w in prof):
+                raise ModelError(f"{name}: profile must be 24 non-negative hourly weights (a day), or 168 (a week "
+                                 "from Monday 00:00)")
             if sum(prof) <= 0:
                 raise ModelError(f"{name}: profile weights must not all be zero")
         sched = self.values.get("schedule")
@@ -193,21 +208,39 @@ class Source(Component):
         first = self.param("first_at_start")
         profile = self.values.get("profile")
         if profile is not None:
-            weights = [w / (sum(profile) / 24.0) for w in profile]  # mean weight 1 over the day
+            weights = [w / (sum(profile) / len(profile)) for w in profile]  # mean weight 1 over the day or week
             peak = max(weights)
+            span = len(profile) * 3600.0
         while limit is None or self.generated < limit:
             if not (first and self.generated == 0):
-                if profile is None:
+                if self._hours is not None:
+                    yield from self._open_time(self.sample("interarrival"))
+                elif profile is None:
                     yield self.timeout(self.sample("interarrival"))
                 else:
                     # Non-homogeneous arrivals by thinning: run at the peak rate, keep an arrival with
                     # probability weight(hour)/peak. The accepted process has rate weight(hour)/mean(interarrival).
                     while True:
                         yield self.timeout(self.sample("interarrival") / peak)
-                        hour = int((self.now % 86400.0) // 3600.0)
+                        hour = int((self.now % span) // 3600.0)
                         if self.rng_for("profile").random() * peak < weights[hour]:
                             break
             yield from self._emit(limit)
+
+    def _open_time(self, gap):
+        """Let `gap` of open time pass: the clock of arrivals stands still outside the Source's hours."""
+        cal = self._hours
+        left = max(0.0, float(gap))
+        while True:
+            change = cal.next_change(self.now)
+            if not cal.at(self.now + 1e-6):
+                yield self.timeout(change - self.now)       # closed: wait for the doors
+                continue
+            if change is None or left <= change - self.now:
+                yield self.timeout(left)
+                return
+            left -= change - self.now
+            yield self.timeout(change - self.now)
 
     def _scheduled(self):
         limit = self.param("count")
@@ -374,9 +407,25 @@ class Server(Component):
                              f"shared resource; drop `resource` or the availability settings")
         if v.get("shifts") is not None:
             Calendar(v["shifts"], self._own_capacity(10 ** 9), name)       # refuse a bad calendar where it is written
+        for key, least in (("uptime", "more than nothing"), ("downtime", "nothing or more")):
+            val = v.get(key)
+            const = val.value if isinstance(val, Constant) else val if isinstance(val, (int, float)) else None
+            if const is not None and (const < 0 or (key == "uptime" and const == 0)):
+                raise ModelError(f"{name}: {key} must be {least}, not {const}")
         if up is not None and self.param("uptime_counts") == "busy" and self.param("breakdowns") == "all":
             raise ModelError(f"{name}: `breakdowns: all` takes every server down at once, which goes by the clock; "
                              "it does not go with `uptime_counts: busy`")
+
+    def check(self) -> list[str]:
+        """Settings that are written but do nothing."""
+        v, raw, out = self.values, self.raw_values, []
+        if v.get("shifts") is None and self.param("off_shift") != "finish":
+            out.append("off_shift does nothing without shifts")
+        if v.get("uptime") is None:
+            for key, default in (("on_breakdown", "resume"), ("uptime_counts", "clock"), ("breakdowns", "each")):
+                if raw.get(key) not in (None, default):
+                    out.append(f"{key} does nothing without uptime and downtime")
+        return out
 
     def _own_capacity(self, unknown: int) -> int:
         try:
@@ -391,7 +440,10 @@ class Server(Component):
         self.preempted = 0
         self.failed = 0
         self.breakdowns = 0
-        self.interrupted = 0
+        self.interrupted = 0        # jobs stopped by a breakdown
+        self.paused = 0             # jobs stopped by the end of a shift
+        self.closures = 0           # times the last server went off duty
+        self.held_over = 0          # items waiting or in hand at those times
         self.lost_work = 0.0
         self._units = []
         res_name = self.param("resource")
@@ -413,6 +465,7 @@ class Server(Component):
             if self.values.get("shifts") is not None:
                 self._calendar = Calendar(self.values["shifts"], cap, self.full_name)
                 self._set_duty(self._calendar.at(self.now))
+                self.closures = self.held_over = 0      # starting off duty is not a closing
 
     def reset_extra(self, now):
         self.busy.reset(now)
@@ -422,6 +475,9 @@ class Server(Component):
         self.failed = 0
         self.breakdowns = 0
         self.interrupted = 0
+        self.paused = 0
+        self.closures = 0
+        self.held_over = 0
         self.lost_work = 0.0
         if self._gated:
             self.down.reset(now)
@@ -439,6 +495,11 @@ class Server(Component):
         self.able.record(now, sum(1 for u in self._units if u.up and (u.on_duty or (finish and u.serving))))
 
     def _set_duty(self, n: int) -> None:
+        if n == 0 and any(u.on_duty for u in self._units) and self.in_ports:
+            q = self.in_ports["in"].queue
+            held = (len(q) if q is not None else 0) + sum(1 for u in self._units if u.serving)
+            self.closures += 1
+            self.held_over += held
         for u in self._units:
             duty = u.index < n
             if duty != u.on_duty:
@@ -466,11 +527,16 @@ class Server(Component):
 
     def _run_breakdowns(self, units):
         while True:
-            yield self.timeout(max(0.0, float(self.sample("uptime"))))
+            up = max(0.0, float(self.sample("uptime")))
+            yield self.timeout(up)
             self.breakdowns += 1
             self.log("down", level="info")
             self._set_up(units, False)
-            yield self.timeout(max(0.0, float(self.sample("downtime"))))
+            down = max(0.0, float(self.sample("downtime")))
+            if up + down <= 0:
+                raise ModelError(f"{self.full_name}: uptime and downtime are both zero: it would break down for ever "
+                                 "without time passing")
+            yield self.timeout(down)
             self.log("up", level="info")
             self._set_up(units, True)
 
@@ -511,6 +577,7 @@ class Server(Component):
         tiny = 1e-9 * max(1.0, duration)
         remaining = duration
         served = 0.0
+        start_logged = False
         u.serving = True
         self._recount()
         while True:
@@ -518,6 +585,9 @@ class Server(Component):
             while not (u.up and (u.on_duty or finish)):
                 yield u.changed()
             step = min(remaining, u.life) if by_use else remaining
+            if start_logged:
+                self.log("resume", item, level="debug")
+            start_logged = True
             self.busy.increment(self.now)
             start = self.now
             done = self.timeout(step)
@@ -533,8 +603,14 @@ class Server(Component):
                 u.life -= elapsed
             if remaining <= tiny:
                 break
-            self.interrupted += 1
-            if restart and (not u.up or (by_use and u.life <= 1e-9)):
+            broke = not u.up or (by_use and u.life <= 1e-9)
+            if broke:
+                self.interrupted += 1
+            else:
+                self.paused += 1
+            self.log("pause", item, level="debug", why="breakdown" if broke else "end of shift",
+                     left=remaining if not (restart and broke) else duration)
+            if restart and broke:
                 self.lost_work += served
                 remaining = duration
                 served = 0.0
@@ -637,13 +713,16 @@ class Server(Component):
             d["utilization"] = min(1.0, busy_mean / able) if able > 0 else 0.0
             d["utilization_of_clock"] = busy_mean / cap
             d["able"] = able / cap
-            d["interrupted"] = self.interrupted
             if self.values.get("uptime") is not None:
+                d["interrupted"] = self.interrupted
                 d["availability"] = 1.0 - self.down.time_weighted_mean(now) / cap
                 d["breakdowns"] = self.breakdowns
                 d["lost_work"] = self.lost_work
             if self._calendar is not None:
                 d["on_duty"] = self.on_duty.time_weighted_mean(now) / cap
+                d["paused"] = self.paused
+                d["closures"] = self.closures
+                d["held_over"] = self.held_over
         elif cap:
             d["utilization"] = busy_mean / cap
         else:

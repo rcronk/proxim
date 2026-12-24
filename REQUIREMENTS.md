@@ -957,6 +957,35 @@ items wait where their waiting is counted. Servers without either setting take t
 Not built: calendars with dates and holidays, a shared calendar named by several Servers,
 breakdowns counted in items served, a repair crew as a resource.
 
+### Changes from the cold-drive agent round on shifts and breakdowns (2026-12-24)
+
+A fresh agent with the README and the CLI only: a clinic, a bottling line, twelve deterministic
+models worked by hand first (all matched; the one disagreement was the agent's arithmetic), the
+other commands, MCP, and deliberate mistakes. Twenty points; tests in `tests/test_availability.py`
+(`test_round_*`).
+
+| Found | Change |
+|---|---|
+| `uptime: 0 s` validated and ran for ever without time passing; a negative `downtime` was accepted | Refused where written; a drawn uptime and downtime that are both zero stop the run with the reason. |
+| Stability checks did not know about shifts: "growing queue" for a weekend's orders, "growing WIP" on a run ending off shift, and a truly overloaded clinic only "near saturation" | With working hours in the model the first measured week is set against the last (`growing_wip`, "week against week"); under two weeks an info note says growth cannot be told from the weekly rhythm. The end-of-run queue check is not applied. |
+| A Source could not follow a week: patients on weekdays only | Source `hours` (windows like shifts; `interarrival` is the gap while open), and `profile` takes 168 weights. |
+| Nothing separated waiting for the shift from waiting for a server | `closures` and `held_over`: items waiting or in hand each time the last server goes off duty; in the Working time table with a sentence saying where that wait is counted. |
+| "Jobs interrupted" mixed breakdowns with shift ends | `interrupted` (breakdowns) and `paused` (shift ends), separate columns. |
+| The latency breakdown's "mean in" silently held repairs and closed hours | A sentence under the table names the stages it applies to. |
+| `sensitivity` did not offer uptime or downtime | Both are knobs. |
+| One shift window could not be overridden; raising `capacity` left a window's own capacity behind | `machines.shifts.0.to=23:00`; the README says what a window's own capacity means. |
+| Settings that do nothing validated silently (`off_shift` without shifts, `on_breakdown` without uptime) | `validate` warns. |
+| `lost_work` had no unit; `optimize` printed its best objective in raw seconds | Both carry the unit. |
+| "Exact" was told by exact equality: a difference in the seventeenth place read as significant | A tolerance of one part in a thousand million; the sentence above the table reworded. |
+| `from: 8` asked for quotes the README says are not needed; `daily` was undocumented | A bare hour is accepted; messages say "a clock time like 08:00"; README lists the day words. |
+| The diagram cut the shift line mid-window and never showed `off_shift`, `uptime_counts`, `on_breakdown` | The line shows whole windows and "+N more"; callouts carry the whole calendar and the breakdown settings. |
+| The event log had no pause or resume | `pause` (with why and the time left) and `resume` at debug level. |
+
+Not changed: throughput is printed per second only; MCP `add_component` reports one problem at a
+time; `5d12h` is not a duration; no "serve the queue out before closing"; `analyze_bottlenecks`
+carries no working-time fields (they are metrics); overtime (`able` above `on_duty`) has no
+figure of its own.
+
 ### Cost (2026-12-24, second of the four directions)
 
 ANA-7: `proxim/costing.py`, `tests/test_costing.py`. A model's `costs:` section prices the run

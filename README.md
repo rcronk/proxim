@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 431 tests).
+and each is traced to a test (`uv run pytest`, 441 tests).
 
 ## Install
 
@@ -268,8 +268,9 @@ Monday 00:00.
     on_breakdown: resume      # or restart: the job starts again after the repair
 ```
 
-- `shifts` is a list of windows. `days` is a day (`mon`), a range (`mon-fri`, `sat-mon`), a list,
-  `weekdays`, `weekends` or nothing for every day. A window whose `to` is not after its `from` runs
+- `shifts` is a list of windows. `days` is a day (`mon`, `Monday`), a range (`mon-fri`, `sat-mon`), a
+  list, `weekdays`, `weekends`, or `daily` (the same as leaving it out). Times are 24-hour clock
+  times (`08:00`, `17:30`, a bare hour `8`). A window whose `to` is not after its `from` runs
   past midnight (`from: 22:00, to: 06:00`). `capacity` is how many servers that window staffs (the
   Server's own by default, never more); where windows overlap the larger number applies. Outside
   every window nobody is on duty and arrivals wait in the queue.
@@ -278,9 +279,35 @@ Monday 00:00.
 - A Server with either setting reports `utilization` as the share of the servers *able to work*
   that were busy, so a desk staffed eight hours a day is full at 1.0 and bottleneck ranking still
   means what it says. `utilization_of_clock` is the share of all servers and all hours, `on_duty`
-  the share on shift, `availability` the share in working order, and `breakdowns`, `interrupted`
-  and `lost_work` count what happened. The report prints these under "Working time".
+  the share on shift, `availability` the share in working order, `able` the share able to work (in
+  order and on shift, or finishing a job after hours, so it can exceed `on_duty`). `breakdowns`,
+  `interrupted` (jobs stopped by a breakdown), `lost_work`, `paused` (jobs stopped by the end of a
+  shift), `closures` and `held_over` (items waiting or in hand when the last server went home: they
+  wait for the next shift, and that wait is in the wait and latency figures) count what happened.
+  The report prints these under "Working time".
+- One window is overridden by its number: `--override machines.shifts.0.to=23:00`. A window without
+  its own `capacity` follows the Server's; one with it does not, so raising `capacity` alone leaves
+  that window as it was.
+- `uptime` and `downtime` are knobs for `sensitivity`, and scale like any time:
+  `--override 'machines.downtime={scale: 0.5}'`.
+- With working hours in a model, a queue left at the end of a run may only be the weekend's. The
+  stability check then compares the first measured week with the last, so measure whole weeks
+  (`--duration "9 weeks" --warmup "1 week"`); under two weeks it says it cannot tell.
 - A Server drawing on a shared `resource` cannot have shifts or breakdowns.
+
+Arrivals keep hours too. A Source's `hours` are windows written the same way (without `capacity`),
+and `interarrival` is then the gap *while open*: the arrival clock stands still when closed.
+
+```yaml
+- name: patients
+  type: Source
+  params:
+    interarrival: {dist: exponential, mean: 6 min}       # one every six minutes while the doors are open
+    hours: [{days: mon-fri, from: 08:00, to: 18:00}]
+```
+
+A `profile` may have 168 weights, an hour-by-hour week from Monday 00:00, in place of 24; with a
+profile, `interarrival` is the mean over the whole day or week, open or not.
 
 `examples/machine_shop.yaml` is a shop that takes orders round the clock and works shifts:
 

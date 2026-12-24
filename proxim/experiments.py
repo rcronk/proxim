@@ -350,7 +350,9 @@ def compare(a: ReplicationSet, b: ReplicationSet, metric: str, level: float = 0.
     n = len(va)
     if n == 0:
         raise MetricError(unknown_metric(metric, set(a.metrics()) | set(b.metrics())))
+    scale = 1e-9 * max(1e-300, float(np.mean(np.abs(va))), float(np.mean(np.abs(vb))))
     diff = vb - va
+    diff[np.abs(diff) <= scale] = 0.0           # rounding in the last place is not a difference
     c = _ci(diff, level)
     if n > 1 and c["std"] > 1e-12 * max(1.0, float(np.mean(np.abs(va)))):
         p = float(sps.ttest_rel(vb, va).pvalue)
@@ -362,7 +364,7 @@ def compare(a: ReplicationSet, b: ReplicationSet, metric: str, level: float = 0.
             "ci_high": c["ci_high"], "p_value": p, "relative_change": (c["mean"] / mean_a) if mean_a else None,
             "significant": bool(c["ci_low"] > 0 or c["ci_high"] < 0),
             # every replication of each side gave the same number: nothing was drawn at random
-            "exact": bool(n > 1 and np.ptp(va) == 0 and np.ptp(vb) == 0)}
+            "exact": bool(n > 1 and np.ptp(va) <= scale and np.ptp(vb) <= scale)}
 
 
 def sweep(path: str, values: list[Any], name_fmt: str = "{path}={value}") -> list[Scenario]:

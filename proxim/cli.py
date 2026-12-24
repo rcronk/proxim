@@ -475,7 +475,10 @@ def cmd_optimize(a) -> int:
     else:
         print(f"# Optimization ({res['method']}, {len(res['trials'])} trials, {res['n_feasible']} feasible)\n")
         if res["best"]:
-            print(f"best: {json.dumps(res['best']['params'])} -> {res['best']['objective']['mean']:.4g}\n")
+            dim = analysis.metric_dimension(objective) if isinstance(objective, str) else None
+            best = res["best"]["objective"]["mean"]
+            print(f"best: {json.dumps(res['best']['params'])} -> "
+                  f"{format_quantity(best, dim) if dim else format(best, '.4g')}\n")
         print("| params | objective | feasible |")
         print("|---|---|---|")
         for t in sorted(res["trials"], key=lambda t: t["objective"]["mean"] if t["objective"]["mean"] is not None else float("inf")):
