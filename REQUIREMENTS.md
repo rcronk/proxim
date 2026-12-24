@@ -1070,7 +1070,8 @@ MCP, and deliberate mistakes. Tests in `tests/test_costing.py` (`test_round_*`).
 | "per hour" did not say which hours; "per completed item" not which items | The Cost table says so, and that totals grow with the run. |
 | The `{expr: ...}` objective syntax was undocumented on the CLI | README, and the error shows the form. |
 
-Not changed: money carries its currency only in the `run` report; `compare` needs a run file even
+Not changed: money carries its currency in the `run` report and above an experiment's table of
+money (added later), not in `compare` or `optimize`; `compare` needs a run file even
 when every map is a number; `sensitivity` has no "nothing random" note; the diagram shows no costs;
 no customers leaving a queue at closing (the agent's kiosk charged holding for 34 customers held
 overnight; `held_over` counts them); a job's minutes cannot be rounded up to whole minutes; a

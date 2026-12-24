@@ -690,6 +690,11 @@ def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str
         dim = metric_dimension(metric)
         rows = [[row["scenario"], _f(row["mean"], dim), _f(row["ci_low"], dim), _f(row["ci_high"], dim), str(row["n"])]
                 for row in exp.table(metric)]
+        if dim == "money":
+            first = next(iter(exp.scenarios.values())).results
+            cur = ((first[0].get("cost") or {}).get("currency") if first else None)
+            if cur:
+                lines += [f"Amounts in {cur}.", ""]
         lines += [_table(["scenario", "mean", "CI low", "CI high", "n"], rows), ""]
         comps = exp.comparisons(metric) if len(exp.scenarios) > 1 else {}
         if comps:

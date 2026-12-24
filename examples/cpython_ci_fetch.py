@@ -5,13 +5,17 @@
 Writes {"runs": [...], "jobs": [...]} with the timing fields only. `proxim import github_actions` reads the
 jobs (drop the skipped and cancelled ones first: they have no real duration). About one request a run.
 """
-import json, subprocess, sys
+import json, subprocess, sys, time
 repo, wf, pages, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 def api(path):
-    r = subprocess.run(["gh", "api", path], capture_output=True, text=True)
-    if r.returncode:
-        raise SystemExit(f"{path}: {r.stderr[:200]}")
-    return json.loads(r.stdout)
+    for attempt in range(5):                      # a dropped connection is tried again, a refusal is not
+        r = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+        if not r.returncode:
+            return json.loads(r.stdout)
+        if "rate limit" in r.stderr.lower() or " 403" in r.stderr or " 404" in r.stderr:
+            break
+        time.sleep(5 * (attempt + 1))
+    raise SystemExit(f"{path}: {r.stderr[:200]}")
 runs = []
 for page in range(1, pages + 1):
     runs += api(f"repos/{repo}/actions/workflows/{wf}/runs?per_page=100&status=completed&page={page}")["workflow_runs"]

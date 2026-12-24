@@ -243,3 +243,12 @@ def test_round_an_experiment_names_a_scenario_that_never_settles():
                          config=RunConfig(duration=400 * 3600), parallel=False)
     text = analysis.experiment_report(exp, ["cost.per_hour"])
     assert "Not in a steady state" in text and "one (" in text and "three (" not in text
+
+
+def test_an_experiment_table_of_money_names_the_currency():
+    from proxim.experiments import Scenario, run_experiment
+    m = shop(dict(COSTS, currency="EUR"))
+    exp = run_experiment(m, [Scenario("one"), Scenario("two", {"srv.capacity": 2})], replications=2,
+                         config=RunConfig(duration=100 * 3600), parallel=False)
+    text = analysis.experiment_report(exp, ["cost.per_hour", "cost.items.job.waiting_hours"])
+    assert text.count("Amounts in EUR.") == 1
