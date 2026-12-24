@@ -81,6 +81,8 @@ def metric_map_for(results: Results | dict, run: MeasurementRun) -> dict[str, tu
 
 
 def _measured_value(summary: dict, comp: str, field: str, stat: str):
+    if field == "given":                # a measured number given with the mapping itself: a total, a wall time
+        return float(stat), 1
     s = summary.get(comp)
     if s is None:
         return None, 0
@@ -93,13 +95,24 @@ def _measured_value(summary: dict, comp: str, field: str, stat: str):
     return block.get(stat), block.get("count", 0)
 
 
+def _names(names, limit: int = 12) -> str:
+    """Names for a message: all of a few, the first of many."""
+    names = sorted(names)
+    if not names:
+        return "none"
+    if len(names) <= limit:
+        return ", ".join(names)
+    return f"{', '.join(names[:limit])} and {len(names) - limit} more"
+
+
 def no_match_message(r: Results, run: MeasurementRun) -> str:
-    measured = ", ".join(sorted(run.summary())) or "none"
-    simulated = ", ".join(sorted(r.components)) or "none"
+    measured = _names(run.summary())
+    simulated = _names(r.components)
     kinds = ", ".join(sorted(r.items)) or "none"
     return (f"no simulated metric matched a measured component. Measured components: {measured}. "
             f"Model components: {simulated}; item kinds: {kinds}. Name the mapping: --map <metric path>=<measured component>:<duration|wait>:<stat> on the "
-            f"command line (the component * is every record of the run, for a model that replays them through one Server), "
+            f"command line (the component * is every record of the run, for a model that replays them through one Server; "
+            f"<metric path>=<number> sets a metric against a number you measured yourself, such as last_completion=18.8s), "
             f"metric_map {{<metric path>: [<measured component>, duration|wait, <stat>]}} elsewhere.")
 
 
@@ -109,11 +122,25 @@ def coerce_metric_map(metric_map: dict | None) -> dict[str, tuple[str, str, str]
         return None
     out = {}
     for path, v in metric_map.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):     # the measured number itself
+            out[path] = ("given", "given", repr(float(v)))
+            continue
+        if isinstance(v, str) and ":" not in v:
+            from .analysis import metric_dimension
+            from .units import to_base
+            try:
+                out[path] = ("given", "given", repr(float(to_base(v, metric_dimension(path) or "dimensionless"))))
+                continue
+            except Exception:
+                pass
+        if isinstance(v, (list, tuple)) and len(v) == 3 and v[1] == "given":
+            out[path] = ("given", "given", str(v[2]))
+            continue
         if isinstance(v, (list, tuple)) and len(v) == 2:      # [component, fact]: a recorded number such as iops
             v = [v[0], "fact", v[1]]
         if isinstance(v, str) or not isinstance(v, (list, tuple)) or len(v) != 3:
-            raise ValueError(f"metric_map values must be [measured component, 'duration'|'wait', stat] or "
-                             f"[measured component, fact]; got {v!r} for {path!r}")
+            raise ValueError(f"metric_map values must be [measured component, 'duration'|'wait', stat], "
+                             f"[measured component, fact] or the measured number itself; got {v!r} for {path!r}")
         comp, field, stat = (str(x) for x in v)
         field = {"service": "duration", "durations": "duration", "waits": "wait"}.get(field, field)
         if field not in ("duration", "wait", "bandwidth", "fact"):
@@ -161,7 +188,7 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
             elif comp not in summary:
                 pass
         elif measured is None and comp not in summary:
-            warnings.append(f"{path}: measured component {comp!r} is not in the run (components: {', '.join(sorted(summary))})")
+            warnings.append(f"{path}: measured component {comp!r} is not in the run (components: {_names(summary)})")
         n_sim = _simulated_count(r, path)
         entry: dict[str, Any] = {"predicted": predicted, "measured": measured, "n_measured": n, "n_simulated": n_sim,
                                  "source": [comp, field, stat]}

@@ -976,6 +976,18 @@ against three at 110.9, within 5%). Decisions made without the user:
 Not built: prices carried by library specs (a hosted runner's price per minute), a cost per
 dropped or failed item, overtime rates by shift, costs that depend on an item's attributes.
 
+### The open list closed (2026-12-24, third of the four directions)
+
+| Was open | Now |
+|---|---|
+| The experiment runner forked its workers from a process that might have threads (a server, a live view, a pytest-xdist worker), where a forked child can inherit a held lock | With other Python threads alive, or where fork does not exist, the runs go to fresh processes (`python -m proxim._worker`, jobs and results pickled over pipes). A job that cannot cross (a callable in the model, a component type only this process knows) or that fails over there is run in this process instead, so a real error is raised here. Without threads the fork stays: it is quicker. The fork warning is now an error in the test suite. Suite: 20 to 24 s on eight workers (was 19), 103 s serial. `tests/test_runner.py`. |
+| Replications of a model with nothing random were all run | The first seed of each scenario is run; when it drew nothing at random (and timed no real code, and was not stopped by the clock) its result stands for the other seeds (`stands_for_seed`), and the experiment report says so. |
+| `experiment` gave no note for a batch run longer than its work | The report carries the notes a single `run` prints about a run that outlasted its work, was stopped early, or cut a replay short, per scenario. |
+| `compare` could not set a batch's finishing time against a measured total | `--map last_completion=18.8s` (metric_map `{path: number}`): a number measured by hand is the measured side. The suite by test: 18.57 s against 18.8 s, -1.2%. |
+| `import csv` printed a block per component | The readable form shows the first 12 components and says how many more; `--format json` and `proxim measurements` have them all. Messages that list measured components name 12 and count the rest (one was 30,000 characters). |
+
+Still open: the live page has not been watched by a person; a plain queue costs about 21 us an item.
+
 ### Changes from the cold-drive agent round on replay, progress and `--max-wall` (2026-12-23)
 
 A fresh agent took the per-test timings to finishing times on 1, 4 and 8 workers through the

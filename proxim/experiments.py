@@ -5,7 +5,13 @@ import itertools
 import json
 import math
 import multiprocessing
+import os
+import pickle
 import sqlite3
+import struct
+import subprocess
+import sys
+import threading
 import uuid
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -120,24 +126,134 @@ class ReplicationSet:
 on_progress = None      # set to fn(done, total, workers=1) to hear of each finished run of a batch (the CLI's "still running" note)
 
 
+def _same_for_every_seed(result: dict) -> bool:
+    """Nothing in the run was drawn at random and no real code was timed: another seed gives the same run."""
+    return result.get("random_streams") == 0 and result.get("stop_reason") != "wall_time" and not any(
+        c.get("type") == "ExternalCall" for c in (result.get("components") or {}).values())
+
+
 def _execute(jobs: list[tuple[dict, dict, int, dict]], parallel: bool, workers: int | None) -> list[dict]:
+    """Run the jobs and return their results in order. Jobs that differ only in their seed are run once when
+    the first of them drew nothing at random: its result stands for the others."""
     tell = on_progress
-    out: list[dict] = []
+    out: list[dict | None] = [None] * len(jobs)
+    groups: dict[tuple, list[int]] = {}
+    for i, (model_dict, overrides, _seed, config) in enumerate(jobs):
+        groups.setdefault((id(model_dict), id(overrides), json.dumps(config, sort_keys=True, default=str)), []).append(i)
+    first = [g[0] for g in groups.values()]
+    rest = [i for g in groups.values() for i in g[1:]]
+    done = 0
+
+    def heard(n_done, n_batch, pool=1):
+        if tell:
+            tell(done + n_done, len(jobs), pool)
+
+    def run(indices):
+        nonlocal done
+        for i, r in zip(indices, _run_jobs([jobs[i] for i in indices], parallel, workers, heard)):
+            out[i] = r
+        done += len(indices)
+
+    if rest:
+        run(first)
+        again = []
+        for g in groups.values():
+            if _same_for_every_seed(out[g[0]]):
+                for i in g[1:]:
+                    out[i] = {**out[g[0]], "seed": jobs[i][2], "stands_for_seed": jobs[g[0]][2]}
+                done += len(g) - 1
+            else:
+                again += g[1:]
+        if again:
+            run(again)
+        elif tell:
+            tell(len(jobs), len(jobs), 1)
+    else:
+        run(first)
+    return out
+
+
+def _run_jobs(jobs: list[tuple], parallel: bool, workers: int | None, tell) -> list[dict]:
     if not parallel or len(jobs) < 2:
+        out = []
         for j in jobs:
             out.append(_run_one(*j))
-            if tell:
-                tell(len(out), len(jobs))
+            tell(len(out), len(jobs))
         return out
-    ctx = multiprocessing.get_context("fork") if "fork" in multiprocessing.get_all_start_methods() else None
-    with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+    can_fork = "fork" in multiprocessing.get_all_start_methods()
+    if not can_fork or threading.active_count() > 1:
+        # a forked child of a process with threads can inherit a lock that no thread of its own will release
+        return _run_in_worker_processes(jobs, workers, tell)
+    with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("fork")) as pool:
         futures = [pool.submit(_run_one, *j) for j in jobs]
-        if tell:
-            done = 0
-            for _ in as_completed(futures):
-                done += 1
-                tell(done, len(jobs), pool._max_workers)
+        done = 0
+        for _ in as_completed(futures):
+            done += 1
+            tell(done, len(jobs), pool._max_workers)
         return [f.result() for f in futures]                 # in the jobs' order
+
+
+def _run_in_worker_processes(jobs: list[tuple], workers: int | None, tell) -> list[dict]:
+    """Fresh Python processes (python -m proxim._worker), one job at a time each, fed over pipes. A job that
+    cannot cross (a callable in the model) or fails over there is run here instead, so a real error is raised
+    here with its own traceback and a model that only this process can build still runs."""
+    n = max(1, min(workers or os.cpu_count() or 1, len(jobs)))
+    env = dict(os.environ)
+    here = str(Path(__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = os.pathsep.join([here, *sys.path, env.get("PYTHONPATH", "")]).strip(os.pathsep)
+    out: list[Any] = [None] * len(jobs)
+    todo = list(enumerate(jobs))[::-1]
+    local: list[int] = []
+    lock = threading.Lock()
+    count = [0]
+
+    def serve():
+        proc = None
+        try:
+            while True:
+                with lock:
+                    if not todo:
+                        return
+                    i, job = todo.pop()
+                try:
+                    data = pickle.dumps(job)
+                    if proc is None:
+                        proc = subprocess.Popen([sys.executable, "-m", "proxim._worker"], stdin=subprocess.PIPE,
+                                                stdout=subprocess.PIPE, env=env)
+                    proc.stdin.write(struct.pack("<Q", len(data)) + data)
+                    proc.stdin.flush()
+                    head = proc.stdout.read(8)
+                    state, value = pickle.loads(proc.stdout.read(struct.unpack("<Q", head)[0]))
+                except Exception:
+                    state, value = "error", None
+                    if proc is not None:
+                        proc.kill()
+                        proc = None
+                with lock:
+                    if state == "ok":
+                        out[i] = value
+                        count[0] += 1
+                        tell(count[0], len(jobs), n)
+                    else:
+                        local.append(i)
+        finally:
+            if proc is not None:
+                try:
+                    proc.stdin.close()
+                    proc.wait(timeout=10)
+                except Exception:
+                    proc.kill()
+
+    threads = [threading.Thread(target=serve, daemon=True) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for i in sorted(local):
+        out[i] = _run_one(*jobs[i])
+        count[0] += 1
+        tell(count[0], len(jobs), n)
+    return out
 
 
 def run_replications(model: Model, n: int, config: RunConfig | dict, seeds: list[int] | None = None, base_seed: int = 0,

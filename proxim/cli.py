@@ -94,7 +94,8 @@ def _load_model(a) -> Model:
     return m
 
 
-PROGRESS_AFTER = 10.0        # seconds of real time before a single run says how far it has got
+PROGRESS_AFTER = 10.0
+IMPORT_SHOWN = 12          # components summarized by `import` in its readable form        # seconds of real time before a single run says how far it has got
 
 
 def _watch(a) -> dict:
@@ -531,9 +532,18 @@ def cmd_import(a) -> int:
            "summary": run.summary(compact=True)}
     if run.metadata:
         out["metadata"] = run.metadata
+    many = len(out["components"]) - IMPORT_SHOWN
+    if a.format != "json" and many > 0:
+        # a csv with a component per row (a test, a job): the first few say what was read, the file has them all
+        keep = out["components"][:IMPORT_SHOWN]
+        out["components"] = [*keep, f"... and {many} more"]
+        out["summary"] = {k: v for k, v in out["summary"].items() if k in keep}
     if a.format != "json":
         out = _short_floats(out)           # six significant digits read better than seventeen
     _emit(out, "json" if a.format == "json" else "yaml")
+    if a.format != "json" and many > 0:
+        print(f"note: the first {IMPORT_SHOWN} of {IMPORT_SHOWN + many} components are shown; --format json prints "
+              f"them all" + (f", and so does `proxim measurements {a.out}`" if a.out else ""), file=sys.stderr)
     if a.format != "json" and a.out:
         print(f"(`proxim measurements {a.out}` prints this as a table)", file=sys.stderr)
     return 0
@@ -593,6 +603,15 @@ def _parse_metric_map(items: list[str] | None) -> dict | None:
         return None
     out = {}
     for it in items:
+        if "=" in it and ":" not in it.split("=", 1)[1]:
+            # a measured number given outright: last_completion=18.8s (a batch's finishing time against a stopwatch)
+            path, rhs = (x.strip() for x in it.split("=", 1))
+            try:
+                out[path] = ("given", "given", repr(float(to_base(rhs, analysis.metric_dimension(path) or "dimensionless"))))
+                continue
+            except Exception:
+                raise ProximError(f"map {it!r}: {rhs!r} is neither a number for {path} nor "
+                                  f"<measured component>:<duration|wait>:<stat>") from None
         if "=" not in it or ":" not in it.split("=", 1)[1]:
             raise ProximError(f"map {it!r} must look like <metric path>=<measured component>:<duration|wait>:<stat>, or "
                               f"<metric path>=<measured component>:<fact> for a recorded number such as iops")
@@ -1085,7 +1104,7 @@ def build_parser() -> argparse.ArgumentParser:
                    "e.g. workers.capacity=2")
     p.add_argument("run", help="measurement run JSON from `proxim import`")
     run_args(p)
-    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat>, or <metric path>=<measured component>:<fact> "
+    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat>, <metric path>=<number you measured> (last_completion=18.8s), or <metric path>=<measured component>:<fact> "
                    "for a recorded number such as iops (repeatable); "
                                                  "default: match component names")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
@@ -1100,7 +1119,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_args(p)
     p.add_argument("--space", action="append", required=True,
                    help="path=low:high, path=scale:low:high (keeps a distribution's shape) or path=a,b,c (repeatable)")
-    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat>, or <metric path>=<measured component>:<fact> "
+    p.add_argument("--map", action="append", help="<metric path>=<measured component>:<duration|wait>:<stat>, <metric path>=<number you measured> (last_completion=18.8s), or <metric path>=<measured component>:<fact> "
                    "for a recorded number such as iops (repeatable)")
     p.add_argument("--metric", action="append", help="restrict the auto-matched metrics to these paths")
     p.add_argument("--trials", type=int, default=20)

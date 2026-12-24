@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 422 tests).
+and each is traced to a test (`uv run pytest`, 431 tests).
 
 ## Install
 
@@ -444,7 +444,7 @@ Claude Code: `claude mcp add proxim -- uv --directory /path/to/proxim run proxim
 
 Tools (45): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
 `import_model`, `import_model_file`, `clone_model`, `swap_component`, `compare_swap`, `export_model`, `describe_model`, `add_component`, `remove_component`,
-`add_resource`, `connect`, `set_parameter`, `validate_model`, `run`, `get_results`,
+`add_resource`, `set_costs`, `connect`, `set_parameter`, `validate_model`, `run`, `get_results`,
 `get_metric`, `list_metrics`, `analyze_bottlenecks`, `critical_path`, `explain`, `diagram`, `animate`,
 `run_experiment`, `compare_scenarios`, `sweep`, `sensitivity`, `optimize`,
 `import_measurements`, `replay_items`, `propose_specs`, `validate_against_measurements`, `describe_measurements`,
@@ -543,7 +543,9 @@ predicted and measured value with its relative error, and `proxim calibrate MODE
 measurements. Metrics are matched by component name (a measured component `s` with
 durations maps onto `components.s.service.*`, with waits onto `components.s.wait.*`); when
 the names differ, name the mapping yourself: `--map components.brain_poll.batch_age.p50=brain-pickup:duration:p50`,
-that is `<metric path>=<measured component>:<duration|wait>:<stat>`. The Python form is the
+that is `<metric path>=<measured component>:<duration|wait>:<stat>`. A number you measured
+yourself goes straight in: `--map last_completion=18.8s` sets a batch's finishing time against a
+stopwatch. The Python form is the
 same tuple: `{"components.brain_poll.batch_age.p50": ("brain-pickup", "duration", "p50")}`.
 `proxim experiment` prints paired differences against the first scenario (mean difference,
 confidence interval, p-value), and the JSON form carries them under `comparisons`.

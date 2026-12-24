@@ -565,10 +565,39 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
     return "\n".join(lines)
 
 
+def _experiment_notes(exp) -> list[str]:
+    """What a reader of the tables must know about the runs behind them: runs that stand for others, and the
+    warnings a single `run` would have printed about a run that was cut short or outlasted its work."""
+    lines = []
+    names = list(exp.scenarios)
+    once = [n for n, reps in exp.scenarios.items() if reps.n > 1 and any(r.get("stands_for_seed") is not None
+                                                                         for r in reps.results)]
+    if once:
+        which = "this model" if len(once) == len(names) else ", ".join(once)
+        lines += [f"Nothing in {which} is drawn at random, so every seed gives the same run: one run was made "
+                  f"per scenario and stands for all {exp.scenarios[once[0]].n} replications.", ""]
+    said: dict[str, list[str]] = {}
+    for name, reps in exp.scenarios.items():
+        if not reps.results:
+            continue
+        try:
+            found = warnings(reps.results[0])
+        except Exception:               # a note is not worth failing the report for
+            continue
+        for w in found:
+            if w.get("kind") in ("ran_out_of_work", "stopped_early", "replay_cut_short"):
+                said.setdefault(w["message"], []).append(name)
+    for message, where in said.items():
+        scope = "" if len(where) == len(names) else f" ({', '.join(where)})"
+        lines += [f"Note{scope}: {message}.", ""]
+    return lines
+
+
 def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str:
     base = next(iter(exp.scenarios))
     lines = [f"# {title}", "", f"Replications per scenario: {next(iter(exp.scenarios.values())).n} "
              f"(same seeds in every scenario, so differences are paired)", ""]
+    lines += _experiment_notes(exp)
     for metric in metrics:
         lines += [f"## {metric}", ""]
         dim = metric_dimension(metric)
