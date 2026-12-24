@@ -9,6 +9,9 @@ from ..monitors import SampleMonitor
 from .base import spec_value, Component, Item, Param, registry, resolve_attr
 
 
+STEP_KEYS = ["name", "deps", "duration", "attrs", "kind", "failure", "when", "spec"]
+
+
 class _JobState:
     __slots__ = ("job", "remaining", "dispatched", "finished", "service", "started", "failed", "skipped")
 
@@ -54,6 +57,13 @@ class Pipeline(Component):
         for s in steps:
             if not isinstance(s, dict) or "name" not in s:
                 raise ModelError(f"{name}: each step needs a name")
+            unknown = [k for k in s if k not in STEP_KEYS]
+            if unknown:
+                import difflib
+                near = difflib.get_close_matches(str(unknown[0]), STEP_KEYS, n=1, cutoff=0.5)
+                raise ModelError(f"{name}: step {s['name']!r}: unknown key {unknown[0]!r}"
+                                 + (f"; did you mean {near[0]!r}?" if near else "")
+                                 + f" (a step has {', '.join(STEP_KEYS)})")
             if s["name"] in names:
                 raise ModelError(f"{name}: duplicate step {s['name']!r}")
             names.add(s["name"])

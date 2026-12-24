@@ -50,6 +50,9 @@ def _emit(obj: Any, fmt: str) -> None:
 
 def cmd_validate(a) -> int:
     m = Model.load(a.model)
+    overrides = _parse_overrides(getattr(a, "override", None))
+    if overrides:
+        m = m.with_overrides(overrides)
     problems = m.validate()
     for p in problems:
         print(f"{p.severity}: {p.component}: {p.message}")
@@ -940,6 +943,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("validate", help="check a model file")
     p.add_argument("model")
+    p.add_argument("--override", action="append", metavar="PATH=VALUE",
+                   help="check the model with this parameter changed, as `run --override` would run it (repeatable)")
     p.set_defaults(fn=cmd_validate)
 
     p = sub.add_parser("run", help="run a model once and report")

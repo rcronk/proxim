@@ -277,6 +277,9 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
     out = []
     params = _component_params(r)
     source_kinds = _source_kinds(r, params)
+    for name, c in r.components.items():
+        for text in c.get("settings_ignored") or []:
+            out.append({"kind": "setting_ignored", "component": name, "severity": "warning", "message": text})
     # no Sink and work still being done: a closed loop, where a fixed population circulates and nothing completes
     closed = _closed_loop(r)
     if closed:
@@ -639,8 +642,11 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
     if cp:
         lines += ["## Critical path", ""]
         for name, c in cp.items():
+            top = [p["count"] for p in c.get("paths") or []]
+            tie = sum(1 for n in top if n == top[0]) - 1 if top else 0
             lines.append(f"**{name}**: most common path `{' -> '.join(c['most_common'])}` "
-                         f"(a step's share is how often it lay on the longest chain; zero-duration steps are rarely on it)")
+                         + (f"({tie} other path{'s' if tie > 1 else ''} as common) " if tie else "")
+                         + f"(a step's share is how often it lay on the longest chain; zero-duration steps are rarely on it)")
             lines.append("")
             cond = any("skipped" in v for v in c["steps"].values())     # some steps run only for some jobs
             lines += [_table(["step", "on critical path", "mean duration", "mean wait"] + (["skipped"] if cond else []),

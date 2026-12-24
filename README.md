@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 468 tests).
+and each is traced to a test (`uv run pytest`, 478 tests).
 
 ## Install
 
@@ -302,7 +302,10 @@ and `at_closing: clear` sends the queue away when the last server goes off duty 
 keeps it for the next shift. Those items leave by the Server's `left` port, or leave the model when
 nothing is connected there. The Server reports `left`, `left_share` (of its arrivals), `balked` and
 `left_wait` (of those that waited), and the report lists them under "Items that gave up". A price on
-each one is `per_left` under `costs`.
+each one is `per_left` under `costs`. An item that left is not one of the completed, even when `left` leads
+to a Sink: it earns no `value`, stays out of the item latency, and is counted as `items.<kind>.left`;
+sent on to another Server and served there, it completes like any other. `left_share` is of everything
+that arrived, those still waiting included.
 
 ```yaml
 - name: baristas
@@ -337,6 +340,48 @@ proxim run examples/machine_shop.yaml --duration "8 weeks" --warmup "1 week"
 
 Clock times need no quotes in a model file: proxim reads `17:00` as written (plain YAML 1.1 would
 make it the number 1020).
+
+### A job made of steps
+
+A `Pipeline` holds each job while its steps run. It sends every step that is ready out of `steps`
+as an item of its own, whatever serves it sends it back to `done`, and when the last step is home
+the job leaves by `out` (or by `failed`, when a step failed and that port is connected).
+
+```yaml
+components:
+  - name: pushes
+    type: Source
+    params:
+      interarrival: {dist: exponential, mean: 10 min}
+      kind: run
+      attrs: {change: {dist: choice, values: [code, docs], weights: [0.7, 0.3]}}
+  - name: ci
+    type: Pipeline
+    params:
+      steps:
+        - {name: plan, duration: 20 s}
+        - {name: build, duration: {dist: lognormal, mean: 6 min, std: 2 min}, deps: [plan], when: {change: code}}
+        - {name: test, duration: 12 min, deps: [build], when: {change: code}, failure: 0.05}
+        - {name: docs, duration: 3 min, deps: [plan]}
+        - {name: gate, duration: 5 s, deps: [test, docs]}
+  - name: runners
+    type: Server
+    params: {capacity: 4}
+  - name: green
+    type: Sink
+connections:
+  - {from: pushes, to: ci.in}
+  - {from: ci.steps, to: runners}        # steps out to whatever does the work ...
+  - {from: runners, to: ci.done}         # ... and home again
+  - {from: ci.out, to: green}
+```
+
+A step has `name`, `deps` (the steps that must finish first), `duration`, `failure` (a probability),
+`attrs` and `kind` for the step item, `when`, and `spec` to take all that from the library. A step
+whose `when` does not match the job is skipped for that job: done at once, no runner, and what
+depended on it goes ahead. `validate` warns of a `when` that no Source's `attrs` can meet. The
+report's "Critical path" table says how often each step lay on the longest chain and how often it
+was skipped. The job's own "wait" is not the steps' waits: read those from the step table.
 
 ### What a run costs
 

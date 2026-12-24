@@ -111,6 +111,9 @@ def check_names(costs: dict | None, components: dict, resources: dict, shared: d
         elif "per_left" in amounts and getattr(components[name], "type_name", None) != "Server":
             problems.append(f"costs.components.{name}: per_left is for a Server that items can leave unserved "
                             f"(patience, balk_at, at_closing: clear); {name} is a {components[name].type_name}")
+        elif "per_left" in amounts and not _can_leave(components[name]):
+            problems.append(f"costs.components.{name}: per_left prices items that leave {name} unserved, and none can: "
+                            "it has no patience, no balk_at and no at_closing: clear")
         elif name in shared and ("per_hour" in amounts or "per_busy_hour" in amounts):
             problems.append(f"costs.components.{name}: {name} has no servers of its own, it draws on the resource "
                             f"{shared[name]!r}; put per_hour and per_busy_hour under costs.resources.{shared[name]}")
@@ -121,6 +124,11 @@ def check_names(costs: dict | None, components: dict, resources: dict, shared: d
                 (f"; did you mean {near[0]!r}?" if near else "")
             problems.append(f"costs.resources names {name!r}, which is not a resource{where}")
     return problems
+
+
+def _can_leave(comp) -> bool:
+    v = getattr(comp, "values", {}) or {}
+    return v.get("patience") is not None or v.get("balk_at") is not None or v.get("at_closing") == "clear"
 
 
 def check_kinds(costs: dict | None, kinds: set[str]) -> list[str]:

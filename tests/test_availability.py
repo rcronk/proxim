@@ -385,3 +385,85 @@ def test_cmp12_balking_at_a_shared_resource_is_warned_about():
                                         {"name": "done", "type": "Sink"}],
                          "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
     assert any("balk_at applies to a Server's own queue" in p.message for p in m.validate())
+
+
+# ---- cold-drive round on giving up, balking and conditional steps (2026-12-24) -----------------------------
+
+def _desk(server, left_to=None, source=None, extra=(), costs=None):
+    comps = [{"name": "src", "type": "Source", "params": source or {"count": 10, "interarrival": 60, "kind": "call"}},
+             {"name": "desk", "type": "Server", "params": server},
+             {"name": "done", "type": "Sink"}, {"name": "gone", "type": "Sink"}, *extra]
+    conns = [{"from": "src", "to": "desk"}, {"from": "desk", "to": "done"},
+             {"from": "desk.left", "to": left_to or "gone"}]
+    if left_to:
+        conns.append({"from": left_to, "to": "gone"})
+    d = {"components": comps, "connections": conns}
+    if costs:
+        d["costs"] = costs
+    return Model.from_dict(d)
+
+
+def test_round_an_item_that_left_is_not_one_of_the_completed():
+    # ten calls a minute apart, 156 s each, balk at one waiting: five served, five turned away to a Sink.
+    # The five that left earn nothing and do not pull the latency down.
+    m = _desk({"service_time": 156, "balk_at": 1}, costs={"components": {"desk": {"per_left": 10}},
+                                                          "items": {"call": {"value": 20}}})
+    r = m.run()
+    assert (r.components["done"]["in_count"], r.components["gone"]["in_count"]) == (5, 5)
+    assert r.items["call"]["completed"] == 5 and r.items["call"]["left"] == 5
+    assert r.items["call"]["latency"]["mean"] == pytest.approx(252)
+    assert r.cost["revenue"] == 100 and r.cost["components"]["desk"]["left"] == 50
+    assert r.wip["call"]["current"] == 0
+
+
+def test_round_an_item_served_elsewhere_after_leaving_is_completed():
+    m = _desk({"service_time": 156, "balk_at": 1}, left_to="second_line",
+              extra=[{"name": "second_line", "type": "Server", "params": {"service_time": 30}}])
+    r = m.run()
+    assert r.items["call"]["completed"] == 10 and "left" not in r.items["call"]
+
+
+def test_round_the_share_that_left_is_of_everything_that_arrived():
+    # twelve jobs at 00:00, twenty minutes each, on duty for the first hour, cleared at closing; in two hours
+    # three are served, nine are sent away at 01:00: nine of twelve
+    r = run({"shifts": [{"from": "00:00", "to": "01:00"}], "at_closing": "clear", "service_time": "20 min"},
+            source={"type": "Source", "count": 12}, duration=2 * H)
+    assert r.components["srv"]["left_share"] == pytest.approx(0.75) and r.components["srv"]["arrived"] == 12
+    # and with patience longer than the run: none has left yet, and those still waiting are arrivals too
+    r = run({"patience": "10 h", "service_time": "20 min"}, source={"type": "Source", "count": 12}, duration=H)
+    assert r.components["srv"]["left_share"] == 0 and r.components["srv"]["arrived"] == 12
+
+
+def test_round_a_server_coming_free_at_that_instant_takes_the_arrival():
+    # arrivals at 0, 60, 120 ... 540 s, three minutes each, no waiting room: 0, 180, 360 and 540 are served
+    r = run({"balk_at": 0, "service_time": 180}, source={"type": "Source", "count": 10, "interarrival": 60})
+    assert (r.components["srv"]["out_count"], r.components["srv"]["balked"]) == (4, 6)
+
+
+def test_round_values_that_mean_nothing_are_refused():
+    for params, msg in (({"patience": "-2 min"}, "patience must be nothing or more"),
+                        ({"balk_at": -1}, "balk_at is a whole number"), ({"balk_at": 1.5}, "balk_at is a whole number")):
+        with pytest.raises(ModelError, match=msg):
+            run(params, items=1)
+    m = _desk({"service_time": 10}, costs={"components": {"desk": {"per_left": 10}}})
+    assert any("none can" in p.message for p in m.validate())
+
+
+def test_round_a_setting_that_does_nothing_is_said_in_the_run_report():
+    m = Model.from_dict({"resources": {"crew": {"capacity": 1}},
+                         "components": [{"name": "src", "type": "Source", "params": {"count": 3, "work": 1}},
+                                        {"name": "srv", "type": "Server", "params": {"balk_at": 1, "resource": "crew"}},
+                                        {"name": "done", "type": "Sink"}],
+                         "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
+    r = m.run()
+    assert any(w["kind"] == "setting_ignored" and "balk_at" in w["message"] for w in analysis.warnings(r))
+    assert "balk_at applies to a Server's own queue" in analysis.report(r)
+
+
+def test_round_validate_takes_overrides(tmp_path, capsys):
+    import yaml
+    from proxim.cli import main
+    f = tmp_path / "m.yaml"
+    f.write_text(yaml.safe_dump(_desk({"service_time": 10}).to_dict()))
+    assert main(["validate", str(f), "--override", "desk.at_closing=clear"]) == 0
+    assert "at_closing does nothing without shifts" in capsys.readouterr().out

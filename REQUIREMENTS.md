@@ -1023,6 +1023,29 @@ Erlang B (two servers, 1.5 erlangs, no waiting room: 0.3103) and M/M/1/3 (0.1734
 0.012; and `per_left` in `costs.components`, the price of each item a Server lost. Not built:
 patience or balking while waiting for a shared resource.
 
+### Cold-drive round on giving up, balking and conditional steps (2026-12-24)
+
+An agent with the README and the CLI only. Seven of eight hand-worked checks matched at once
+(patience, cost with `per_left`, balking, clearing at closing, the three paths of a conditional
+pipeline, a `choice` mix on two runners, a call centre's best staffing found the same by
+`experiment` and `optimize`); the eighth was the tie below. No crash.
+
+| Friction | Change |
+|---|---|
+| Items that left earned their `value` and counted as completed when `left` led to a Sink, and pulled the latency down | An item that left carries a mark until a Server serves it; a Sink counts a marked item as `items.<kind>.left`, not completed. |
+| `left_share` left out the items still waiting (3 of 12 gone read 50%) | Of everything the queue accepted; `arrived` is reported. |
+| `patience`/`balk_at` on a shared-resource Server, `at_closing` without shifts: only `validate` said they do nothing | The run report's warnings say it too (`setting_ignored`). |
+| Negative `patience`, negative or fractional `balk_at` ran | Refused. `per_left` where nothing can leave is a validation error. |
+| With `balk_at: 0` an arrival at the instant a server came free was turned away | The arrival decides when the instant is over, by the items ahead of it. |
+| `wen:` on a step was ignored; `when: {chnge: code}` skipped the step for every job silently | Unknown step keys are refused with a suggestion; `validate` warns of a `when` on an attribute or value no component sets. |
+| README never showed how to wire a Pipeline | "A job made of steps", with the step keys. |
+| A Pipeline fed a fixed `count` was refused without a duration | Steps coming home to `done` are not a loop: such a model runs to its end. |
+| Three paths tied and one was named "most common" | The report says how many others are as common. |
+| `validate` took no `--override` | It does. |
+
+Not changed: the job-level "wait" of a Pipeline job is 0 (its steps' waits are in the step table;
+the README says so); `when: {}` is allowed (always runs).
+
 ### A public project's CI: CPython (2026-12-24, fourth of the four directions)
 
 The user asked whether complex public GitHub Actions projects could be analysed. They can: the

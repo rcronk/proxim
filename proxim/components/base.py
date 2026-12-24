@@ -374,6 +374,16 @@ class PortQueue:
         """The items in the queue, in no particular order."""
         return [entry[-1] for entry in self._items]
 
+    def ahead_of(self, item: Item) -> int | None:
+        """How many waiting items joined before this one; None if it is no longer waiting."""
+        if self.spec.discipline == "priority":
+            mine = next((e[1] for e in self._items if e[-1] is item), None)
+            return None if mine is None else sum(1 for e in self._items if e[1] < mine)
+        for i, entry in enumerate(self._items):
+            if entry[-1] is item:
+                return i
+        return None
+
     def remove(self, item: Item) -> float | None:
         """Take a waiting item out of the queue (it gives up). Returns how long it waited, or None if it has gone."""
         for i, entry in enumerate(self._items):
@@ -851,6 +861,9 @@ class Component:
                              "blocked_time": sum(p.blocked_time for p in self.out_ports.values())}
         d.update(self.queue_stats(now))
         d.update(self.extra_stats(now))
+        ignored = self.check() if hasattr(self, "check") else []
+        if ignored:
+            d["settings_ignored"] = ignored         # written in the model, and doing nothing: the report says so
         return d
 
     def extra_stats(self, now: float) -> dict[str, Any]:

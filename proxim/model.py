@@ -49,6 +49,33 @@ class Connection:
         return d
 
 
+def _unmet_whens(pipeline, flat) -> list[str]:
+    """Step conditions on an attribute, or a value, that nothing in the model is seen to set."""
+    seen: dict[str, set | None] = {}            # attribute -> the values it can take, None when not knowable
+    for comp in flat.values():
+        attrs = comp.raw_values.get("attrs") if hasattr(comp, "raw_values") else None
+        for k, v in (attrs or {}).items() if isinstance(attrs, dict) else ():
+            if isinstance(v, dict) and v.get("dist") == "choice" and isinstance(v.get("values"), list):
+                vals = set(map(str, v["values"]))
+            elif isinstance(v, (str, int, float, bool)):
+                vals = {str(v)}
+            else:
+                vals = None
+            seen[k] = None if (vals is None or (k in seen and seen[k] is None)) else (seen.get(k) or set()) | vals
+        if comp.type_name == "Source" and comp.values.get("replay") is not None or comp.type_name == "ExternalCall":
+            return []                           # attributes can come from a replayed list or a real call
+    out = []
+    for st in pipeline.steps:
+        for attr, allowed in st["when"].items():
+            if attr not in seen:
+                out.append(f"step {st['name']!r} runs when the job's {attr!r} matches, and no component sets an "
+                           f"attribute {attr!r} (a Source's attrs: {{{attr}: ...}}): the step is skipped for every job")
+            elif seen[attr] is not None and not (set(map(str, allowed)) & seen[attr]):
+                out.append(f"step {st['name']!r} runs when {attr} is {' or '.join(map(str, allowed))}, and {attr} is "
+                           f"only ever {', '.join(sorted(seen[attr]))}: the step is skipped for every job")
+    return out
+
+
 MODEL_KEYS = ["name", "description", "library", "resources", "components", "connections", "costs"]
 RESOURCE_FIELDS = {
     "counted": {"capacity": "count", "preemptive": None},
@@ -68,6 +95,7 @@ class SimContext:
         self._next_id = 0
         self.wip: dict[str, LevelMonitor] = {}
         self.completed: dict[str, int] = {}
+        self.left: dict[str, int] = {}
         self.latency: dict[str, SampleMonitor] = {}
         self.waited: dict[str, SampleMonitor] = {}
         self.since = engine.now          # where the statistics start: 0, then the end of the warm-up
@@ -107,6 +135,13 @@ class SimContext:
         if count:
             self.engine.item_completed()
 
+    def item_left(self, item: Item, count: bool = False) -> None:
+        """It left a Server's queue unserved: out of the system, and not one of the completed."""
+        self._wip(item.kind).decrement(self.engine.now)
+        self.left[item.kind] = self.left.get(item.kind, 0) + 1
+        if count:
+            self.engine.item_completed()
+
     def item_absorbed(self, item: Item) -> None:
         self._wip(item.kind).decrement(self.engine.now)
 
@@ -122,6 +157,7 @@ class SimContext:
         for m in self.wip.values():
             m.reset(now)
         self.completed = {}
+        self.left = {}
         for m in self.latency.values():
             m.reset()
         for m in self.waited.values():
@@ -339,6 +375,9 @@ class Model:
                     problems.append(Problem("warning", full, f"input port {i!r} is not connected"))
             for text in (comp.check() if hasattr(comp, "check") else []):
                 problems.append(Problem("warning", full, text))
+            if comp.type_name == "Pipeline":
+                for text in _unmet_whens(comp, flat):
+                    problems.append(Problem("warning", full, text))
             res = comp.values.get("resource") if "resource" in comp.param_specs else None
             if res and res not in self.resources:
                 problems.append(Problem("error", full, f"references unknown resource {res!r}"))
@@ -370,7 +409,9 @@ class Model:
         if not sources or any(c.values.get("count") is None and c.values.get("replay") is None for c in sources):
             return False
         nxt: dict[str, set[str]] = {}
-        for s, _, d, _, _ in conns:
+        for s, _, d, dp, _ in conns:
+            if dp == "done" and flat[d].type_name == "Pipeline":
+                continue                        # a step coming home is not sent out again: no loop
             nxt.setdefault(s, set()).add(d)
         state: dict[str, int] = {}
 
@@ -477,11 +518,13 @@ class Model:
         components = {full: comp.stats(now) for full, comp in flat.items()}
         resources = {name: r.stats(now) for name, r in ctx.resources.items()}
         items: dict[str, dict] = {}
-        kinds = set(ctx.completed) | set(ctx.wip)
+        kinds = set(ctx.completed) | set(ctx.wip) | set(ctx.left)
         for kind in sorted(kinds):
             n = ctx.completed.get(kind, 0)
             lat = ctx.latency.get(kind, SampleMonitor()).summary()
             items[kind] = {"completed": n, "throughput": (n / measured) if measured > 0 else 0.0, "latency": lat}
+            if ctx.left.get(kind):
+                items[kind]["left"] = ctx.left[kind]                    # left a Server's queue unserved
             if kind in ctx.waited:
                 items[kind]["wait"] = ctx.waited[kind].summary()        # time in queues along the way, per item
         wip = {}

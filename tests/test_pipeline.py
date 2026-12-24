@@ -187,3 +187,30 @@ def test_cmp6_a_when_that_is_not_a_mapping_is_refused():
     from proxim.errors import ModelError
     with pytest.raises(ModelError, match="when must be a mapping"):
         _when_model({}, [{"name": "a", "duration": 1, "when": "code"}])
+
+
+def test_round_a_misspelt_step_key_is_refused_and_an_unmeetable_when_is_warned_about():
+    import pytest
+    from proxim.errors import ModelError
+    with pytest.raises(ModelError, match="unknown key 'wen'; did you mean 'when'"):
+        _when_model({}, [{"name": "a", "duration": 1, "wen": {"change": "code"}}])
+    msgs = lambda m: [p.message for p in m.validate() if p.severity == "warning"]
+    m = _when_model({"attrs": {"change": "code"}}, [{"name": "a", "duration": 1, "when": {"chnge": "code"}}])
+    assert any("no component sets an attribute 'chnge'" in t for t in msgs(m))
+    m = _when_model({"attrs": {"change": {"dist": "choice", "values": ["code", "docs"]}}},
+                    [{"name": "a", "duration": 1, "when": {"change": "cod"}}])
+    assert any("change is only ever code, docs" in t for t in msgs(m))
+    assert not msgs(_when_model({"attrs": {"change": "code"}}, WHEN_STEPS))
+
+
+def test_round_a_pipeline_fed_a_fixed_number_of_jobs_runs_to_its_end_unasked():
+    r = _when_model({"count": 6, "attrs": {"change": "code"}}, WHEN_STEPS).run()
+    assert r.components["green"]["in_count"] == 6 and r.end_time == 632      # the last arrives at 600 s and takes 32
+
+
+def test_round_paths_as_common_as_the_most_common_are_mentioned():
+    from proxim import analysis
+    mix = {"change": {"dist": "choice", "values": ["code", "docs"]}}
+    r = _when_model({"count": 2, "attrs": mix}, WHEN_STEPS).run(seed=1)
+    paths = r.components["p"]["critical_path"]["paths"]
+    assert ("other path as common" in analysis.report(r)) == (len(paths) == 2 and paths[0]["count"] == paths[1]["count"])

@@ -303,7 +303,11 @@ class Sink(Component):
         waited = self._account_stages(item)
         if keep and len(self.items) < cap:
             self.items.append(item.to_dict())
-        self.ctx.item_completed(item, count=count, waited=waited)
+        if item.meta.get("unserved"):
+            # it gave up, turned away or was sent away, and nobody served it since: it has left, not completed
+            self.ctx.item_left(item, count=count)
+        else:
+            self.ctx.item_completed(item, count=count, waited=waited)
         # A batch reaching a sink completes its members too: each gets the batch's stages
         # (closed entries) and its latency is measured from its own creation. Members do not
         # count toward an `items=` stop criterion, which counts what arrives at sinks.
@@ -420,6 +424,18 @@ class Server(Component):
             const = val.value if isinstance(val, Constant) else val if isinstance(val, (int, float)) else None
             if const is not None and (const < 0 or (key == "uptime" and const == 0)):
                 raise ModelError(f"{name}: {key} must be {least}, not {const}")
+        val = v.get("patience")
+        const = val.value if isinstance(val, Constant) else val if isinstance(val, (int, float)) else None
+        if const is not None and const < 0:
+            raise ModelError(f"{name}: patience must be nothing or more, not {const}")
+        if v.get("balk_at") is not None:
+            try:
+                n = float(self.param("balk_at"))
+            except (TypeError, ValueError):
+                n = -1.0
+            if n < 0 or n != int(n):
+                raise ModelError(f"{name}: balk_at is a whole number of items already waiting, 0 or more, "
+                                 f"not {self.raw_values.get('balk_at')!r}")
         if up is not None and self.param("uptime_counts") == "busy" and self.param("breakdowns") == "all":
             raise ModelError(f"{name}: `breakdowns: all` takes every server down at once, which goes by the clock; "
                              "it does not go with `uptime_counts: busy`")
@@ -549,8 +565,13 @@ class Server(Component):
             # the queue calls this only for an item that has to wait, with the item already counted in it
             # (a free server about to take one of them is not a queue: those are not counted)
             if balk is not None and len(q) - 1 - len(q._getters) >= balk:
-                self._give_up(item, balked=True)
-            elif patient:
+                # decided when the instant is over: a server that comes free at this very moment takes it first
+                look = self.engine.event()
+                look._ok, look._value = True, None
+                look.callbacks.append(lambda _e, item=item: q.ahead_of(item) is not None and q.ahead_of(item) >= balk
+                                      and self._give_up(item, balked=True))
+                self.engine._env.schedule(look, 2, 0.0)
+            if patient:
                 limit = max(0.0, float(self.sample("patience", item)))
                 self.engine.timeout(limit).callbacks.append(lambda _e, item=item: self._give_up(item))
         q.on_enter = joined
@@ -560,6 +581,7 @@ class Server(Component):
         if waited is None:
             return                              # already being served, or already gone
         self.left += 1
+        item.meta["unserved"] = self.full_name      # until a Server serves it: a Sink does not count it as completed
         if balked:
             self.balked += 1                    # it never waited: its zero is kept out of the waits of those who did
         else:
@@ -570,7 +592,7 @@ class Server(Component):
             self.engine.process(self._send_left(item))
         else:
             item.exit(self.now)
-            self.ctx.item_absorbed(item)
+            self.ctx.item_left(item)
 
     def _send_left(self, item):
         yield self.send("left", item)
@@ -735,6 +757,7 @@ class Server(Component):
         yield from self._do_service(item)
 
     def _do_service(self, item, unit=None):
+        item.meta.pop("unserved", None)             # it left another Server's queue, and is served here after all
         duration = self.service_time(item)
         mode = self.param("preempt_mode")
         if self._shared:
@@ -776,7 +799,9 @@ class Server(Component):
             if self.values.get("balk_at") is not None:
                 d["balked"] = self.balked
             d["left_wait"] = self.left_wait.summary()
-            arrived = self.in_count + self.left
+            q = self.in_ports["in"].queue
+            arrived = q.accepted if q is not None else self.in_count + self.left   # served, left, or still waiting
+            d["arrived"] = arrived
             d["left_share"] = self.left / arrived if arrived else 0.0
         if self._gated:
             able = self.able.time_weighted_mean(now)
