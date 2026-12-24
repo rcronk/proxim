@@ -240,3 +240,88 @@ def test_cmp6_a_job_can_go_on_after_a_step_fails_as_a_ci_run_does():
     assert st["f"]["not_run"] == 3                                   # it needed d, which needed b
     assert stop.components["p"]["steps"]["e"]["duration"]["count"] == 0
     assert go.wip["run"]["current"] == 0 and go.components["pool"]["out_count"] == 3 * 4
+
+
+def _replaced(src, steps, pool, resources=None, extra=(), conns=()):
+    from proxim.model import Model
+    d = {"components": [
+        {"name": "src", "type": "Source", "params": {"kind": "run", **src}},
+        {"name": "p", "type": "Pipeline", "params": {"steps": steps, "supersede_by": "branch"}},
+        {"name": "pool", "type": "Server", "params": pool},
+        {"name": "green", "type": "Sink"}, *extra],
+        "connections": [{"from": "src", "to": "p.in"}, {"from": "p.steps", "to": "pool"},
+                        {"from": "pool", "to": "p.done"}, {"from": "p.out", "to": "green"}, *conns]}
+    if resources:
+        d["resources"] = resources
+    return Model.from_dict(d).run()
+
+
+def test_cmp6_a_newer_job_with_the_same_attribute_replaces_the_one_running():
+    # one branch, a push every 10 s, a run of one 25 s step: each run is replaced 10 s in, and only the last ends.
+    # Arrivals at 10..50; the fifth runs 50 -> 75. The four replaced ones each cost 10 s of the pool's time.
+    r = _replaced({"count": 5, "interarrival": 10, "attrs": {"branch": "b"}}, [{"name": "a", "duration": 25}],
+                  {"capacity": 10})
+    p, pool = r.components["p"], r.components["pool"]
+    assert p["jobs_superseded"] == 4 and p["jobs_completed"] == 1 and p["jobs_active"] == 0
+    assert p["superseded_after"]["mean"] == 10 and p["steps"]["a"]["cancelled"] == 4
+    assert pool["withdrawn"] == 4 and pool["withdrawn_work"] == 40 and pool["out_count"] == 1
+    assert pool["service"]["count"] == 1                      # a stopped step is not a service sample
+    assert r.items["run"]["left"] == 4 and r.items["run"]["completed"] == 1
+    assert r.wip["run"]["current"] == 0 and r.wip["step"]["current"] == 0
+    assert r.components["green"]["latency"]["max"] == 25
+
+
+def test_cmp6_a_replaced_jobs_waiting_steps_leave_their_queue():
+    # two 25 s steps side by side on one server: `a` is worked on, `b` waits. Ten seconds in the job is replaced:
+    # `a` is stopped, `b` is taken out of the queue, and the new job's `a` starts at once, not behind the old `b`.
+    r = _replaced({"count": 2, "interarrival": 10, "attrs": {"branch": "b"}},
+                  [{"name": "a", "duration": 25}, {"name": "b", "duration": 25}], {"capacity": 1})
+    p, pool = r.components["p"], r.components["pool"]
+    assert p["jobs_superseded"] == 1 and p["steps"]["a"]["cancelled"] == 1 == p["steps"]["b"]["cancelled"]
+    assert pool["withdrawn"] == 1 and pool["withdrawn_work"] == 10    # only `a` had been started
+    assert r.components["green"]["latency"]["max"] == 50              # second job: 20 -> 45 -> 70
+    assert r.wip["step"]["current"] == 0 and pool["queue_length"]["current"] == 0
+
+
+def test_cmp6_replacing_goes_by_the_attributes_value_and_a_finished_job_is_not_replaced():
+    # two branches by turns, each pushed every 20 s, a 15 s run: nothing is replaced. With a 25 s run every job
+    # but the last on each branch is.
+    src = {"replay": [{"at": 10 * i, "branch": "xy"[i % 2]} for i in range(6)]}
+    quick = _replaced(src, [{"name": "a", "duration": 15}], {"capacity": 10})
+    assert quick.components["p"]["jobs_superseded"] == 0 and quick.components["p"]["jobs_completed"] == 6
+    slow = _replaced(src, [{"name": "a", "duration": 25}], {"capacity": 10})
+    assert slow.components["p"]["jobs_superseded"] == 4 and slow.components["p"]["jobs_completed"] == 2
+
+
+def test_cmp6_a_job_without_the_attribute_is_never_replaced():
+    r = _replaced({"count": 5, "interarrival": 10}, [{"name": "a", "duration": 25}], {"capacity": 10})
+    assert r.components["p"]["jobs_superseded"] == 0 and r.components["p"]["jobs_completed"] == 5
+    assert "withdrawn" not in r.components["pool"]
+
+
+def test_cmp6_a_replaced_job_waiting_for_a_shared_resource_gives_up_its_place():
+    # a limit of one shared by the pool: job 1's `a` holds it, `b` waits for it. Replaced at 10 s: `a` lets go,
+    # `b` stops waiting, and job 2 gets the limit at once.
+    r = _replaced({"count": 2, "interarrival": 10, "attrs": {"branch": "b"}},
+                  [{"name": "a", "duration": 25}, {"name": "b", "duration": 25}], {"resource": "limit"},
+                  resources={"limit": {"capacity": 1}})
+    pool = r.components["pool"]
+    assert pool["withdrawn"] == 2 and pool["withdrawn_work"] == 10
+    assert r.components["green"]["latency"]["max"] == 50 and r.wip["step"]["current"] == 0
+    assert r.resources["limit"]["in_use"]["current"] == 0 if "in_use" in r.resources["limit"] else True
+
+
+def test_cmp6_replaced_jobs_can_be_sent_somewhere_and_are_not_completed_there():
+    r = _replaced({"count": 3, "interarrival": 10, "attrs": {"branch": "b"}}, [{"name": "a", "duration": 25}],
+                  {"capacity": 10}, extra=[{"name": "gone", "type": "Sink"}],
+                  conns=[{"from": "p.superseded", "to": "gone"}])
+    assert r.components["gone"]["in_count"] == 2
+    assert r.items["run"]["completed"] == 1 and r.items["run"]["left"] == 2
+
+
+def test_cmp6_a_step_on_a_server_with_shifts_is_stopped_when_its_job_is_replaced():
+    r = _replaced({"count": 2, "interarrival": 10, "attrs": {"branch": "b"}}, [{"name": "a", "duration": 25}],
+                  {"capacity": 1, "uptime": 100000, "downtime": 1})
+    pool = r.components["pool"]
+    assert pool["withdrawn"] == 1 and pool["withdrawn_work"] == 10
+    assert r.components["green"]["latency"]["max"] == 25

@@ -1088,13 +1088,49 @@ which of 215 jobs run, reusable workflows, runners from four providers, 43% of r
 | Waits at GitHub's standard macOS and Windows runners | Two shared resources (5 and 55, the most ever seen at once). A Server on a shared resource reported a wait of 0: it now reports the wait for the resource (RES). |
 | Dependencies among 215 jobs | The workflow's `needs` between callers; inside a reusable workflow, inferred from the history (created only after the other finished, nine runs in ten). |
 
-Checked against the history: median time to all jobs done 19.8 min (19.1 measured), p90 23.6
-(26.2), 72% green (73%), 163 runner-minutes a run (162). Findings are in the README. Not
+Checked against the history (six replications): median time to all jobs done 19.9 min (19.1
+measured), p90 23.5 (26.2), 74% green (73%), 160 runner-minutes a run (162). Findings are in the README. Not
 reproduced: the size of Monday's pile-up (a third to a half of the measured waiting; the limits
 are shared with repositories this history does not show); cancelled runs; jobs that ran in some
 runs of a kind and not others (the bench and review jobs ran in 80% of `code` runs and are modelled
 as always). Prices are not modelled (three providers): costs count runner-minutes. The raw
 history stays out of the repository; the fitted specs (216 files, 0.9 MB) are in.
+
+### A newer job replaces the one running, and a cold-drive round on failing steps (2026-12-24)
+
+CMP-6 `supersede_by: <attribute>` on a Pipeline: a job arriving with the same value as one still
+running cancels it (a CI run cancelled by a newer push; 108 of uv's 126 cancelled runs were
+followed within two minutes by a push to the same branch). The older job's waiting steps leave
+their queues, steps in service stop where they are on a plain, gated or shared-resource Server
+(`withdrawn`, `withdrawn_work`; the time stays spent and priced), and the job leaves by
+`superseded` or is counted as left. Tests: `tests/test_pipeline.py` (`test_cmp6_a_newer_job…`
+and the six after it).
+
+Checked on uv's history with nothing fitted (all 294 runs replayed at their real times and
+branches): 131 runs cancelled (126 measured), half within 323 s (368 s); 35,873 runner-minutes
+in four days (35,302), 8,781 of them in cancelled runs (8,234). With no cancelling the same
+pushes use 44,552. Monday's macOS waiting is not explained by the cancelled runs (13.5 h
+modelled, 43.6 h measured).
+
+The agent (README and CLI only) worked five tasks by hand first: `on_failure` stop and continue,
+a `when` step, two steps on a shared lock, the uv example, and deliberate mistakes. Every hand
+figure matched. Tests in `tests/test_agent_round_supersede.py`.
+
+| Found | Change |
+|---|---|
+| `on_failure` was described only in the uv story | README "A job made of steps" gives both values, the default, and that under `stop` steps already out finish first. |
+| `not_run` existed only under `continue`; the Critical path table had no such column | Counted under `stop` too; the table gains "not run". |
+| Critical-path shares are of successful jobs, unsaid | The report says so when jobs failed. |
+| The README's uv figures were from one seed and did not match the documented command | The table is now the mean of six replications of the command it prints (19.9 min, 23.5, 74%, 160), with the spread. |
+| No way to switch a step off; "without the bench jobs" did not say how | Step key `skip: true`, and `--override <pipeline>.steps.<step>.skip=true`; the README gives the command. |
+| `metrics` printed a count as `1.123e+04` | Numbers from ten thousand up are printed in full. |
+| A dependency cycle did not name its steps; a bad `failure` gave neither value nor range | Both do. |
+| A step attribute naming no output of a `by_attr` FanOut went to the default in silence | `validate` warns, naming the step, the value and where the items go. |
+| A Server on a shared resource showed "queue max 1" with no wait | An item that takes a free unit at once is not counted as waiting. |
+| Per-step run counts only under `duration.count` | `steps.<step>.runs`. |
+
+Not changed: a counted resource of capacity 1 is reported as `exclusive` (they are the same
+thing); `validate` exits 1 for an invalid model and 2 for one it cannot load.
 
 ### Changes from the cold-drive agent round on costs (2026-12-24)
 

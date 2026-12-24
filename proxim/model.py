@@ -73,7 +73,36 @@ def _unmet_whens(pipeline, flat) -> list[str]:
             elif seen[attr] is not None and not (set(map(str, allowed)) & seen[attr]):
                 out.append(f"step {st['name']!r} runs when {attr} is {' or '.join(map(str, allowed))}, and {attr} is "
                            f"only ever {', '.join(sorted(seen[attr]))}: the step is skipped for every job")
+    by = pipeline.values.get("supersede_by")
+    if by and by not in seen:
+        out.append(f"supersede_by is {by!r}, and no component sets an attribute {by!r} (a Source's attrs: "
+                   f"{{{by}: ...}}): no job is ever replaced")
     return out
+
+
+def _unrouted_values(fanout, flat) -> list[str]:
+    """Values of the attribute a by_attr FanOut routes on that name none of its outputs."""
+    attr = fanout.values.get("attr")
+    outs = set(fanout.output_names)
+    found: dict[str, str] = {}                  # value -> where it is set
+
+    def note(v, where):
+        if isinstance(v, dict) and v.get("dist") == "choice" and isinstance(v.get("values"), list):
+            for x in v["values"]:
+                found.setdefault(str(x), where)
+        elif isinstance(v, (str, int, float)) and not isinstance(v, bool):
+            found.setdefault(str(v), where)
+    for full, comp in flat.items():
+        attrs = comp.raw_values.get("attrs") if hasattr(comp, "raw_values") else None
+        if isinstance(attrs, dict) and attr in attrs:
+            note(attrs[attr], full)
+        for st in getattr(comp, "steps", None) or [] if comp.type_name == "Pipeline" else []:
+            if attr in st["attrs"]:
+                note(st["attrs"][attr], f"{full} step {st['name']!r}")
+    default = fanout.values.get("default")
+    return [f"{where} sets {attr} to {v!r}, which is not one of this FanOut's outputs ({', '.join(sorted(outs))}): "
+            + (f"those items go to the default, {default!r}" if default else "there is no default, so the run stops there")
+            for v, where in found.items() if v not in outs]
 
 
 MODEL_KEYS = ["name", "description", "library", "resources", "components", "connections", "costs"]
@@ -377,6 +406,9 @@ class Model:
                 problems.append(Problem("warning", full, text))
             if comp.type_name == "Pipeline":
                 for text in _unmet_whens(comp, flat):
+                    problems.append(Problem("warning", full, text))
+            if comp.type_name == "FanOut" and comp.values.get("policy") == "by_attr" and comp.values.get("attr"):
+                for text in _unrouted_values(comp, flat):
                     problems.append(Problem("warning", full, text))
             res = comp.values.get("resource") if "resource" in comp.param_specs else None
             if res and res not in self.resources:
@@ -770,8 +802,12 @@ class Model:
         step = next((st for st in steps if isinstance(st, dict) and st.get("name") == step_name), None)
         if step is None:
             raise ModelError(f"override {full!r}: unknown step {step_name!r}; steps: {[st.get('name') for st in steps]}")
+        if field == "skip":
+            step["skip"] = value
+            return
         if field not in ("duration", "failure"):
-            raise ModelError(f"override {full!r}: a step takes 'duration' or 'failure', not {field!r}")
+            raise ModelError(f"override {full!r}: a step takes 'duration', 'failure' or 'skip' (skip=true switches "
+                             f"the step off), not {field!r}")
         if value is None:
             step.pop(field, None)
             return

@@ -450,7 +450,10 @@ def _f(v: Any, dim: str | None = None) -> str:
     if isinstance(v, (float, np.floating)):
         if dim:
             return format_quantity(0.0 if abs(float(v)) < 1e-9 else float(v), dim)
-        return f"{float(v):.4g}"
+        x = float(v)
+        if 1e4 <= abs(x) < 1e15:                # a count or a large amount: in full, not 1.123e+04
+            return f"{x:.0f}"
+        return f"{x:.4g}"
     return str(v)
 
 
@@ -649,10 +652,17 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                          + f"(a step's share is how often it lay on the longest chain; zero-duration steps are rarely on it)")
             lines.append("")
             cond = any("skipped" in v for v in c["steps"].values())     # some steps run only for some jobs
-            lines += [_table(["step", "on critical path", "mean duration", "mean wait"] + (["skipped"] if cond else []),
+            lost = any("not_run" in v for v in c["steps"].values())     # some never started: an earlier step failed
+            lines += [_table(["step", "on critical path", "mean duration", "mean wait"] + (["skipped"] if cond else [])
+                             + (["not run"] if lost else []),
                              [[s, f"{v['on_path_fraction']:.0%}", _f(v["mean_duration"], "time"), _f(v["mean_wait"], "time")]
                               + ([str(v["skipped"]) if "skipped" in v else ""] if cond else [])
+                              + ([str(v.get("not_run", 0))] if lost else [])
                               for s, v in c["steps"].items()]), ""]
+            if lost or c.get("failed_jobs"):
+                lines += ["The shares are of the jobs that succeeded: a failed job has no critical path here."
+                          + (" A step not run never started for that job, because a step before it failed."
+                             if lost else ""), ""]
             if cond:
                 lines += ["A skipped step did not run for that job (its `when` did not match); "
                           "its durations are of the jobs it ran for.", ""]

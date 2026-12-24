@@ -6,19 +6,33 @@ from typing import Any
 
 from ..errors import ModelError
 from ..monitors import SampleMonitor
-from .base import spec_value, Component, Item, Param, registry, resolve_attr
+from .base import spec_value, Component, Item, Param, registry, resolve_attr, Withdrawal
 
 
-STEP_KEYS = ["name", "deps", "duration", "attrs", "kind", "failure", "when", "spec"]
+STEP_KEYS = ["name", "deps", "duration", "attrs", "kind", "failure", "when", "skip", "spec"]
+
+
+def _truth(v, pipeline: str, step: str) -> bool:
+    if v is None or isinstance(v, bool):
+        return bool(v)
+    if str(v).lower() in ("true", "yes", "1"):
+        return True
+    if str(v).lower() in ("false", "no", "0"):
+        return False
+    raise ModelError(f"{pipeline}: step {step!r}: skip is true or false, not {v!r}")
 
 
 class _JobState:
-    __slots__ = ("job", "remaining", "dispatched", "finished", "service", "started", "failed", "skipped")
+    __slots__ = ("job", "remaining", "dispatched", "finished", "service", "started", "failed", "skipped",
+                 "items", "cancelled", "key")
 
     def __init__(self, job: Item, steps):
         self.job = job
         self.failed: str | None = None
         self.skipped: set[str] = set()
+        self.items: dict[str, Item] = {}            # the step items out at work
+        self.cancelled = False
+        self.key = None
         self.remaining = {s["name"]: len(s.get("deps", [])) for s in steps}
         self.dispatched: dict[str, float] = {}
         self.started: dict[str, float] = {}
@@ -36,18 +50,27 @@ class Pipeline(Component):
     """
     type_name = "Pipeline"
     inputs = ["in", "done"]
-    outputs = ["steps", "out", "failed"]
-    optional_outputs = ("failed",)  # failed jobs leave by `out` (marked) when nothing is connected here
+    outputs = ["steps", "out", "failed", "superseded"]
+    # failed jobs leave by `out` (marked) when nothing is connected to `failed`; replaced jobs leave the model
+    optional_outputs = ("failed", "superseded")
     params = {
         "steps": Param(kind="list", required=True,
                        description="[{name, deps: [...], duration: <time spec>, attrs: {...}, kind: 'step', "
-                                   "failure: <probability>, when: {attr: value or [values]}}]; a failed step fails the job "
+                                   "failure: <probability>, when: {attr: value or [values]}, skip: true}]; a failed step fails the job "
                                    "and skips the rest; a step whose `when` does not match the job's attributes "
-                                   "is skipped for that job and counts as done at once"),
+                                   "is skipped for that job and counts as done at once; `skip: true` switches a step off for "
+                                   "every job (what waited on it goes ahead), e.g. --override <pipeline>.steps.<step>.skip=true"),
         "on_failure": Param(kind="string", default="stop", choices=["stop", "continue"],
                             description="when a step fails: `stop` starts no more steps of that job (those running "
                                         "finish), or `continue` skips only the steps that depended on it and runs "
                                         "the rest, as a CI run does; either way the job leaves by `failed`"),
+        "supersede_by": Param(kind="string", default=None,
+                              description="a job attribute, e.g. `branch`: a job arriving with the same value as one "
+                                          "still running replaces it. The older job is cancelled at once: its steps "
+                                          "that wait are taken out of their queues, those being worked on are "
+                                          "stopped (the time already spent stays spent), and it leaves by "
+                                          "`superseded`, or leaves the model counted as left. A job without the "
+                                          "attribute is never replaced. This is a CI run cancelled by a newer push"),
         "max_jobs": Param("count", default=1000, description="kept job records for reporting"),
     }
 
@@ -88,14 +111,15 @@ class Pipeline(Component):
                     s = {**s, "failure": sp.params["failure"]}
             failure = float(s.get("failure") or 0.0)
             if not 0.0 <= failure <= 1.0:
-                raise ModelError(f"{name}: step {s['name']!r}: failure must be a probability")
+                raise ModelError(f"{name}: step {s['name']!r}: failure is a probability, from 0 to 1, not {failure:g}")
             when = s.get("when") or {}
             if not isinstance(when, dict):
                 raise ModelError(f"{name}: step {s['name']!r}: when must be a mapping of a job attribute to the "
                                  f"value, or list of values, the step runs for, e.g. when: {{change: [code, docs]}}")
             when = {str(k): (list(v) if isinstance(v, (list, tuple, set)) else [v]) for k, v in when.items()}
             self.steps.append({"name": s["name"], "deps": list(s.get("deps", [])), "duration": duration,
-                               "attrs": attrs, "kind": kind, "spec": s.get("spec"), "failure": failure, "when": when})
+                               "attrs": attrs, "kind": kind, "spec": s.get("spec"), "failure": failure, "when": when,
+                               "skip": _truth(s.get("skip"), name, s["name"])})
         for s in self.steps:
             for d in s["deps"]:
                 if d not in names:
@@ -108,6 +132,7 @@ class Pipeline(Component):
         self._dependents = {s["name"]: [t["name"] for t in self.steps if s["name"] in t["deps"]] for s in self.steps}
         self._deps = {s["name"]: s["deps"] for s in self.steps}
         self._when = {s["name"]: s["when"] for s in self.steps}
+        self._off = {s["name"] for s in self.steps if s["skip"]}
         self._roots = [n for n in self._order if not self._deps[n]]
 
     def _toposort(self) -> list[str]:
@@ -124,7 +149,9 @@ class Pipeline(Component):
                     if indeg[t["name"]] == 0:
                         seen.append(t["name"])
         if len(seen) != len(self.steps):
-            raise ModelError(f"{self.name}: step dependencies contain a cycle")
+            stuck = [s["name"] for s in self.steps if s["name"] not in seen]
+            raise ModelError(f"{self.name}: step dependencies contain a cycle: each of {', '.join(stuck)} waits, "
+                             f"directly or not, for itself (look at their deps)")
         return seen
 
     def setup(self):
@@ -135,6 +162,10 @@ class Pipeline(Component):
         self.step_duration = {s["name"]: SampleMonitor() for s in self.steps}
         self.step_wait = {s["name"]: SampleMonitor() for s in self.steps}
         self.step_turnaround = {s["name"]: SampleMonitor() for s in self.steps}
+        self._current: dict[Any, _JobState] = {}    # supersede_by: the job running for each value
+        self.jobs_superseded = 0
+        self.superseded_after = SampleMonitor()     # how long a replaced job had been running
+        self.step_cancelled: Counter = Counter()    # steps out at work when their job was replaced
         self.step_skipped: Counter = Counter()
         self.not_run: Counter = Counter()           # steps not run because one they needed failed (on_failure: continue)
         self.path_counts: Counter = Counter()
@@ -144,6 +175,9 @@ class Pipeline(Component):
     def reset_extra(self, now):
         self.jobs_completed = 0
         self.jobs_failed = 0
+        self.jobs_superseded = 0
+        self.superseded_after.reset()
+        self.step_cancelled = Counter()
         self.job_latency.reset()
         for m in list(self.step_duration.values()) + list(self.step_wait.values()) + list(self.step_turnaround.values()):
             m.reset()
@@ -158,18 +192,57 @@ class Pipeline(Component):
         while True:
             job = yield self.receive("in")
             st = _JobState(job, self.steps)
+            by = self.values.get("supersede_by")
+            if by:
+                st.key = job.attrs.get(by)
+                if st.key is not None:
+                    old = self._current.get(st.key)
+                    if old is not None:
+                        self._supersede(old, job)
+                    self._current[st.key] = st
             self.jobs[job.id] = st
             self.ctx.hold_item(job)
             for name in self._roots:
                 yield from self._dispatch(st, name)
-            if len(st.finished) == len(self.steps):          # every step was skipped for this job
+            if len(st.finished) == len(self.steps) and not st.cancelled:   # every step was skipped for this job
                 yield from self._finish(st)
 
+    def _supersede(self, st: _JobState, by: Item) -> None:
+        """A newer job replaces this one: call its steps back and let it go."""
+        job, now = st.job, self.now
+        st.cancelled = True
+        del self.jobs[job.id]
+        self._current.pop(st.key, None)
+        for name, step in st.items.items():
+            self.step_cancelled[name] += 1
+            w = step.meta["withdraw"]
+            if w.queue is not None and w.queue.remove(step) is not None:
+                step.exit(now)                      # it was waiting: out of the queue, no work done on it
+                self.ctx.item_absorbed(step)
+            w.event.succeed()                       # whoever has it stops there
+        st.items.clear()
+        self.jobs_superseded += 1
+        self.superseded_after.add(now - job.created)
+        job.attrs["superseded_by"] = by.id
+        job.meta["unserved"] = self.full_name       # a Sink does not count it as completed
+        self.ctx.release_item(job)
+        self.log("job_superseded", job, level="info", by=by.id)
+        if self.out_ports["superseded"].target is not None:
+            self.engine.process(self._send_superseded(job))
+        else:
+            job.exit(now)
+            self.ctx.item_left(job)
+
+    def _send_superseded(self, job):
+        yield self.send("superseded", job)
+
     def _runs_for(self, name: str, job: Item) -> bool:
-        return all(job.attrs.get(k) in allowed for k, allowed in self._when[name].items())
+        return name not in self._off and all(job.attrs.get(k) in allowed for k, allowed in self._when[name].items())
 
     def _dispatch(self, st: _JobState, name: str):
         job = st.job
+        if st.cancelled:
+            return
         if not self._runs_for(name, job):
             # not for this job: done at once, taking no time and no server, and what waited on it goes ahead
             now = self.now
@@ -191,6 +264,9 @@ class Pipeline(Component):
         step = self.ctx.new_item(kind=spec["kind"], created=self.now, priority=job.priority, size=job.size,
                                  work=work, attrs=attrs, parent=job)
         st.dispatched[name] = self.now
+        if st.key is not None:
+            step.meta["withdraw"] = Withdrawal(self.engine.event())
+            st.items[name] = step
         step.enter(self.full_name, self.now)
         self.log("dispatch", step, step=name)
         yield self.send("steps", step)
@@ -198,12 +274,18 @@ class Pipeline(Component):
     def _completions(self):
         while True:
             step = yield self.receive("done")
+            w = step.meta.get("withdraw")
+            if w is not None and w.gone:            # its job was replaced while it was on its way back
+                step.exit(self.now)
+                self.ctx.item_absorbed(step)
+                continue
             job = step.parent
             name = step.attrs.get("step")
             st = self.jobs.get(job.id) if job is not None else None
             if st is None or name not in st.remaining:
                 raise ModelError(f"{self.full_name}: got a completed step that does not belong to an active job")
             now = self.now
+            st.items.pop(name, None)
             service = step.meta.get("service_time", now - st.dispatched[name])
             st.finished[name] = now
             st.service[name] = service
@@ -235,7 +317,7 @@ class Pipeline(Component):
                 st.remaining[dep] -= 1
                 if st.remaining[dep] == 0 and dep not in st.finished:
                     yield from self._dispatch(st, dep)
-            if len(st.finished) == len(self.steps):
+            if len(st.finished) == len(self.steps) and not st.cancelled:
                 yield from self._finish(st)
 
     def _skip_dependents(self, st: _JobState, name: str) -> None:
@@ -268,9 +350,14 @@ class Pipeline(Component):
     def _finish(self, st: _JobState):
         job = st.job
         del self.jobs[job.id]
+        if st.key is not None and self._current.get(st.key) is st:
+            del self._current[st.key]
         path = [n for n in self._critical_path(st) if n not in st.skipped]
         if st.failed:
             self.jobs_failed += 1
+            for n in st.remaining:                  # on_failure: stop — what had not started never ran
+                if n not in st.dispatched:
+                    self.not_run[n] += 1
             job.attrs["failed_step"] = st.failed
             job.meta["failures"] = job.meta.get("failures", 0) + 1
         else:
@@ -320,11 +407,14 @@ class Pipeline(Component):
         for s in self.steps:
             name = s["name"]
             steps[name] = {"duration": self.step_duration[name].summary(), "wait": self.step_wait[name].summary(),
-                           "turnaround": self.step_turnaround[name].summary(), "deps": list(s["deps"])}
-            if s["when"]:
+                           "turnaround": self.step_turnaround[name].summary(), "deps": list(s["deps"]),
+                           "runs": self.step_duration[name].count}
+            if s["when"] or s["skip"]:
                 steps[name]["skipped"] = self.step_skipped[name]
             if self.not_run[name]:
                 steps[name]["not_run"] = self.not_run[name]
+            if self.step_cancelled[name]:
+                steps[name]["cancelled"] = self.step_cancelled[name]
         most_common = list(self.path_counts.most_common(1)[0][0]) if self.path_counts else []
         cp_steps = {}
         for s in self.steps:
@@ -333,12 +423,17 @@ class Pipeline(Component):
                               "on_path_count": self.on_path[name],
                               "mean_duration": self.step_duration[name].mean,
                               "mean_wait": self.step_wait[name].mean}
-            if s["when"]:
+            if s["when"] or s["skip"]:
                 cp_steps[name]["skipped"] = self.step_skipped[name]
-        return {"jobs_completed": n, "jobs_failed": self.jobs_failed, "jobs_active": len(self.jobs),
+            if self.not_run[name]:
+                cp_steps[name]["not_run"] = self.not_run[name]
+        extra = {}
+        if self.values.get("supersede_by"):
+            extra = {"jobs_superseded": self.jobs_superseded, "superseded_after": self.superseded_after.summary()}
+        return {"jobs_completed": n, "jobs_failed": self.jobs_failed, "jobs_active": len(self.jobs), **extra,
                 "job_latency": self.job_latency.summary(),
                 "steps": steps,
-                "critical_path": {"most_common": most_common,
+                "critical_path": {"most_common": most_common, "failed_jobs": self.jobs_failed,
                                   "paths": [{"path": list(p), "count": c} for p, c in self.path_counts.most_common(10)],
                                   "steps": cp_steps},
                 "jobs": list(self.records)}

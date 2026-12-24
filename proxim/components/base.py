@@ -255,6 +255,20 @@ class QueueSpec:
                    on_full=d.get("on_full", "block"))
 
 
+class Withdrawal:
+    """Carried by an item that may be called back (`item.meta["withdraw"]`): a step of a job that a newer job can
+    replace. `event` fires when it is called back; `queue` is the queue it waits in, if it waits in one."""
+    __slots__ = ("event", "queue")
+
+    def __init__(self, event):
+        self.event = event
+        self.queue = None
+
+    @property
+    def gone(self) -> bool:
+        return self.event.triggered
+
+
 class PortQueue:
     """Buffer between connected components with FIFO/LIFO/priority/random disciplines."""
 
@@ -285,6 +299,9 @@ class PortQueue:
         else:
             self._items.append((now, item))
         self.length.increment(now)
+        w = item.meta.get("withdraw")
+        if w is not None:
+            w.queue = self
         if self.on_enter is not None:
             self.on_enter(item)
 
@@ -799,25 +816,34 @@ class Component:
         return len(p.target.queue)
 
     def hold(self, resource, duration: float, priority: float = 0, preempt: bool = False, mode: str = "resume",
-             item: Item | None = None, on_acquire=None):
+             item: Item | None = None, on_acquire=None, gone=None):
         """Acquire `resource` and hold it for `duration`, handling preemption.
 
         mode: "resume" continues with the remaining time, "restart" starts over.
         on_acquire(first: bool) is called each time the resource is granted.
         Returns the actual service time (excluding waits) via StopIteration value.
+        `gone` is an event that calls the work off: the wait or the work stops there (the caller sees it fired).
         """
         remaining = duration
         served = 0.0
         first = True
         while True:
             with resource.request(priority=priority, preempt=preempt) as req:
-                yield req
+                if gone is None:
+                    yield req
+                else:
+                    yield self.engine.any_of([req, gone])
+                    if gone.triggered:
+                        return served
                 if on_acquire is not None:
                     on_acquire(first)
                 first = False
                 start = self.now
                 try:
-                    yield self.timeout(remaining)
+                    if gone is None:
+                        yield self.timeout(remaining)
+                    else:
+                        yield self.engine.any_of([self.timeout(remaining), gone])
                     served += self.now - start
                     return served
                 except self.engine.Interrupt:

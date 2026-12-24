@@ -469,9 +469,13 @@ class Server(Component):
         self.resource_wait = SampleMonitor()      # how long each item waited for a unit of the shared resource
         self.service = SampleMonitor()
         self.preempted = 0
+        self.withdrawn = 0
+        self.withdrawn_work = 0.0
         self.failed = 0
         self.breakdowns = 0
         self.interrupted = 0        # jobs stopped by a breakdown
+        self.withdrawn = 0          # items called back while here (a step of a job that a newer job replaced)
+        self.withdrawn_work = 0.0   # time already spent on them
         self.paused = 0             # jobs stopped by the end of a shift
         self.closures = 0           # times the last server went off duty
         self.held_over = 0          # items waiting or in hand at those times
@@ -507,6 +511,8 @@ class Server(Component):
         self.resource_wait.reset()
         self.service.reset()
         self.preempted = 0
+        self.withdrawn = 0
+        self.withdrawn_work = 0.0
         self.failed = 0
         self.breakdowns = 0
         self.interrupted = 0
@@ -655,7 +661,7 @@ class Server(Component):
             item = yield get
             yield from self._do_service(item, u)
 
-    def _gated_service(self, item, duration, u):
+    def _gated_service(self, item, duration, u, gone=None):
         """Serve for `duration` of working time on unit `u`, stopping while it is broken or off shift."""
         finish = self.param("off_shift") == "finish"
         restart = self.param("on_breakdown") == "restart"
@@ -678,8 +684,8 @@ class Server(Component):
             start = self.now
             done = self.timeout(step)
             while True:
-                yield self.engine.any_of([done, u.changed()])
-                if done.processed or not (u.up and (u.on_duty or finish)):
+                yield self.engine.any_of([done, u.changed()] + ([gone] if gone is not None else []))
+                if done.processed or not (u.up and (u.on_duty or finish)) or (gone is not None and gone.triggered):
                     break
             self.busy.decrement(self.now)
             elapsed = self.now - start
@@ -687,7 +693,7 @@ class Server(Component):
             remaining -= elapsed
             if by_use:
                 u.life -= elapsed
-            if remaining <= tiny:
+            if remaining <= tiny or (gone is not None and gone.triggered):
                 break
             broke = not u.up or (by_use and u.life <= 1e-9)
             if broke:
@@ -755,31 +761,55 @@ class Server(Component):
             yield from self._do_service(item)
 
     def _serve_shared(self, item):
-        self.waiting.increment(self.now)
+        if self._res.in_use.current >= self._res.capacity:      # a free unit is taken at once: that is not a wait
+            item.meta["_waits"] = True
+            self.waiting.increment(self.now)
         yield from self._do_service(item)
 
     def _do_service(self, item, unit=None):
         item.meta.pop("unserved", None)             # it left another Server's queue, and is served here after all
+        w = item.meta.get("withdraw")
+        gone = w.event if w is not None else None
+        if gone is not None and gone.triggered:     # called back on its way here: nothing to do
+            if self._shared:
+                self._stop_waiting(item)
+            self._withdrawn(item, 0.0)
+            return
         duration = self.service_time(item)
         mode = self.param("preempt_mode")
         if self._shared:
             asked = self.now
+            got = []
 
             def _acquired(first):
                 if first:
+                    got.append(True)
                     self.resource_wait.add(self.now - asked)
-                    self.waiting.decrement(self.now)
+                    self._stop_waiting(item)
                     self.busy.increment(self.now)
             served = yield from self.hold(self._res, duration, priority=item.priority, preempt=self.param("preempt"),
-                                          mode=mode if mode != "none" else "resume", item=item, on_acquire=_acquired)
-            self.busy.decrement(self.now)
+                                          mode=mode if mode != "none" else "resume", item=item, on_acquire=_acquired,
+                                          gone=gone)
+            if got:
+                self.busy.decrement(self.now)
+            else:
+                self._stop_waiting(item)    # called back while it waited for the resource
         elif unit is not None:
-            served = yield from self._gated_service(item, duration, unit)
+            served = yield from self._gated_service(item, duration, unit, gone)
+        elif gone is not None:
+            self.busy.increment(self.now)
+            began = self.now
+            yield self.engine.any_of([self.timeout(duration), gone])
+            served = self.now - began
+            self.busy.decrement(self.now)
         else:
             self.busy.increment(self.now)
             yield self.timeout(duration)
             served = duration
             self.busy.decrement(self.now)
+        if gone is not None and gone.triggered:
+            self._withdrawn(item, served)
+            return
         self.service.add(served)
         item.meta["service_time"] = item.meta.get("service_time", 0.0) + served
         p_fail = self.sample("failure", item) or 0.0
@@ -793,11 +823,27 @@ class Server(Component):
             return
         yield self.send("out", item)
 
+    def _stop_waiting(self, item) -> None:
+        if item.meta.pop("_waits", None):
+            self.waiting.decrement(self.now)
+
+    def _withdrawn(self, item, served: float) -> None:
+        """The item was called back while here: it goes no further, and the time spent on it stays spent."""
+        self.withdrawn += 1
+        self.withdrawn_work += served
+        item.meta["service_time"] = item.meta.get("service_time", 0.0) + served
+        self.log("withdrawn", item, level="debug", served=served)
+        item.exit(self.now)
+        self.ctx.item_absorbed(item)
+
     def extra_stats(self, now):
         cap = self._res.capacity if not self._shared else None
         busy_mean = self.busy.time_weighted_mean(now)
         d = {"busy": self.busy.summary(now), "service": self.service.summary(), "preempted": self.preempted,
              "failed": self.failed, "capacity": cap, "resource": self.param("resource")}
+        if self.withdrawn:
+            d["withdrawn"] = self.withdrawn
+            d["withdrawn_work"] = self.withdrawn_work
         if (self.values.get("patience") is not None or self.values.get("balk_at") is not None
                 or self.param("at_closing") == "clear"):
             d["left"] = self.left

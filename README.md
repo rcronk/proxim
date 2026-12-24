@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 482 tests).
+and each is traced to a test (`uv run pytest`, 498 tests).
 
 ## Install
 
@@ -240,7 +240,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | FanOut | in, N outs | round_robin, random, weighted, least_loaded, broadcast, by_attr, rules (expressions). |
 | Merge | N ins, out | Forwards several inputs to one output. |
 | Split / Join | in, out | Fork an item into children and reassemble when all return. |
-| Pipeline | in, done / steps, out, failed | A DAG of steps per job; emits ready steps as items, collects completions, records critical path; a step's `failure` probability fails the job (remaining steps skipped, job leaves by `failed`); a step with `when: {change: [code, docs]}` runs only for jobs whose `change` attribute is one of those, and is otherwise skipped (done at once, no time, no server; what waited on it goes ahead). |
+| Pipeline | in, done / steps, out, failed, superseded | A DAG of steps per job; emits ready steps as items, collects completions, records critical path; a step's `failure` probability fails the job (remaining steps skipped, job leaves by `failed`); a step with `when: {change: [code, docs]}` runs only for jobs whose `change` attribute is one of those, and is otherwise skipped (done at once, no time, no server; what waited on it goes ahead). |
 | ExternalCall | in, out, failed | A real implementation standing in for a component: a Python callable or `module:function`, a subprocess speaking JSON lines, or an HTTP endpoint. Timing from the code's reported `duration`, from the wall clock, or from the model. See "Real code in the loop". |
 | Composite | mapped | Any internal topology with exposed ports; also definable as a reusable type. |
 
@@ -382,6 +382,29 @@ whose `when` does not match the job is skipped for that job: done at once, no ru
 depended on it goes ahead. `validate` warns of a `when` that no Source's `attrs` can meet. The
 report's "Critical path" table says how often each step lay on the longest chain and how often it
 was skipped. The job's own "wait" is not the steps' waits: read those from the step table.
+How often each step ran is `components.<pipeline>.steps.<step>.runs`.
+
+To switch a step off for every job, give it `skip: true`, or from the command line
+`--override ci.steps.docs.skip=true`: what waited on it goes ahead, as with `when`.
+
+**When a step fails**, `on_failure` says what the job does:
+
+- `stop` (the default): no further step of that job starts. Steps already out at work finish
+  first, so the job leaves when the last of them is home, not at the moment of the failure.
+- `continue`: only the steps that depended on the failed one, directly or not, are left out; the
+  rest run to their end, as a CI run does.
+
+Either way the job leaves by `failed`. Steps that never started are counted as `not_run`, and the
+Critical path table shows them; its shares are of the jobs that succeeded.
+
+**When a newer job replaces an older one**, `supersede_by: branch` names a job attribute: a job
+arriving with the same `branch` as one still running cancels it. The older job's waiting steps
+are taken out of their queues, the ones being worked on are stopped where they are (the Server
+reports them as `withdrawn`, and the time already spent as `withdrawn_work`: it stays spent and
+is priced), and the job leaves by `superseded`, or leaves the model counted as left, not
+completed. A job without the attribute is never replaced. This is a CI run cancelled by a newer
+push to the same pull request: `jobs_superseded` and `superseded_after` say how many and how far
+in they were.
 
 ### What a run costs
 
@@ -922,16 +945,23 @@ four providers are 23 pools; GitHub's standard macOS and Windows runners are two
 
 | | measured | model |
 |---|---|---|
-| time to all jobs done, median | 19.1 min | 19.8 min |
-| 90th percentile | 26.2 min | 23.6 min |
-| runs that go green | 73% | 72% (failure rates scaled) |
-| runner-minutes a run | 162 | 163 |
+| time to all jobs done, median | 19.1 min | 19.9 min |
+| 90th percentile | 26.2 min | 23.5 min |
+| runs that go green | 73% | 74% (failure rates scaled) |
+| runner-minutes a run | 162 | 160 |
+
+The model column is the mean of six replications of
+`uv run proxim experiment examples/uv_ci.yaml --duration "15 d" --warmup "1 d" --replications 6
+--metric components.green.latency.p50 --metric components.green.latency.p90 --metric cost.per_item`
+(seeds 0 to 5; the green share is `components.green.in_count` beside `components.red.in_count`).
+One seed alone is within about 0.3 minutes and two points of these.
 
 What it says:
 
 - **The benchmarks set the pace.** `bench / walltime build` then `bench / walltime on x86_64 linux`
   (6 and 12 minutes) are the longest chain in 82% of runs. Without the three bench jobs the median
-  run is done in 8.5 minutes, not 20. They are not required checks: "all required jobs passed" is
+  run is done in 8.6 minutes, not 20 (`--override ci.steps.bench-walltime-build.skip=true`, and the
+  same for `bench-walltime-on-x86-64-linux` and `bench-simulated`). They are not required checks: "all required jobs passed" is
   reached after about six minutes.
 - **Almost all the waiting was one hour.** 93% of the time jobs spent waiting for a macOS runner in
   four days, and 97% of the waiting for a Windows one, fell on Monday at 15:00 UTC, when 34 runs
@@ -942,6 +972,17 @@ What it says:
   measured, the limit being shared with the organisation's other repositories. A limit of ten
   would cut the modelled wait to under a minute. None of it moves the time to green: the
   benchmarks are longer than any macOS queue.
+
+- **Cancelled runs cost a quarter of the runner time, and cancelling saves another quarter.**
+  The example leaves out the 126 runs a newer push cancelled. Replaying all 294 at their real
+  start times and branches with `supersede_by: branch` (nothing fitted), the model cancels 131
+  runs, half of them within 5.4 minutes (measured: 126, and 6.1), and uses 35,900 runner-minutes
+  in the four days where 35,300 were measured, 8,800 of them in runs that were cancelled (8,200
+  measured). Had no run been cancelled, the same pushes would have used 44,600. The cancelled
+  runs do not explain Monday's queue for macOS runners: with them the modelled waiting rises
+  from 12.5 to 13.5 hours, against 43.6 measured. (The replay holds the project's run times and
+  branch names, so it is not in the repository; `examples/cpython_ci_fetch.py` fetches such a
+  history.)
 
 Four more things in proxim came out of this one: Pipeline steps that run only for some jobs
 (`when`), a job that goes on after a failed step (`on_failure: continue`: without it the model's
