@@ -242,7 +242,7 @@ def _weekly_growth(r: Results) -> list[dict[str, Any]]:
     return issues
 
 
-_TIME_BLOCKS = {"latency", "service", "wait", "duration", "turnaround", "job_latency", "batch_age", "delay", "period",
+_TIME_BLOCKS = {"latency", "service", "wait", "left_wait", "duration", "turnaround", "job_latency", "batch_age", "delay", "period",
                 "overhead", "waiting", "wall", "cycle"}      # not "busy": that is the number of servers in use
 _STAT_KEYS = {"mean", "std", "min", "max", "p50", "p90", "p95", "p99", "ci_low", "ci_high", "median"}
 
@@ -560,6 +560,12 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                      str(c.get("out_count", "")), str(c.get("dropped", 0))])
     lines += [_table(["component", "type", "utilization", "queue mean", "queue max", "wait mean", "wait p95", "in", "out",
                       "dropped"], rows), ""]
+    gave_up = {n: c for n, c in r.components.items() if "left" in c}
+    if gave_up:
+        lines += ["## Items that gave up", ""]
+        rows = [[name, str(c["left"]), f"{c.get('left_share', 0):.1%}", _f((c.get("left_wait") or {}).get("mean"), "time"),
+                 _f((c.get("left_wait") or {}).get("max"), "time")] for name, c in gave_up.items()]
+        lines += [_table(["component", "left unserved", "share of arrivals", "waited, mean", "waited, longest"], rows), ""]
     part_time = {n: c for n, c in r.components.items() if "utilization_of_clock" in c}
     if part_time:
         lines += ["## Working time", "",

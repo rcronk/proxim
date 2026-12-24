@@ -357,9 +357,14 @@ class Server(Component):
     """Serves items with `capacity` parallel servers, or via a shared resource."""
     type_name = "Server"
     inputs = ["in"]
-    outputs = ["out", "failed"]
-    optional_outputs = ("failed",)  # failures leave by `out` when nothing is connected here
+    outputs = ["out", "failed", "left"]
+    optional_outputs = ("failed", "left")  # failures leave by `out`, and items that gave up leave the model, when unconnected
     params = {
+        "patience": Param("time", description="how long an item waits in this Server's queue before it gives up and "
+                                              "leaves by `left` (or leaves the model, when `left` is unconnected)"),
+        "at_closing": Param(kind="string", default="keep", choices=["keep", "clear"],
+                            description="with shifts: what becomes of the queue when the last server goes off duty: "
+                                        "`keep` it for the next shift, or `clear` it (the items leave by `left`)"),
         "failure": Param("dimensionless", default=0.0, description="probability (or expression) that service fails; "
                                                                    "failed items leave by `failed`, or by `out` if it is unconnected"),
         "capacity": Param("count", default=1, description="parallel servers (ignored when `resource` is set)"),
@@ -421,6 +426,10 @@ class Server(Component):
         v, raw, out = self.values, self.raw_values, []
         if v.get("shifts") is None and self.param("off_shift") != "finish":
             out.append("off_shift does nothing without shifts")
+        if v.get("shifts") is None and self.param("at_closing") != "keep":
+            out.append("at_closing does nothing without shifts")
+        if v.get("resource") and v.get("patience") is not None:
+            out.append("patience applies to a Server's own queue; items waiting for a shared resource do not give up")
         if v.get("uptime") is None:
             for key, default in (("on_breakdown", "resume"), ("uptime_counts", "clock"), ("breakdowns", "each")):
                 if raw.get(key) not in (None, default):
@@ -445,6 +454,8 @@ class Server(Component):
         self.closures = 0           # times the last server went off duty
         self.held_over = 0          # items waiting or in hand at those times
         self.lost_work = 0.0
+        self.left = 0               # items that gave up waiting, or were sent away at a closing
+        self.left_wait = SampleMonitor()
         self._units = []
         res_name = self.param("resource")
         if res_name:
@@ -479,6 +490,8 @@ class Server(Component):
         self.closures = 0
         self.held_over = 0
         self.lost_work = 0.0
+        self.left = 0
+        self.left_wait.reset()
         if self._gated:
             self.down.reset(now)
             self.on_duty.reset(now)
@@ -497,6 +510,9 @@ class Server(Component):
     def _set_duty(self, n: int) -> None:
         if n == 0 and any(u.on_duty for u in self._units) and self.in_ports:
             q = self.in_ports["in"].queue
+            if q is not None and self.param("at_closing") == "clear":
+                for item in q.waiting():
+                    self._give_up(item)
             held = (len(q) if q is not None else 0) + sum(1 for u in self._units if u.serving)
             self.closures += 1
             self.held_over += held
@@ -513,6 +529,36 @@ class Server(Component):
                 u.up = up
                 u.notify()
         self._recount()
+
+    # -- items that give up -------------------------------------------------
+    def _watch_queue(self) -> None:
+        """Time each item's patience from the moment it joins the queue."""
+        q = self.in_ports["in"].queue
+        if q is None or self.values.get("patience") is None or self._shared:
+            return
+
+        def joined(item):
+            limit = max(0.0, float(self.sample("patience", item)))
+            self.engine.timeout(limit).callbacks.append(lambda _e, item=item: self._give_up(item))
+        q.on_enter = joined
+
+    def _give_up(self, item) -> None:
+        waited = self.in_ports["in"].queue.remove(item)
+        if waited is None:
+            return                              # already being served, or already gone
+        self.left += 1
+        self.left_wait.add(waited)
+        item.enter(self.full_name, self.now)
+        self.log("left", item, level="debug", waited=waited)
+        if self.out_ports["left"].target is not None:
+            self.engine.process(self._send_left(item))
+        else:
+            item.exit(self.now)
+            self.ctx.item_absorbed(item)
+
+    def _send_left(self, item):
+        yield self.send("left", item)
+        self.out_count -= 1                     # it was not served: `out` counts the served
 
     def _run_calendar(self):
         cal = self._calendar
@@ -641,6 +687,7 @@ class Server(Component):
         self.preempted += 1
 
     def process(self):
+        self._watch_queue()
         if self._shared:
             while True:
                 item = yield self.receive("in")
@@ -707,6 +754,11 @@ class Server(Component):
         busy_mean = self.busy.time_weighted_mean(now)
         d = {"busy": self.busy.summary(now), "service": self.service.summary(), "preempted": self.preempted,
              "failed": self.failed, "capacity": cap, "resource": self.param("resource")}
+        if self.values.get("patience") is not None or self.param("at_closing") == "clear":
+            d["left"] = self.left
+            d["left_wait"] = self.left_wait.summary()
+            arrived = self.in_count + self.left
+            d["left_share"] = self.left / arrived if arrived else 0.0
         if self._gated:
             able = self.able.time_weighted_mean(now)
             # of the servers that could work: a desk staffed eight hours a day is full at 1.0, not at 0.33

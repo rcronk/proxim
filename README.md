@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 453 tests).
+and each is traced to a test (`uv run pytest`, 458 tests).
 
 ## Install
 
@@ -294,6 +294,23 @@ Monday 00:00.
   stability check then compares the first measured week with the last, so measure whole weeks
   (`--duration "9 weeks" --warmup "1 week"`); under two weeks it says it cannot tell.
 - A Server drawing on a shared `resource` cannot have shifts or breakdowns.
+
+Items need not wait for ever. A Server's `patience` is how long an item stays in its queue before
+it gives up (a time or a distribution), and `at_closing: clear` sends the queue away when the last
+server goes off duty where the default keeps it for the next shift. Those items leave by the
+Server's `left` port, or leave the model when nothing is connected there. The Server reports `left`,
+`left_share` (of its arrivals) and `left_wait`, and the report lists them under "Items that gave up".
+
+```yaml
+- name: baristas
+  type: Server
+  params:
+    capacity: 2
+    service_time: {dist: lognormal, mean: 2 min, std: 1 min}
+    shifts: [{days: mon-fri, from: 07:00, to: 15:00}]
+    patience: {dist: exponential, mean: 5 min}
+    at_closing: clear
+```
 
 Arrivals keep hours too. A Source's `hours` are windows written the same way (without `capacity`),
 and `interarrival` is then the gap *while open*: the arrival clock stands still when closed.

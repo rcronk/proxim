@@ -268,6 +268,7 @@ class PortQueue:
         self._putters: deque = deque()
         self._choosing = False
         self._rng = engine.rng(name + ".queue") if spec.discipline == "random" else None
+        self.on_enter = None        # fn(item): called as an item joins the queue (a Server timing its patience)
         self.length = LevelMonitor(engine.now)
         self.wait = SampleMonitor()
         self.dropped = 0
@@ -284,6 +285,8 @@ class PortQueue:
         else:
             self._items.append((now, item))
         self.length.increment(now)
+        if self.on_enter is not None:
+            self.on_enter(item)
 
     def _pop(self) -> tuple[float, Item]:
         d = self.spec.discipline
@@ -366,6 +369,27 @@ class PortQueue:
             return evt
         self._getters.append(evt)
         return evt
+
+    def waiting(self) -> list[Item]:
+        """The items in the queue, in no particular order."""
+        return [entry[-1] for entry in self._items]
+
+    def remove(self, item: Item) -> float | None:
+        """Take a waiting item out of the queue (it gives up). Returns how long it waited, or None if it has gone."""
+        for i, entry in enumerate(self._items):
+            if entry[-1] is item:
+                entered = entry[-2]
+                del self._items[i]
+                if self.spec.discipline == "priority":
+                    heapq.heapify(self._items)
+                self.length.decrement(self.engine.now)
+                if self._putters:                       # room for one that was held back by a full queue
+                    pevt, pitem = self._putters.popleft()
+                    self.accepted += 1
+                    self._push(pitem)
+                    pevt.succeed()
+                return self.engine.now - entered
+        return None
 
     def cancel(self, evt) -> None:
         """Withdraw a get() that has not been given an item (the receiver can no longer take one)."""

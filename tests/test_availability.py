@@ -286,3 +286,57 @@ def test_round_a_difference_in_the_last_place_is_no_difference():
     c = compare(reps("a", [0.5] * 3), reps("b", [0.25] * 3), "m")
     assert c["exact"] and c["mean_diff"] == pytest.approx(-0.25)
     assert np.isfinite(c["p_value"])
+
+
+# ---- items that give up (CMP-12, 2026-12-24) ---------------------------------------------------------------
+
+def test_cmp12_an_item_waits_only_as_long_as_its_patience():
+    # five ten-minute jobs at once, one server, fifteen minutes of patience: the first is served at once, the
+    # second after ten minutes, and the other three give up at fifteen
+    r = run({"patience": "15 min"}, source={"type": "Source", "count": 5, "work": "10 min"})
+    s = r.components["srv"]
+    assert (s["left"], s["out_count"], r.components["done"]["in_count"]) == (3, 2, 2)
+    assert s["left_wait"]["mean"] == pytest.approx(900) and s["left_share"] == pytest.approx(0.6)
+    assert r.last_completion == pytest.approx(1200) and r.wip["item"]["current"] == 0
+
+
+def test_cmp12_those_who_gave_up_can_be_sent_somewhere():
+    m = Model.from_dict({"components": [{"name": "src", "type": "Source", "params": {"count": 5, "work": "10 min"}},
+                                        {"name": "srv", "type": "Server", "params": {"patience": "15 min"}},
+                                        {"name": "done", "type": "Sink"}, {"name": "gone", "type": "Sink"}],
+                         "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"},
+                                         {"from": "srv.left", "to": "gone"}]})
+    r = m.run()
+    assert r.components["gone"]["in_count"] == 3 and r.components["done"]["in_count"] == 2
+    assert r.components["gone"]["latency"]["mean"] == pytest.approx(900)
+    assert r.components["srv"]["out_count"] == 2
+
+
+def test_cmp12_the_queue_can_be_cleared_at_closing():
+    # six one-hour jobs arrive at 08:00, on duty until noon: four are served, and at noon the other two are
+    # sent away, not kept for tomorrow
+    shift = [{"from": "08:00", "to": "12:00"}]
+    src = {"type": "Source", "count": 6, "work": "1 h", "start": "8 h"}
+    r = run({"shifts": shift, "at_closing": "clear"}, source=src)
+    assert r.components["srv"]["left"] == 2 and r.components["done"]["in_count"] == 4
+    assert r.last_completion == pytest.approx(12 * H) and r.end_time == pytest.approx(12 * H)
+    kept = run({"shifts": shift}, source=src)
+    assert kept.components["done"]["in_count"] == 6 and kept.last_completion == pytest.approx(34 * H)
+    assert "left" not in kept.components["srv"]
+
+
+def test_cmp12_settings_that_do_nothing_are_warned_about():
+    m = Model.from_dict({"components": [{"name": "src", "type": "Source", "params": {"count": 1, "work": 1}},
+                                        {"name": "srv", "type": "Server", "params": {"at_closing": "clear"}},
+                                        {"name": "done", "type": "Sink"}],
+                         "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
+    assert [p.message for p in m.validate()] == ["at_closing does nothing without shifts"]
+
+
+def test_cmp12_patience_in_a_random_queue_matches_theory():
+    # M/M/1 with impatient customers (Erlang-A, one server): arrivals 1 a minute, service 1 minute, patience
+    # exponential with mean 1 minute. With all three rates equal the number in system is Poisson-like:
+    # p_n = p_0 / n!, so p_0 = 1/e and the share that gives up is 1 - (1 - p_0) = 1/e
+    r = run({"service_time": {"dist": "exponential", "mean": 60}, "patience": {"dist": "exponential", "mean": 60}},
+            source={"type": "Source", "interarrival": {"dist": "exponential", "mean": 60}}, duration=60 * 60 * 400, seed=4)
+    assert r.components["srv"]["left_share"] == pytest.approx(0.3679, abs=0.015)

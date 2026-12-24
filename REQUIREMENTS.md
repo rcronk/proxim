@@ -124,6 +124,8 @@ else v2; "May" is later.
 - CMP-10 Should (added 2026-12-24): a Server's own servers break down and are repaired
   (`uptime`, `downtime`; by clock or by working time; each alone or all together; the job in
   service resumes or restarts).
+- CMP-12 Should (added 2026-12-24): items give up waiting: a Server's `patience`, and its queue
+  cleared when the last server goes off duty (`at_closing: clear`); they leave by `left`.
 - CMP-11 Should (added 2026-12-24): a Server's own servers keep a weekly calendar of shifts,
   with a number on duty per shift; the job in hand at the end of a shift is finished or paused.
 - CMP-9 Must validate a model before running: unconnected required ports,
@@ -1004,6 +1006,16 @@ against three at 110.9, within 5%). Decisions made without the user:
 
 Not built: prices carried by library specs (a hosted runner's price per minute), a cost per
 dropped or failed item, overtime rates by shift, costs that depend on an item's attributes.
+
+### Items that give up (2026-12-24)
+
+Left open by the cost round: a kiosk's customers were held overnight and charged for it. CMP-12:
+`patience` (each item timed from the moment it joins the queue; `PortQueue.remove`) and
+`at_closing: clear`. Checked by hand, and against the one-server queue with impatient customers
+(equal rates: a share of 1/e gives up; the model gives it within 0.015). An item that gives up
+with nothing connected to `left` leaves the model without counting as completed. Not built:
+balking (not joining a long queue), patience while waiting for a shared resource, a value lost
+per item that left in the Cost section.
 
 ### A public project's CI: CPython (2026-12-24, fourth of the four directions)
 
