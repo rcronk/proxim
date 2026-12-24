@@ -479,11 +479,18 @@ def cmd_optimize(a) -> int:
             best = res["best"]["objective"]["mean"]
             print(f"best: {json.dumps(res['best']['params'])} -> "
                   f"{format_quantity(best, dim) if dim else format(best, '.4g')}\n")
-        print("| params | objective | feasible |")
+        print(f"| params | {a.objective if not a.objective.strip().startswith('{') else 'objective'} "
+              f"({'maximized' if a.maximize else 'minimized'}) | feasible |")
         print("|---|---|---|")
         for t in sorted(res["trials"], key=lambda t: t["objective"]["mean"] if t["objective"]["mean"] is not None else float("inf")):
             dim = analysis.metric_dimension(a.objective) if not a.objective.strip().startswith("{") else None
-            print(f"| {json.dumps(t['params'])} | {_f(t['objective']['mean'], dim)} | {t['feasible']} |")
+            failed = "; ".join(
+                f"{c['metric']} = {_f(c['value'], analysis.metric_dimension(str(c['metric'])))}"
+                + (f" under {_f(float(c['min']), analysis.metric_dimension(str(c['metric'])))}" if c.get("min") is not None and c["value"] is not None and c["value"] < c["min"] else "")
+                + (f" over {_f(float(c['max']), analysis.metric_dimension(str(c['metric'])))}" if c.get("max") is not None and c["value"] is not None and c["value"] > c["max"] else "")
+                for c in t.get("constraints") or [] if not c.get("satisfied"))
+            print(f"| {json.dumps(t['params'])} | {_f(t['objective']['mean'], dim)} | "
+                  f"{'yes' if t['feasible'] else 'no: ' + failed if failed else t['feasible']} |")
     return 0
 
 

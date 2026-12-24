@@ -254,6 +254,10 @@ def metric_dimension(path: str) -> str | None:
     if not parts:
         return None
     last = parts[-1]
+    if parts[0] == "cost":
+        if last in ("server_hours", "busy_hours", "item_hours", "waiting_hours"):
+            return "hours"
+        return None if last == "completed" else "money"
     if last in _STAT_KEYS and len(parts) >= 2 and parts[-2] in _TIME_BLOCKS:
         return "time"
     if len(parts) >= 3 and parts[-3] == "latency_by_kind" and last in _STAT_KEYS:
@@ -456,8 +460,7 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
 def money(v: Any, currency: str | None = None) -> str:
     if v is None:
         return "-"
-    v = float(v)
-    text = f"{v:,.2f}" if abs(v) >= 100 or v == 0 else f"{v:,.4g}"
+    text = f"{float(v):,.2f}"
     return f"{text} {currency}" if currency else text
 
 
@@ -471,14 +474,15 @@ def cost_lines(cost: dict | None) -> list[str]:
         return []
     cur = cost.get("currency")
     lines = ["## Cost", ""]
-    head = [["total cost", money(cost.get("total"), cur)], ["per hour", money(cost.get("per_hour"), cur)],
-            ["per completed item", money(cost.get("per_item"), cur)]]
+    head = [["total cost", money(cost.get("total"), cur)],
+            ["per hour (every clock hour of the measured time)", money(cost.get("per_hour"), cur)],
+            ["per completed item (items of every kind that reached a Sink)", money(cost.get("per_item"), cur)]]
     if cost.get("holding"):
         head[1:1] = [["of which capacity and use", money(cost.get("spend"), cur)],
                      ["of which items held", money(cost.get("holding"), cur)]]
     if cost.get("revenue"):
         head += [["value of completed items", money(cost.get("revenue"), cur)], ["net", money(cost.get("net"), cur)],
-                 ["net per hour", money(cost.get("net_per_hour"), cur)]]
+                 ["net per hour (every clock hour)", money(cost.get("net_per_hour"), cur)]]
     lines += [_table(["over the measured time", "amount"], head), ""]
     rows = []
     for where in ("components", "resources"):
@@ -490,10 +494,12 @@ def cost_lines(cost: dict | None) -> list[str]:
         lines += [_table(["where", "server-hours provided", "server-hours busy", "for being there", "for being busy",
                           "for items", "total"], rows), ""]
     rows = [[kind, _f(int(c.get("completed") or 0)), money(c.get("revenue")) if c.get("revenue") else "-",
-             _count(c.get("item_hours")), money(c.get("holding")) if c.get("holding") else "-"]
+             _count(c.get("item_hours")), _count(c.get("waiting_hours")), money(c.get("holding")) if c.get("holding") else "-"]
             for kind, c in (cost.get("items") or {}).items()]
     if rows:
-        lines += [_table(["kind", "completed", "value", "item-hours in the system", "holding cost"], rows), ""]
+        lines += [_table(["kind", "completed", "value", "item-hours in the system", "of which waiting (completed items)",
+                          "holding and waiting cost"], rows), ""]
+    lines += ["Totals grow with the length of the run: compare runs by the per-hour and per-item figures.", ""]
     return lines
 
 
@@ -653,6 +659,18 @@ def _experiment_notes(exp) -> list[str]:
     for message, where in said.items():
         scope = "" if len(where) == len(names) else f" ({', '.join(where)})"
         lines += [f"Note{scope}: {message}.", ""]
+    unstable: dict[str, list[str]] = {}
+    for name, reps in exp.scenarios.items():
+        try:
+            found = stability(reps.results[0]) if reps.results else []
+        except Exception:
+            continue
+        for i in found:
+            if i.get("severity") == "error":
+                unstable.setdefault(name, []).append(f"{i['component']} {i['kind']}")
+    if unstable:
+        lines += ["Not in a steady state, so its figures depend on the length of the run: "
+                  + "; ".join(f"{n} ({', '.join(v)})" for n, v in unstable.items()) + ".", ""]
     return lines
 
 

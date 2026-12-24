@@ -303,7 +303,10 @@ def _param_lines(comp: Component) -> list[tuple[str, str | None]]:
         prof = comp.raw_values["profile"]
         try:
             peak = max(range(len(prof)), key=lambda i: prof[i])
-            lines.append((f"24 h profile, peak at {peak:02d}:00", None))
+            if len(prof) == 168:
+                lines.append((f"weekly profile, peak {'mon tue wed thu fri sat sun'.split()[peak // 24]} {peak % 24:02d}:00", None))
+            else:
+                lines.append((f"24 h profile, peak at {peak:02d}:00", None))
         except (TypeError, ValueError):
             lines.append(("24 h arrival profile", None))
     return lines[:6]

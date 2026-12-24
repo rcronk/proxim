@@ -25,12 +25,15 @@ from .errors import ModelError
 
 HOUR = 3600.0
 PLACE_KEYS = ("per_hour", "per_busy_hour", "per_item")
-ITEM_KEYS = ("value", "holding_per_hour")
+ITEM_KEYS = ("value", "holding_per_hour", "waiting_per_hour")
+PER_MINUTE = {"per_minute": "per_hour", "per_busy_minute": "per_busy_hour", "holding_per_minute": "holding_per_hour",
+              "waiting_per_minute": "waiting_per_hour"}        # a price by the minute, kept by the hour
+NO_SERVERS = ("Source", "Sink")
 SECTIONS = {"components": PLACE_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS}
 _NEAR = {"hourly": "per_hour", "cost_per_hour": "per_hour", "rate": "per_hour", "cost_per_item": "per_item",
          "per_use": "per_item", "busy": "per_busy_hour", "per_hour_busy": "per_busy_hour", "revenue": "value",
-         "price": "value", "waiting_per_hour": "holding_per_hour", "holding": "holding_per_hour",
-         "delay_per_hour": "holding_per_hour", "wait_per_hour": "holding_per_hour", "component": "components",
+         "price": "value", "holding": "holding_per_hour", "wait_per_hour": "waiting_per_hour",
+         "delay_per_hour": "holding_per_hour", "component": "components",
          "resource": "resources", "item": "items", "kinds": "items"}
 
 
@@ -65,6 +68,11 @@ def read(costs: Any) -> dict | None:
                                  f"not {amounts!r}")
             entry = {}
             for k, v in amounts.items():
+                if k in PER_MINUTE and PER_MINUTE[k] in SECTIONS[key]:
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        k, v = PER_MINUTE[k], v * 60.0
+                    else:
+                        k = PER_MINUTE[k]
                 if k not in SECTIONS[key]:
                     raise ModelError(f"costs.{key}.{name}: unknown amount {k!r}{_hint(k, SECTIONS[key])} "
                                      f"(known: {', '.join(SECTIONS[key])})")
@@ -95,6 +103,9 @@ def check_names(costs: dict | None, components: dict, resources: dict, shared: d
             where = " (it is a resource: put it under costs.resources)" if name in resources else \
                 (f"; did you mean {near[0]!r}?" if near else "")
             problems.append(f"costs.components names {name!r}, which is not a component{where}")
+        elif getattr(components[name], "type_name", None) in NO_SERVERS and ("per_hour" in amounts or "per_busy_hour" in amounts):
+            problems.append(f"costs.components.{name}: a {components[name].type_name} has no servers to pay by the hour; "
+                            "it can have per_item")
         elif name in shared and ("per_hour" in amounts or "per_busy_hour" in amounts):
             problems.append(f"costs.components.{name}: {name} has no servers of its own, it draws on the resource "
                             f"{shared[name]!r}; put per_hour and per_busy_hour under costs.resources.{shared[name]}")
@@ -105,6 +116,17 @@ def check_names(costs: dict | None, components: dict, resources: dict, shared: d
                 (f"; did you mean {near[0]!r}?" if near else "")
             problems.append(f"costs.resources names {name!r}, which is not a resource{where}")
     return problems
+
+
+def check_kinds(costs: dict | None, kinds: set[str]) -> list[str]:
+    """Item kinds a costs section prices that nothing in the model makes."""
+    out = []
+    for kind in (costs or {}).get("items") or {}:
+        if kind not in kinds:
+            near = difflib.get_close_matches(kind, sorted(kinds), n=1)
+            out.append(f"costs.items prices the kind {kind!r}, which nothing in the model makes"
+                       + (f"; did you mean {near[0]!r}?" if near else f" (kinds: {', '.join(sorted(kinds)) or 'none'})"))
+    return out
 
 
 def set_path(costs: dict | None, parts: list[str], value: Any) -> dict | None:
@@ -143,10 +165,11 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
             worked = float(busy["mean"]) * hours
         else:
             worked = float(st.get("utilization") or 0.0) * servers * hours
+        own = not st.get("resource") and st.get("type") not in NO_SERVERS
         row = {"provided": amounts.get("per_hour", 0.0) * provided,
                "busy": amounts.get("per_busy_hour", 0.0) * worked,
                "items": amounts.get("per_item", 0.0) * float(st.get("out_count") or 0),
-               "server_hours": provided, "busy_hours": worked}
+               "server_hours": provided if own else None, "busy_hours": worked if own else None}
         row["total"] = row["provided"] + row["busy"] + row["items"]
         spend += row["total"]
         out["components"][name] = row
@@ -166,8 +189,12 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
     for kind, amounts in (costs.get("items") or {}).items():
         done = float((items.get(kind) or {}).get("completed") or 0)
         in_system = float((wip.get(kind) or {}).get("mean") or 0.0) * hours   # item-hours in the system
+        wait = (items.get(kind) or {}).get("wait") or {}
+        waited = float(wait.get("mean") or 0.0) * float(wait.get("count") or 0) / HOUR   # in queues, completed items
         row = {"completed": done, "revenue": amounts.get("value", 0.0) * done,
-               "holding": amounts.get("holding_per_hour", 0.0) * in_system, "item_hours": in_system}
+               "holding": amounts.get("holding_per_hour", 0.0) * in_system
+                          + amounts.get("waiting_per_hour", 0.0) * waited,
+               "item_hours": in_system, "waiting_hours": waited}
         revenue += row["revenue"]
         holding += row["holding"]
         out["items"][kind] = row

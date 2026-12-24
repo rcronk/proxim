@@ -179,6 +179,9 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
             predicted = r.metric(path)
         except KeyError:
             predicted = None
+        if predicted is None and field == "given":
+            from .errors import MetricError, unknown_metric
+            raise MetricError(unknown_metric(path, r.metrics_flat()))
         measured, n = _measured_value(summary, comp, field, stat)
         if measured is None and comp in summary and field in ("duration", "wait"):
             other = "wait" if field == "duration" else "duration"

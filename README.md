@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 441 tests).
+and each is traced to a test (`uv run pytest`, 449 tests).
 
 ## Install
 
@@ -342,7 +342,17 @@ costs:
 - An item kind's `value` is earned when one completes; `holding_per_hour` is paid for each item for
   each hour it is in the system, waiting or in service (counted from the work in progress, so
   items that never finish cost too).
+- `waiting_per_hour` is paid only for the time completed items spent in queues, where
+  `holding_per_hour` covers service too. A negative `value` is a cost of getting rid of the item.
+- A price by the minute is written `per_minute`, `per_busy_minute` (a CI runner at 0.008 a minute
+  is `per_busy_minute: 0.008`).
+- "Per hour" figures are per clock hour of the measured time, nights and weekends included.
+- Overtime is not paid: with `off_shift: finish` the minutes a job runs past the shift are busy but
+  not provided.
+- A Source or a Sink has no servers, so it takes `per_item` only.
 - A Server that draws on a shared `resource` has no servers of its own: price the resource.
+- For a figure the run does not carry, an objective may be an expression over metrics:
+  `--objective '{expr: "m[\"cost.spend\"] / m[\"items.order.completed\"]"}'`.
 
 The report gains a Cost section, and the run carries `cost.total`, `cost.spend` (capacity and use),
 `cost.holding`, `cost.revenue`, `cost.net`, `cost.per_hour`, `cost.net_per_hour`, `cost.per_item` and

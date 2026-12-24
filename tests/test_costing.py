@@ -28,7 +28,8 @@ def test_ana7_a_batch_is_priced_from_its_hours_items_and_waiting():
     c = shop(COSTS).run().cost
     assert c["components"]["srv"] == pytest.approx({"provided": 200, "busy": 50, "items": 20, "total": 270,
                                                     "server_hours": 10, "busy_hours": 10})
-    assert c["items"]["job"] == pytest.approx({"completed": 10, "revenue": 500, "holding": 55, "item_hours": 55})
+    assert c["items"]["job"] == pytest.approx({"completed": 10, "revenue": 500, "holding": 55, "item_hours": 55,
+                                                "waiting_hours": 45})          # 0 + 1 + ... + 9 h in the queue
     assert (c["spend"], c["holding"], c["total"]) == pytest.approx((270, 55, 325))
     assert (c["revenue"], c["net"]) == pytest.approx((500, 175))
     assert (c["per_hour"], c["net_per_hour"], c["per_item"]) == pytest.approx((32.5, 17.5, 32.5))
@@ -142,3 +143,103 @@ def test_costs_through_the_cli(tmp_path, capsys):
     assert main(["experiment", str(path), "--scenario", "two:srv.capacity=2", "--metric", "cost.total",
                  "--replications", "1"]) == 0
     assert "cost.total" in capsys.readouterr().out
+
+
+# ---- from the cold-drive round on costs (2026-12-24) -------------------------------------------------------
+
+def test_round_a_price_by_the_minute_and_a_cost_of_waiting_alone():
+    # 0.5 a minute is 30 an hour; waiting 2 an hour over the 45 h the ten jobs spent in the queue
+    c = shop({"components": {"srv": {"per_minute": 0.5, "per_busy_minute": 0.1}},
+              "items": {"job": {"waiting_per_hour": 2}}}).run().cost
+    assert c["components"]["srv"]["provided"] == pytest.approx(300) and c["components"]["srv"]["busy"] == pytest.approx(60)
+    assert c["holding"] == pytest.approx(90) and c["items"]["job"]["waiting_hours"] == pytest.approx(45)
+
+
+def test_round_unknown_sections_kinds_and_serverless_components():
+    d = shop(COSTS).to_dict()
+    d["cost"] = d.pop("costs")
+    with pytest.raises(ModelError, match="unknown section 'cost' in the model; did you mean 'costs'"):
+        Model.from_dict(d)
+    m = shop({"items": {"jobs": {"value": 10}}})
+    assert [p.message for p in m.validate()] == [
+        "costs.items prices the kind 'jobs', which nothing in the model makes; did you mean 'job'?"]
+    with pytest.raises(ModelError, match="a Sink has no servers to pay by the hour"):
+        shop({"components": {"done": {"per_hour": 5}}}).run()
+    assert shop({"components": {"done": {"per_item": 1}}}).run().cost["components"]["done"]["server_hours"] is None
+    with pytest.raises(ModelError, match="^costs.components names 'nosuch'"):
+        shop(COSTS).with_overrides({"costs.components.nosuch.per_hour": 5})
+    with pytest.raises(ModelError, match="the section is costs"):
+        shop(COSTS).with_overrides({"cost.components.srv.per_hour": 5})
+    with pytest.raises(ModelError) as e:
+        shop({"components": {"srvv": {"per_hour": 1}}}).run()
+    assert "None" not in str(e.value)
+
+
+def test_round_cost_metrics_are_all_listed_and_carry_money():
+    r = shop(COSTS).run()
+    flat = r.metrics_flat()
+    assert flat["cost.items.job.holding"] == pytest.approx(55) and flat["cost.components.srv.items"] == pytest.approx(20)
+    assert analysis.metric_dimension("cost.per_hour") == "money"
+    assert analysis.metric_dimension("cost.components.srv.server_hours") == "hours"
+    text = analysis.report(r)
+    assert "32.50 EUR" in text and "every clock hour" in text and "Totals grow with the length of the run" in text
+
+
+def test_round_constraints_take_units_and_say_what_failed(tmp_path, capsys):
+    from proxim.cli import main
+    from proxim.optimize import OptimizeError, _check_constraints
+    ok, detail = _check_constraints([{"metric": "items.job.wait.p95", "max": "1 min"}], {"items.job.wait.p95": 75.0})
+    assert not ok and detail[0]["max"] == 60.0
+    with pytest.raises(OptimizeError, match="is not a number or a time"):
+        _check_constraints([{"metric": "items.job.wait.p95", "max": "soon"}], {"items.job.wait.p95": 75.0})
+    path = tmp_path / "shop.yaml"
+    path.write_text(shop(COSTS).to_yaml())
+    assert main(["optimize", str(path), "--objective", "cost.total", "--space", "{srv.capacity: {type: int, low: 1, high: 2}}",
+                 "--constraints", "[{metric: last_completion, max: 6 h}]", "--method", "grid", "--trials", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "no: last_completion = 10 h over 6 h" in out and "cost.total (minimized)" in out
+    assert main(["optimize", str(path), "--objective", '{expr: "cost.spend / 2"}', "--space",
+                 "{srv.capacity: {type: int, low: 1, high: 2}}", "--method", "grid", "--trials", "2"]) != 0
+    assert 'm["cost.spend"]' in capsys.readouterr().err
+
+
+def test_round_relative_change_has_the_sign_of_the_change_when_the_baseline_is_negative():
+    from proxim.experiments import ReplicationSet, Scenario, compare
+
+    def reps(name, values):
+        rs = ReplicationSet(Scenario(name), list(range(len(values))), [])
+        rs.flat = [{"m": v} for v in values]
+        return rs
+    c = compare(reps("a", [-100.0, -110.0, -90.0]), reps("b", [10.0, 12.0, 8.0]), "m")
+    assert c["relative_change"] == pytest.approx(1.1)
+
+
+def test_round_hours_speak_of_hours_and_parameters_of_their_neighbours():
+    with pytest.raises(ModelError, match="unknown day 'fry' in hours"):
+        shop(None, source={"interarrival": 1, "hours": [{"days": "mon-fry", "from": "07:00", "to": "15:00"}]})
+    with pytest.raises(ModelError, match="a window of hours has days, from and to"):
+        shop(None, source={"interarrival": 1, "hours": [{"start": "07:00", "to": "15:00"}]})
+    with pytest.raises(ModelError, match="'shifts': did you mean 'hours'"):
+        shop(None, source={"interarrival": 1, "shifts": [{"from": "07:00", "to": "15:00"}]})
+    with pytest.raises(ModelError, match="'capacty': did you mean 'capacity'"):
+        shop(None, server={"capacty": 2})
+
+
+def test_round_a_mistyped_metric_in_a_map_is_named(tmp_path):
+    from proxim.errors import MetricError
+    from proxim.importers.base import MeasurementRun
+    from proxim.validation import compare_to_measurements
+    run = MeasurementRun(source="csv")
+    run.add("srv", duration=1.0)
+    with pytest.raises(MetricError, match="last_completion"):
+        compare_to_measurements(shop(None).run(), run, {"last_completio": 36000})
+
+
+def test_round_an_experiment_names_a_scenario_that_never_settles():
+    from proxim.experiments import Scenario, run_experiment
+    m = shop(COSTS, source={"interarrival": {"dist": "exponential", "mean": "30 min"}, "kind": "job"},
+             server={"service_time": {"dist": "exponential", "mean": "1 h"}})
+    exp = run_experiment(m, [Scenario("one"), Scenario("three", {"srv.capacity": 3})], replications=2,
+                         config=RunConfig(duration=400 * 3600), parallel=False)
+    text = analysis.experiment_report(exp, ["cost.per_hour"])
+    assert "Not in a steady state" in text and "one (" in text and "three (" not in text

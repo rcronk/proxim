@@ -508,7 +508,15 @@ class Component:
             self.param_specs[k] = Param(None, description="user-defined")
         unknown = set(values) - set(self.param_specs)
         if unknown:
-            raise ModelError(f"{name} ({self.type_name}): unknown parameter(s) {sorted(unknown)}; "
+            import difflib
+            other = {("Source", "shifts"): "hours", ("Server", "hours"): "shifts"}
+            hints = []
+            for u in sorted(unknown):
+                near = other.get((self.type_name, u)) or next(iter(difflib.get_close_matches(u, list(self.param_specs), n=1)), None)
+                if near:
+                    hints.append(f"{u!r}: did you mean {near!r}?")
+            hint = (" " + " ".join(hints) + ";") if hints else ""
+            raise ModelError(f"{name} ({self.type_name}): unknown parameter(s) {sorted(unknown)};{hint} "
                              f"known: {sorted(self.param_specs)}")
         self.raw_values: dict[str, Any] = {}
         for k, spec in self.param_specs.items():

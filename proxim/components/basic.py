@@ -45,7 +45,7 @@ class Source(Component):
         "size": Param("data", default=0.0, description="item size in bytes"),
         "work": Param("time", description="work content in seconds at speed 1"),
         "attrs": Param(kind="dict", description="per-item attributes: constants or distributions"),
-        "profile": Param(kind="list", description="24 hourly weights shaping arrivals over the day; the mean rate stays "
+        "profile": Param(kind="list", description="24 hourly weights (a day) or 168 (a week from Monday 00:00) shaping arrivals over the day; the mean rate stays "
                                                    "1/mean(interarrival) (time 0 is midnight)"),
         "schedule": Param(kind="list", description="daily clock times ('07:07') to emit one item at; replaces interarrival"),
         "burst": Param("count", description="items per arrival (a count or a distribution; default 1): a sync that "
@@ -82,7 +82,7 @@ class Source(Component):
                 if isinstance(w, dict) and "capacity" in w:
                     raise ModelError(f"{name}: a window of hours has days, from and to; capacity belongs to a "
                                      "Server's shifts")
-            self._hours = Calendar(self.values["hours"], 1, name)
+            self._hours = Calendar(self.values["hours"], 1, name, what="hours")
         prof = self.values.get("profile")
         if prof is not None:
             if not isinstance(prof, (list, tuple)) or len(prof) not in (24, 168) or any((not isinstance(w, (int, float))) or w < 0 for w in prof):

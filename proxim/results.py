@@ -86,14 +86,14 @@ class Results:
         """All numeric metrics as a flat {path: value} dict (used by experiments)."""
         out: dict[str, float] = {}
 
-        def walk(obj, prefix, depth):
+        def walk(obj, prefix, depth, skip=("series", "items", "jobs", "paths", "by_kind", "children")):
             if depth > max_depth:
                 return
             if isinstance(obj, dict):
                 for k, v in obj.items():
-                    if k in ("series", "items", "jobs", "paths", "by_kind", "children"):
+                    if k in skip:
                         continue
-                    walk(v, f"{prefix}.{k}" if prefix else k, depth + 1)
+                    walk(v, f"{prefix}.{k}" if prefix else k, depth + 1, skip)
             elif isinstance(obj, bool):
                 return
             elif isinstance(obj, (int, float)) and obj is not None:
@@ -102,7 +102,7 @@ class Results:
         for key in ("throughput", "components", "resources", "items", "wip"):
             walk(getattr(self, key), key, 0)
         if self.cost is not None:
-            walk(self.cost, "cost", 0)
+            walk(self.cost, "cost", 0, ())
         out["end_time"] = float(self.end_time)
         if self.last_completion is not None:
             out["last_completion"] = float(self.last_completion)

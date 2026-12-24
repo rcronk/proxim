@@ -49,6 +49,7 @@ class Connection:
         return d
 
 
+MODEL_KEYS = ["name", "description", "library", "resources", "components", "connections", "costs"]
 RESOURCE_FIELDS = {
     "counted": {"capacity": "count", "preemptive": None},
     "exclusive": {"preemptive": None},
@@ -344,7 +345,12 @@ class Model:
         shared = {full: comp.values["resource"] for full, comp in flat.items()
                   if "resource" in comp.param_specs and comp.values.get("resource")}
         for text in costing.check_names(self.costs, flat, self.resources, shared):
-            problems.append(Problem("error", None, text))
+            problems.append(Problem("error", "costs", text))
+        kinds = {str(c.values.get("kind").value if hasattr(c.values.get("kind"), "value") else c.values.get("kind"))
+                 for c in flat.values() if "kind" in c.param_specs and c.values.get("kind") is not None}
+        kinds |= {str(x["kind"]) for c in flat.values() for x in (getattr(c, "_replay", None) or []) if x.get("kind")}
+        for text in costing.check_kinds(self.costs, kinds):
+            problems.append(Problem("warning", "costs", text))
         # queue spec conflicts on shared input ports
         seen: dict[tuple, QueueSpec] = {}
         for _, _, d, dp, q in conns:
@@ -390,7 +396,8 @@ class Model:
         problems = self.validate()
         errors = [p for p in problems if p.severity == "error"]
         if errors:
-            raise ModelError("model is invalid:\n" + "\n".join(f"  {p.component}: {p.message}" for p in errors))
+            raise ModelError("model is invalid: " + "; ".join(
+                f"{p.component}: {p.message}" if p.component and p.component != "costs" else p.message for p in errors))
         try:
             dur = to_base(duration, "time") if duration is not None else None
             warm = to_base(warmup, "time") if warmup else 0.0
@@ -513,6 +520,12 @@ class Model:
     def from_dict(cls, d: dict, base_dir: str | None = None) -> "Model":
         if not isinstance(d, dict):
             raise ModelError("model definition must be a mapping")
+        unknown = [k for k in d if k not in MODEL_KEYS]
+        if unknown:
+            import difflib
+            near = difflib.get_close_matches(str(unknown[0]), MODEL_KEYS, n=1)
+            raise ModelError(f"unknown section {unknown[0]!r} in the model" + (f"; did you mean {near[0]!r}?" if near else "")
+                             + f" (a model has {', '.join(MODEL_KEYS)})")
         m = cls(d.get("name", "model"), d.get("description", ""))
         dirs = d.get("library") or []
         if not isinstance(dirs, list):
@@ -572,10 +585,14 @@ class Model:
     # -- overrides and parameter listing ------------------------------------
     def with_overrides(self, overrides: dict[str, Any]) -> "Model":
         d = copy.deepcopy(self.to_dict())   # to_dict shares nested lists (pipeline steps) with the live model
+        priced = False
         for path, value in (overrides or {}).items():
             parts = path.split(".")
+            if parts[0] == "cost" and "cost" not in {c.get("name") for c in d["components"]}:
+                raise ModelError(f"override {path!r}: the section is costs, as in costs.{'.'.join(parts[1:])}")
             if parts[0] == "costs" and "costs" not in {c.get("name") for c in d["components"]}:
                 d["costs"] = costing.set_path(d.get("costs"), parts[1:], value) or {}
+                priced = True
                 continue
             if parts[0] == "resources":
                 if len(parts) != 3 or parts[1] not in (d.get("resources") or {}):
@@ -641,7 +658,12 @@ class Model:
                     params[param] = {"dist": "scaled", "base": existing, "factor": float(value["scale"])}
             else:
                 params[param] = value
-        return Model.from_dict(d)
+        m = Model.from_dict(d)
+        if priced:
+            bad = [p.message for p in m.validate() if p.component == "costs" and p.severity == "error"]
+            if bad:
+                raise ModelError("; ".join(bad))
+        return m
 
     @staticmethod
     def _swap_component(comp: dict, replacement: dict, full: str, connections: list[dict] | None) -> None:

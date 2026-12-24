@@ -120,6 +120,10 @@ def format_quantity(value: float, dimension: str) -> str:
         for sym, f in [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3), ("B", 1)]:
             if abs(value) >= f or sym == "B":
                 return f"{_fmt(value / f)} {sym}{suffix}"
+    if dimension == "money":
+        return f"{value:,.2f}"
+    if dimension == "hours":
+        return f"{_fmt(value)} h"
     if dimension == "count":
         return f"{_fmt(value)} items"
     if dimension == "rate":

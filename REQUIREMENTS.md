@@ -1005,6 +1005,36 @@ against three at 110.9, within 5%). Decisions made without the user:
 Not built: prices carried by library specs (a hosted runner's price per minute), a cost per
 dropped or failed item, overtime rates by shift, costs that depend on an item's attributes.
 
+### Changes from the cold-drive agent round on costs (2026-12-24)
+
+A fresh agent: a kiosk optimized for net income, three deterministic models priced on paper first
+(every figure matched), the CI pipeline priced by runner minute, costs through every command and
+MCP, and deliberate mistakes. Tests in `tests/test_costing.py` (`test_round_*`).
+
+| Found | Change |
+|---|---|
+| `optimize --constraints` with a bound like `"1 min"` ended in a traceback | A bound takes the metric's unit; one that is not a number is refused in a line. The table names the objective, its direction, and for an infeasible trial the constraint that failed and by how much. |
+| A top-level `cost:` was silently ignored | An unknown section of a model is refused with the nearest name. |
+| A priced item kind that nothing makes ran to a zero | `validate` warns, with the nearest kind. |
+| `set_parameter` / `--override` of a cost on a missing component left an invalid model | Refused at the override. `cost.…` for `costs.…` is named. |
+| A Sink could be paid by the hour; a Server on a shared resource showed server-hours | A Source or Sink takes `per_item` only; hours are blank where a component has no servers of its own. |
+| Per-minute billing had no key, and `per_minute` was answered with "did you mean per_item" | `per_minute`, `per_busy_minute` (kept by the hour). |
+| Holding could not be limited to waiting | `waiting_per_hour`: the time completed items spent in queues. |
+| `cost.items.*` and `cost.components.*.items` were missing from metric listings | Listed. Cost metrics have the dimension money (two decimals everywhere), hours figures hours. |
+| "relative" had the wrong sign with a negative baseline (net income often is) | Relative to the baseline's size. |
+| `experiment` printed a per-hour cost of a queue that never settles without a word | The report names scenarios that are not in a steady state. |
+| `compare --map` with a mistyped metric blamed the number | The metric is named, with its neighbours. |
+| Errors began `None:`; Source `hours` errors spoke of shifts; `shifts` on a Source had no hint | Reworded; unknown parameters get the nearest name (`hours` for `shifts` and the reverse). |
+| A 168-weight profile was labelled "24 h profile" | "weekly profile, peak tue 09:00"; `types -v` says 24 or 168. |
+| "per hour" did not say which hours; "per completed item" not which items | The Cost table says so, and that totals grow with the run. |
+| The `{expr: ...}` objective syntax was undocumented on the CLI | README, and the error shows the form. |
+
+Not changed: money carries its currency only in the `run` report; `compare` needs a run file even
+when every map is a number; `sensitivity` has no "nothing random" note; the diagram shows no costs;
+no customers leaving a queue at closing (the agent's kiosk charged holding for 34 customers held
+overnight; `held_over` counts them); a job's minutes cannot be rounded up to whole minutes; a
+negative `value` is allowed (documented).
+
 ### The open list closed (2026-12-24, third of the four directions)
 
 | Was open | Now |

@@ -145,9 +145,24 @@ def make_objective(objective: Any) -> Callable[[dict[str, float]], float]:
             try:
                 return float(expr.evaluate({"m": m}))
             except ExpressionError as e:
-                raise OptimizeError(str(e)) from None
+                raise OptimizeError(f"{e} (an objective expression reads metrics as m[\"path\"], for example "
+                                    f"m[\"cost.spend\"] / m[\"items.job.completed\"])") from None
         return g
     raise OptimizeError("objective must be a metric path, {'expr': ...} or a callable")
+
+
+def _bound(value, metric, which):
+    """A constraint's bound as a number: '1 min' on a time metric is 60."""
+    if value is None or (isinstance(value, (int, float)) and not isinstance(value, bool)):
+        return value
+    from .analysis import metric_dimension
+    from .units import to_base
+    dim = metric_dimension(str(metric))
+    try:
+        return float(to_base(value, dim if dim in ("time", "data") else "dimensionless"))
+    except Exception:
+        raise OptimizeError(f"constraint on {metric}: {which} {value!r} is not a number"
+                            + (f" or a {dim}" if dim in ("time", "data") else "")) from None
 
 
 def _check_constraints(constraints: list[dict] | None, means: dict[str, float]) -> tuple[bool, list[dict]]:
@@ -156,13 +171,14 @@ def _check_constraints(constraints: list[dict] | None, means: dict[str, float]) 
     for c in constraints or []:
         metric = c.get("metric")
         val = means.get(metric)
+        lo, hi = (_bound(c.get(k), metric, k) for k in ("min", "max"))
         satisfied = val is not None
-        if satisfied and c.get("min") is not None and val < c["min"]:
+        if satisfied and lo is not None and val < lo:
             satisfied = False
-        if satisfied and c.get("max") is not None and val > c["max"]:
+        if satisfied and hi is not None and val > hi:
             satisfied = False
         ok = ok and satisfied
-        details.append({"metric": metric, "value": val, "min": c.get("min"), "max": c.get("max"), "satisfied": satisfied})
+        details.append({"metric": metric, "value": val, "min": lo, "max": hi, "satisfied": satisfied})
     return ok, details
 
 
