@@ -367,6 +367,13 @@ class PortQueue:
         self._getters.append(evt)
         return evt
 
+    def cancel(self, evt) -> None:
+        """Withdraw a get() that has not been given an item (the receiver can no longer take one)."""
+        try:
+            self._getters.remove(evt)
+        except ValueError:
+            pass
+
     def reset(self, now: float) -> None:
         self.length.reset(now)
         self.wait.reset()

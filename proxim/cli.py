@@ -9,6 +9,8 @@ from typing import Any
 
 import yaml
 
+from . import yamlio
+
 from . import analysis
 from .analysis import _f
 from .components.base import registry
@@ -24,7 +26,7 @@ from .units import format_quantity, to_base
 
 
 def _val(text: str) -> Any:
-    return yaml.safe_load(text)
+    return yamlio.load(text)
 
 
 def _parse_overrides(items: list[str] | None) -> dict[str, Any]:

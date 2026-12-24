@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
+
+from . import yamlio
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from .components.base import Component, Param, registry, resolve_value
@@ -126,7 +128,7 @@ class Spec(BaseModel):
     @classmethod
     def from_yaml(cls, text: str) -> "Spec":
         try:
-            return cls.from_dict(yaml.safe_load(text))
+            return cls.from_dict(yamlio.load(text))
         except yaml.YAMLError as e:
             raise SpecError(f"invalid YAML: {e}") from None
 

@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 380 tests).
+and each is traced to a test (`uv run pytest`, 404 tests).
 
 ## Install
 
@@ -231,7 +231,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 |---|---|---|
 | Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` for daily clock times. `burst` emits several items per arrival (a sync pushing many events); `profile` shapes arrivals over the day; `schedule` fires at clock times. `replay` is a list of the items themselves (work, size, priority, kind, attributes, and `at` for the time), in place of `interarrival`. |
 | Sink | in | Absorbs items, records end-to-end latency; a batch arriving here completes its members too, each measured from its own creation; can keep items for inspection. |
-| Server | in, out, failed | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart); `failure` probability or expression, failed items leave by `failed` (or `out` when unconnected). |
+| Server | in, out, failed | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart); `failure` probability or expression, failed items leave by `failed` (or `out` when unconnected). `shifts` for working hours and `uptime`/`downtime` for breakdowns: see Working hours and breakdowns below. |
 | ProcessorSharingServer | in, out | A bus, link or shared CPU: `rate` divided among items in service, work from `item.work` or `item.size`. |
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
@@ -246,6 +246,50 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 
 Fidelity variants: the same type name can have several behavior classes (`fidelity: statistical`
 is the default); a spec may carry parameters per fidelity under `models:`.
+
+### Working hours and breakdowns
+
+A Server's own servers (`capacity`) can keep a calendar and can break down. Simulated time 0 is
+Monday 00:00.
+
+```yaml
+- name: machines
+  type: Server
+  params:
+    capacity: 2
+    service_time: {dist: lognormal, mean: 45 min, std: 20 min}
+    shifts:
+      - {days: mon-fri, from: 06:00, to: 22:00}            # both machines
+      - {days: sat, from: 06:00, to: 14:00, capacity: 1}   # one of them
+    off_shift: pause          # the job in hand waits for the next shift; the default, finish, completes it first
+    uptime: {dist: exponential, mean: 30 h}
+    downtime: {dist: lognormal, mean: 2 h, std: 90 min}
+    uptime_counts: busy       # wear by working time; the default, clock, counts every hour
+    on_breakdown: resume      # or restart: the job starts again after the repair
+```
+
+- `shifts` is a list of windows. `days` is a day (`mon`), a range (`mon-fri`, `sat-mon`), a list,
+  `weekdays`, `weekends` or nothing for every day. A window whose `to` is not after its `from` runs
+  past midnight (`from: 22:00, to: 06:00`). `capacity` is how many servers that window staffs (the
+  Server's own by default, never more); where windows overlap the larger number applies. Outside
+  every window nobody is on duty and arrivals wait in the queue.
+- `uptime` and `downtime` go together. Each server breaks down on its own; `breakdowns: all` takes
+  them down together (a power cut). A repair takes clock time, on shift or off.
+- A Server with either setting reports `utilization` as the share of the servers *able to work*
+  that were busy, so a desk staffed eight hours a day is full at 1.0 and bottleneck ranking still
+  means what it says. `utilization_of_clock` is the share of all servers and all hours, `on_duty`
+  the share on shift, `availability` the share in working order, and `breakdowns`, `interrupted`
+  and `lost_work` count what happened. The report prints these under "Working time".
+- A Server drawing on a shared `resource` cannot have shifts or breakdowns.
+
+`examples/machine_shop.yaml` is a shop that takes orders round the clock and works shifts:
+
+```bash
+proxim run examples/machine_shop.yaml --duration "8 weeks" --warmup "1 week"
+```
+
+Clock times need no quotes in a model file: proxim reads `17:00` as written (plain YAML 1.1 would
+make it the number 1020).
 
 ### Model YAML
 

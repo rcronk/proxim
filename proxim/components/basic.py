@@ -7,6 +7,7 @@ from ..distributions import Constant
 from ..engine import CountedResource
 from ..errors import ModelError
 from ..monitors import LevelMonitor, SampleMonitor
+from .availability import Calendar, Unit
 from .base import Component, Item, Param, QueueSpec, registry, resolve_attr, spec_value
 
 
@@ -338,7 +339,50 @@ class Server(Component):
         "preempt": Param(kind="bool", default=False, description="preempt lower-priority holders of the resource"),
         "preempt_mode": Param(kind="string", default="resume", choices=["none", "resume", "restart"],
                               description="what to do when preempted"),
+        "uptime": Param("time", description="time a server runs before it breaks down (with `downtime`); each of "
+                                            "the `capacity` servers breaks down on its own"),
+        "downtime": Param("time", description="time a broken server takes to repair"),
+        "uptime_counts": Param(kind="string", default="clock", choices=["clock", "busy"],
+                               description="what wears a server out: `clock` time, or only the time it is `busy` "
+                                           "serving"),
+        "breakdowns": Param(kind="string", default="each", choices=["each", "all"],
+                            description="`each` server breaks down on its own; `all` go down together (a power cut)"),
+        "on_breakdown": Param(kind="string", default="resume", choices=["resume", "restart"],
+                              description="the item in service when its server breaks: `resume` after the repair "
+                                          "with the time left, or `restart` from the beginning"),
+        "shifts": Param(kind="list", description="working hours: [{days: mon-fri, from: '08:00', to: '17:00', "
+                                                 "capacity: 2}]. Time 0 is Monday 00:00; `days` defaults to every "
+                                                 "day, `capacity` to the Server's own; a window whose `to` is not "
+                                                 "after its `from` runs past midnight. Outside every window no "
+                                                 "server is on duty"),
+        "off_shift": Param(kind="string", default="finish", choices=["finish", "pause"],
+                           description="the item in service when its server's shift ends: `finish` it first, or "
+                                       "`pause` until the server is next on duty"),
     }
+
+    def __init__(self, name, **values):
+        super().__init__(name, **values)
+        v = self.values
+        up, down = v.get("uptime"), v.get("downtime")
+        if (up is None) != (down is None):
+            have, lack = ("uptime", "downtime") if down is None else ("downtime", "uptime")
+            raise ModelError(f"{name}: {have} needs {lack} too (how long a server runs, and how long a repair takes)")
+        self._calendar = None
+        self._gated = up is not None or v.get("shifts") is not None
+        if self._gated and v.get("resource"):
+            raise ModelError(f"{name}: breakdowns and shifts apply to a Server's own servers (capacity), not to a "
+                             f"shared resource; drop `resource` or the availability settings")
+        if v.get("shifts") is not None:
+            Calendar(v["shifts"], self._own_capacity(10 ** 9), name)       # refuse a bad calendar where it is written
+        if up is not None and self.param("uptime_counts") == "busy" and self.param("breakdowns") == "all":
+            raise ModelError(f"{name}: `breakdowns: all` takes every server down at once, which goes by the clock; "
+                             "it does not go with `uptime_counts: busy`")
+
+    def _own_capacity(self, unknown: int) -> int:
+        try:
+            return int(self.param("capacity") or 1)
+        except (ModelError, TypeError, ValueError):
+            return unknown                  # a reference or expression, known once the model is bound
 
     def setup(self):
         self.busy = LevelMonitor(self.now)
@@ -346,6 +390,10 @@ class Server(Component):
         self.service = SampleMonitor()
         self.preempted = 0
         self.failed = 0
+        self.breakdowns = 0
+        self.interrupted = 0
+        self.lost_work = 0.0
+        self._units = []
         res_name = self.param("resource")
         if res_name:
             if res_name not in self.ctx.resources:
@@ -356,6 +404,15 @@ class Server(Component):
             self._res = CountedResource(self.engine, f"{self.full_name}.servers", int(self.param("capacity") or 1),
                                         preemptive=self.param("preempt_mode") != "none" and self.param("preempt"))
             self._shared = False
+        if self._gated:
+            cap = self._res.capacity
+            self._units = [Unit(self.engine, i) for i in range(cap)]
+            self.down = LevelMonitor(self.now)          # servers broken
+            self.on_duty = LevelMonitor(self.now, cap)  # servers the calendar has on duty
+            self.able = LevelMonitor(self.now, cap)     # servers that can work: in order, and on duty or finishing
+            if self.values.get("shifts") is not None:
+                self._calendar = Calendar(self.values["shifts"], cap, self.full_name)
+                self._set_duty(self._calendar.at(self.now))
 
     def reset_extra(self, now):
         self.busy.reset(now)
@@ -363,8 +420,127 @@ class Server(Component):
         self.service.reset()
         self.preempted = 0
         self.failed = 0
+        self.breakdowns = 0
+        self.interrupted = 0
+        self.lost_work = 0.0
+        if self._gated:
+            self.down.reset(now)
+            self.on_duty.reset(now)
+            self.able.reset(now)
         if not self._shared:
             self._res.reset(now)
+
+    # -- breakdowns and shifts (CMP-10, CMP-11) ------------------------------
+    def _recount(self) -> None:
+        now = self.now
+        finish = self.param("off_shift") == "finish"
+        self.down.record(now, sum(1 for u in self._units if not u.up))
+        self.on_duty.record(now, sum(1 for u in self._units if u.on_duty))
+        self.able.record(now, sum(1 for u in self._units if u.up and (u.on_duty or (finish and u.serving))))
+
+    def _set_duty(self, n: int) -> None:
+        for u in self._units:
+            duty = u.index < n
+            if duty != u.on_duty:
+                u.on_duty = duty
+                u.notify()
+        self._recount()
+
+    def _set_up(self, units, up: bool) -> None:
+        for u in units:
+            if u.up != up:
+                u.up = up
+                u.notify()
+        self._recount()
+
+    def _run_calendar(self):
+        cal = self._calendar
+        while True:
+            at = cal.next_change(self.now)
+            if at is None:
+                return
+            yield self.timeout(max(0.0, at - self.now))
+            n = cal.at(self.now + 1e-6)
+            self.log("shift", level="info", on_duty=n)
+            self._set_duty(n)
+
+    def _run_breakdowns(self, units):
+        while True:
+            yield self.timeout(max(0.0, float(self.sample("uptime"))))
+            self.breakdowns += 1
+            self.log("down", level="info")
+            self._set_up(units, False)
+            yield self.timeout(max(0.0, float(self.sample("downtime"))))
+            self.log("up", level="info")
+            self._set_up(units, True)
+
+    def _repair_if_worn(self, u):
+        """With uptime counted in working time: draw the next life, and repair once it is used up."""
+        if self.values.get("uptime") is None or self.param("uptime_counts") != "busy":
+            return
+        if u.life is not None and u.life <= 1e-9:
+            self.breakdowns += 1
+            self.log("down", level="info")
+            self._set_up([u], False)
+            yield self.timeout(max(0.0, float(self.sample("downtime"))))
+            self.log("up", level="info")
+            self._set_up([u], True)
+            u.life = None
+        if u.life is None:
+            u.life = max(0.0, float(self.sample("uptime")))
+
+    def _gated_worker(self, u):
+        queue_of = self.in_ports["in"]
+        while True:
+            yield from self._repair_if_worn(u)
+            while not (u.up and u.on_duty):
+                yield u.changed()
+            get = self.receive("in")
+            yield self.engine.any_of([get, u.changed()])
+            if not get.triggered:
+                queue_of.queue.cancel(get)          # went off duty or broke while idle: leave the item queued
+                continue
+            item = yield get
+            yield from self._do_service(item, u)
+
+    def _gated_service(self, item, duration, u):
+        """Serve for `duration` of working time on unit `u`, stopping while it is broken or off shift."""
+        finish = self.param("off_shift") == "finish"
+        restart = self.param("on_breakdown") == "restart"
+        by_use = self.values.get("uptime") is not None and self.param("uptime_counts") == "busy"
+        tiny = 1e-9 * max(1.0, duration)
+        remaining = duration
+        served = 0.0
+        u.serving = True
+        self._recount()
+        while True:
+            yield from self._repair_if_worn(u)
+            while not (u.up and (u.on_duty or finish)):
+                yield u.changed()
+            step = min(remaining, u.life) if by_use else remaining
+            self.busy.increment(self.now)
+            start = self.now
+            done = self.timeout(step)
+            while True:
+                yield self.engine.any_of([done, u.changed()])
+                if done.processed or not (u.up and (u.on_duty or finish)):
+                    break
+            self.busy.decrement(self.now)
+            elapsed = self.now - start
+            served += elapsed
+            remaining -= elapsed
+            if by_use:
+                u.life -= elapsed
+            if remaining <= tiny:
+                break
+            self.interrupted += 1
+            if restart and (not u.up or (by_use and u.life <= 1e-9)):
+                self.lost_work += served
+                remaining = duration
+                served = 0.0
+        u.serving = False
+        self._recount()
+        return served
 
     def _update_state(self) -> None:
         q = self.in_ports["in"].queue
@@ -393,6 +569,18 @@ class Server(Component):
             while True:
                 item = yield self.receive("in")
                 self.engine.process(self._serve_shared(item))
+        elif self._gated:
+            if self._calendar is not None:
+                self.engine.process(self._run_calendar())
+            if self.values.get("uptime") is not None and self.param("uptime_counts") == "clock":
+                if self.param("breakdowns") == "all":
+                    self.engine.process(self._run_breakdowns(self._units))
+                else:
+                    for u in self._units:
+                        self.engine.process(self._run_breakdowns([u]))
+            for u in self._units:
+                self.engine.process(self._gated_worker(u))
+            yield from ()
         else:
             for _ in range(self._res.capacity):
                 self.engine.process(self._worker())
@@ -407,7 +595,7 @@ class Server(Component):
         self.waiting.increment(self.now)
         yield from self._do_service(item)
 
-    def _do_service(self, item):
+    def _do_service(self, item, unit=None):
         duration = self.service_time(item)
         mode = self.param("preempt_mode")
         if self._shared:
@@ -418,6 +606,8 @@ class Server(Component):
             served = yield from self.hold(self._res, duration, priority=item.priority, preempt=self.param("preempt"),
                                           mode=mode if mode != "none" else "resume", item=item, on_acquire=_acquired)
             self.busy.decrement(self.now)
+        elif unit is not None:
+            served = yield from self._gated_service(item, duration, unit)
         else:
             self.busy.increment(self.now)
             yield self.timeout(duration)
@@ -441,7 +631,20 @@ class Server(Component):
         busy_mean = self.busy.time_weighted_mean(now)
         d = {"busy": self.busy.summary(now), "service": self.service.summary(), "preempted": self.preempted,
              "failed": self.failed, "capacity": cap, "resource": self.param("resource")}
-        if cap:
+        if self._gated:
+            able = self.able.time_weighted_mean(now)
+            # of the servers that could work: a desk staffed eight hours a day is full at 1.0, not at 0.33
+            d["utilization"] = min(1.0, busy_mean / able) if able > 0 else 0.0
+            d["utilization_of_clock"] = busy_mean / cap
+            d["able"] = able / cap
+            d["interrupted"] = self.interrupted
+            if self.values.get("uptime") is not None:
+                d["availability"] = 1.0 - self.down.time_weighted_mean(now) / cap
+                d["breakdowns"] = self.breakdowns
+                d["lost_work"] = self.lost_work
+            if self._calendar is not None:
+                d["on_duty"] = self.on_duty.time_weighted_mean(now) / cap
+        elif cap:
             d["utilization"] = busy_mean / cap
         else:
             d["utilization"] = self.busy.busy_fraction(now)

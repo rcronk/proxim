@@ -456,6 +456,16 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                      str(c.get("out_count", "")), str(c.get("dropped", 0))])
     lines += [_table(["component", "type", "utilization", "queue mean", "queue max", "wait mean", "wait p95", "in", "out",
                       "dropped"], rows), ""]
+    part_time = {n: c for n, c in r.components.items() if "utilization_of_clock" in c}
+    if part_time:
+        lines += ["## Working time", "",
+                  "Utilization above is of the servers able to work. Here: the share of all servers and all hours "
+                  "that were on shift, in working order, and busy.", ""]
+        rows = [[name, _f(c.get("on_duty")), _f(c.get("availability")), _f(c.get("able")),
+                 _f(c.get("utilization_of_clock")), str(c.get("breakdowns", "-")), str(c.get("interrupted", 0)),
+                 _f(c.get("lost_work"), "time") if c.get("lost_work") else "-"] for name, c in part_time.items()]
+        lines += [_table(["component", "on shift", "in working order", "able to work", "busy", "breakdowns",
+                          "jobs interrupted", "work lost to restarts"], rows), ""]
     real = {n: c for n, c in r.components.items() if c.get("type") == "ExternalCall"}
     if real:
         lines += ["## Real code in the loop", ""]

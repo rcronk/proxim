@@ -1,0 +1,40 @@
+# A small machine shop that takes orders round the clock but works shifts, with machines that break down.
+#
+#   proxim run examples/machine_shop.yaml --duration "8 weeks" --warmup "1 week"
+#   proxim run examples/machine_shop.yaml --duration "8 weeks" --warmup "1 week" --override machines.capacity=3
+#
+# Time 0 is Monday 00:00. Orders come in at any hour (a web shop), about one every 50 minutes. Two machines
+# cut them, two shifts on weekdays and one machine on Saturday morning; a machine fails after about 30 hours
+# of cutting and takes about two hours to repair, and the job it held carries on afterwards. One packer works
+# weekdays 08:00 to 17:00 and finishes the parcel in hand before going home.
+name: machine-shop
+components:
+  - name: orders
+    type: Source
+    params:
+      kind: order
+      interarrival: {dist: exponential, mean: 50 min}
+  - name: machines
+    type: Server
+    params:
+      capacity: 2
+      service_time: {dist: lognormal, mean: 45 min, std: 20 min}
+      shifts:
+        - {days: mon-fri, from: 06:00, to: 22:00}
+        - {days: sat, from: 06:00, to: 14:00, capacity: 1}
+      off_shift: pause
+      uptime: {dist: exponential, mean: 30 h}
+      downtime: {dist: lognormal, mean: 2 h, std: 90 min}
+      uptime_counts: busy
+  - name: packing
+    type: Server
+    params:
+      service_time: {dist: triangular, low: 4 min, mode: 6 min, high: 15 min}
+      shifts:
+        - {days: mon-fri, from: 08:00, to: 17:00}
+  - name: shipped
+    type: Sink
+connections:
+  - {from: orders, to: machines}
+  - {from: machines, to: packing}
+  - {from: packing, to: shipped}

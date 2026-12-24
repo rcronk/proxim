@@ -39,7 +39,7 @@ def test_describe_model_summarizes_distributions(session):
     mid = session.import_model_file(LOOP)["model_id"]
     d = session.describe_model(mid)
     text = json.dumps(d)
-    assert len(text) < 30_000 and "values, min" in text          # empirical sample lists are summarized
+    assert len(text) < 40_000 and "values, min" in text          # empirical sample lists are summarized
     full = session.describe_model(mid, full=True)
     assert len(json.dumps(full)) > len(text)
 

@@ -11,6 +11,8 @@ import json
 from .distributions import summarize_samples
 import numpy as np
 import yaml
+
+from . import yamlio
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any
@@ -164,7 +166,7 @@ class Session:
             m = Model.from_yaml(yaml_text, base_dir=base_dir)
         except ModelError as e:
             try:
-                declared = (yaml.safe_load(yaml_text) or {}).get("library")
+                declared = (yamlio.load(yaml_text) or {}).get("library")
             except Exception:
                 declared = None
             if declared and "no spec named" in str(e) and base_dir is None:

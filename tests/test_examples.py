@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = sorted(glob.glob(str(ROOT / "examples" / "*.yaml")))
 DURATIONS = {"ci_pipeline": ("6 h", "30 min"), "nvme_storage_stack": ("0.2 s", "0.02 s"), "packing_line": ("4 h", "20 min"),
              "home_projects": ("3 d", "6 h"), "home_projects_ci": ("3 d", "6 h"), "test_suite": ("5 min", 0),
-             "test_suite_by_test": (None, 0)}       # a fixed batch: it runs until it is done
+             "test_suite_by_test": (None, 0), "machine_shop": ("3 weeks", "1 week")}       # a fixed batch: it runs until it is done
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[Path(p).stem for p in EXAMPLES])

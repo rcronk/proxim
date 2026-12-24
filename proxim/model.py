@@ -9,6 +9,8 @@ from typing import Any
 
 import yaml
 
+from . import yamlio
+
 from .components.base import (Component, Item, QueueSpec, PortQueue, registry, spec_value)
 from .components.composite import Composite
 from .engine import Engine, CountedResource, ProcessorSharing
@@ -534,7 +536,7 @@ class Model:
     @classmethod
     def from_yaml(cls, text: str, base_dir: str | None = None) -> "Model":
         try:
-            data = yaml.safe_load(text)
+            data = yamlio.load(text)
         except yaml.YAMLError as e:
             raise ModelError(f"invalid YAML: {e}") from None
         return cls.from_dict(data, base_dir=base_dir)

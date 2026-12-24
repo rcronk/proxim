@@ -289,6 +289,9 @@ def _param_lines(comp: Component) -> list[tuple[str, str | None]]:
             if name == "kind" and comp.type_name == "Source":
                 continue                   # shown as the item icon
         lines.append((_clip(f"{name}: {_value_text(comp, name, v)}"), _dist_name(v) if not isinstance(v, Distribution) or v.name != "constant" else None))
+    if comp.raw_values.get("shifts"):
+        from .components.availability import describe_shifts
+        lines.append((_clip(f"shifts: {describe_shifts(comp.raw_values['shifts'])}"), None))
     if comp.type_name == "Source" and comp.raw_values.get("profile"):
         prof = comp.raw_values["profile"]
         try:

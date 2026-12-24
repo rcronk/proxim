@@ -121,6 +121,11 @@ else v2; "May" is later.
   Server (delay with resource use), Queue, Batch, Delay, Router variants,
   Resource types in 5.3.
 - CMP-8 Must serialize any model to and from YAML with no information loss.
+- CMP-10 Should (added 2026-12-24): a Server's own servers break down and are repaired
+  (`uptime`, `downtime`; by clock or by working time; each alone or all together; the job in
+  service resumes or restarts).
+- CMP-11 Should (added 2026-12-24): a Server's own servers keep a weekly calendar of shifts,
+  with a number on duty per shift; the job in hand at the end of a shift is finished or paused.
 - CMP-9 Must validate a model before running: unconnected required ports,
   unit mismatches, unknown parameters, cycles where disallowed.
 
@@ -925,6 +930,28 @@ dozens of threads, so it was always chosen, and a fork server re-imports the mai
 which broke scripts run from another directory and would re-run any script without a
 `__main__` guard. Plain fork stays; the warning is filtered in the tests, and the hazard is
 open. No deadlock has been seen.
+
+### Breakdowns and shifts (2026-12-24, first of four directions the user chose to take in order)
+
+Until now only a Poller could be unavailable. A Server with `uptime`/`downtime` or `shifts`
+(CMP-10, CMP-11; `proxim/components/availability.py`, `tests/test_availability.py`, every
+expectation worked by hand) runs its servers as units that are in working order or not and on
+duty or not. A unit off duty or broken withdraws its claim on the queue (`PortQueue.cancel`), so
+items wait where their waiting is counted. Servers without either setting take the old path
+(golden digest unchanged). Decisions made without the user:
+
+- Time 0 is Monday 00:00, the midnight `schedule` and `profile` already count from.
+- `utilization` of such a Server is of the servers able to work (in order, and on duty or
+  finishing a job); `utilization_of_clock` is of all servers and hours. Otherwise a desk staffed a
+  third of the day would never rank as a bottleneck.
+- A repair takes clock time whether or not anybody is on shift.
+- Shifts and breakdowns are not offered on a shared `resource` (refused with the reason).
+- Found on the way: YAML 1.1 reads an unquoted `17:00` as the number 1020 and `08:00` as text, so
+  a Source `schedule: [17:00]` fired at 00:17. `proxim/yamlio.py` loads YAML without base-60
+  numbers; all four load sites use it.
+
+Not built: calendars with dates and holidays, a shared calendar named by several Servers,
+breakdowns counted in items served, a repair crew as a resource.
 
 ### Changes from the cold-drive agent round on replay, progress and `--max-wall` (2026-12-23)
 
