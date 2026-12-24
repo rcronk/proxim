@@ -438,11 +438,14 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
             n = (sc.get("by_kind") or {}).get(kind, 0)
             rows.append([f"{kind} @ {sname}", str(n), f"{n / r.measured_time:.4g}/s" if r.measured_time else "-",
                          _f(sl.get("mean"), "time"), _f(sl.get("p50"), "time"), _f(sl.get("p95"), "time"),
-                         _f(sl.get("p99"), "time"), "-", f"components.{sname}.latency_by_kind.{kind}"])
+                         _f(sl.get("p99"), "time"), _f(sl.get("max"), "time"), "-", "-",
+                         f"components.{sname}.latency_by_kind.{kind}"])
         rows.append([kind, str(it["completed"]), f"{it['throughput']:.4g}/s", _f(lat.get("mean"), "time"),
                      _f(lat.get("p50"), "time"), _f(lat.get("p95"), "time"), _f(lat.get("p99"), "time"),
+                     _f(lat.get("max"), "time"), _f((it.get("wait") or {}).get("mean"), "time"),
                      _f(r.wip.get(kind, {}).get("mean")), f"items.{kind}.latency"])
-    lines += [_table(["kind", "completed", "throughput", "latency mean", "p50", "p95", "p99", "WIP mean", "metric"], rows), ""]
+    lines += [_table(["kind", "completed", "throughput", "latency mean", "p50", "p95", "p99", "max", "wait mean", "WIP mean",
+                      "metric"], rows), ""]
     lines += ["## Components", ""]
     rows = []
     for name, c in r.components.items():
@@ -475,7 +478,9 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
     if bn:
         lines += [_table(["rank", "component", "utilization", "queue mean", "wait p95", "saturated"],
                          [[str(b["rank"]), b["component"], _f(b["utilization"]), _f(b["queue_length"]),
-                           _f(b["wait_p95"], "time"), str(b["saturated"])] for b in bn[:10]]), ""]
+                           _f(b["wait_p95"], "time"),
+                           ("busy throughout (a batch)" if _fixed_batch(r) else "busy throughout (a closed loop)"
+                            if _closed_loop(r) else "True") if b["saturated"] else "False"] for b in bn[:10]]), ""]
     else:
         lines += ["No components with utilization statistics.", ""]
     lines += ["## Stability", ""]
@@ -519,7 +524,11 @@ def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str
         if comps:
             rows = [[name, _f(c["mean_diff"], dim), _f(c["ci_low"], dim), _f(c["ci_high"], dim),
                      f"{c['relative_change']:+.1%}" if c.get("relative_change") is not None else "-",
-                     f"{c['p_value']:.3g}", "yes" if c["significant"] else "no"] for name, c in comps.items()]
+                     "-" if c.get("exact") else f"{c['p_value']:.3g}",
+                     "exact" if c.get("exact") else "yes" if c["significant"] else "no"] for name, c in comps.items()]
+            if any(c.get("exact") for c in comps.values()):
+                lines += ["Exact: every replication gave the same difference, so nothing here is drawn at random and "
+                          "one replication says it all.", ""]
             lines += [f"Paired differences vs {base}:", "",
                       _table(["scenario", "mean diff", "CI low", "CI high", "relative", "p-value", "significant"], rows), ""]
     return "\n".join(lines)

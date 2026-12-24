@@ -99,7 +99,8 @@ def no_match_message(r: Results, run: MeasurementRun) -> str:
     kinds = ", ".join(sorted(r.items)) or "none"
     return (f"no simulated metric matched a measured component. Measured components: {measured}. "
             f"Model components: {simulated}; item kinds: {kinds}. Name the mapping: --map <metric path>=<measured component>:<duration|wait>:<stat> on the "
-            f"command line, metric_map {{<metric path>: [<measured component>, duration|wait, <stat>]}} elsewhere.")
+            f"command line (the component * is every record of the run, for a model that replays them through one Server), "
+            f"metric_map {{<metric path>: [<measured component>, duration|wait, <stat>]}} elsewhere.")
 
 
 def coerce_metric_map(metric_map: dict | None) -> dict[str, tuple[str, str, str]] | None:
@@ -132,6 +133,16 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
     if strict and not mapping:
         raise ValueError(no_match_message(r, run))
     summary = run.summary()
+    if any(src[0] == "*" for src in mapping.values()):
+        # every record of the run, whatever its component: a replayed batch's one Server against all the jobs
+        from .monitors import SampleMonitor
+        d, w = SampleMonitor(), SampleMonitor()
+        for rec in run.records:
+            if rec.get("duration") is not None:
+                d.add(rec["duration"])
+            if rec.get("wait") is not None:
+                w.add(rec["wait"])
+        summary["*"] = {"duration": d.summary(), "wait": w.summary()}
     out: dict[str, Any] = {}
     rel_errors = []
     warnings: list[str] = []
@@ -191,7 +202,7 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
                             f"({shown}); {advice}")
     score = float(np.mean(rel_errors)) if rel_errors else None
     used = {src[0] for src in mapping.values()}
-    unmatched_measured = sorted(c for c in summary if c not in used)
+    unmatched_measured = [] if "*" in used else sorted(c for c in summary if c not in used)
     sim_used = {p.split(".")[1] for p in mapping if p.startswith("components.") and len(p.split(".")) > 2}
     unmatched_simulated = sorted(c for c in r.components if c not in sim_used
                                  and (r.components[c].get("type") not in ("Source", "Sink", "FanOut", "Merge", "Unbatch")))

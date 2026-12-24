@@ -244,7 +244,9 @@ def compare(a: ReplicationSet, b: ReplicationSet, metric: str, level: float = 0.
     return {"a": a.name, "b": b.name, "metric": metric, "n": n, "paired": True, "mean_a": mean_a,
             "mean_b": float(np.mean(vb)), "mean_diff": c["mean"], "std_diff": c["std"], "ci_low": c["ci_low"],
             "ci_high": c["ci_high"], "p_value": p, "relative_change": (c["mean"] / mean_a) if mean_a else None,
-            "significant": bool(c["ci_low"] > 0 or c["ci_high"] < 0)}
+            "significant": bool(c["ci_low"] > 0 or c["ci_high"] < 0),
+            # every replication of each side gave the same number: nothing was drawn at random
+            "exact": bool(n > 1 and np.ptp(va) == 0 and np.ptp(vb) == 0)}
 
 
 def sweep(path: str, values: list[Any], name_fmt: str = "{path}={value}") -> list[Scenario]:

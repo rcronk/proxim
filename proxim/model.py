@@ -66,6 +66,7 @@ class SimContext:
         self.wip: dict[str, LevelMonitor] = {}
         self.completed: dict[str, int] = {}
         self.latency: dict[str, SampleMonitor] = {}
+        self.waited: dict[str, SampleMonitor] = {}
         self.since = engine.now          # where the statistics start: 0, then the end of the warm-up
         self.last_completion: float | None = None
 
@@ -93,11 +94,13 @@ class SimContext:
         self._wip(item.kind).increment(self.engine.now)
         return c
 
-    def item_completed(self, item: Item, count: bool = True) -> None:
+    def item_completed(self, item: Item, count: bool = True, waited: float | None = None) -> None:
         self._wip(item.kind).decrement(self.engine.now)
         self.completed[item.kind] = self.completed.get(item.kind, 0) + 1
         self.latency.setdefault(item.kind, SampleMonitor()).add(self.engine.now - item.created)
         self.last_completion = self.engine.now
+        if waited is not None:
+            self.waited.setdefault(item.kind, SampleMonitor()).add(waited)
         if count:
             self.engine.item_completed()
 
@@ -117,6 +120,8 @@ class SimContext:
             m.reset(now)
         self.completed = {}
         for m in self.latency.values():
+            m.reset()
+        for m in self.waited.values():
             m.reset()
 
 
@@ -461,6 +466,8 @@ class Model:
             n = ctx.completed.get(kind, 0)
             lat = ctx.latency.get(kind, SampleMonitor()).summary()
             items[kind] = {"completed": n, "throughput": (n / measured) if measured > 0 else 0.0, "latency": lat}
+            if kind in ctx.waited:
+                items[kind]["wait"] = ctx.waited[kind].summary()        # time in queues along the way, per item
         wip = {}
         for kind, m in ctx.wip.items():
             wip[kind] = {"mean": m.time_weighted_mean(now), "max": m.max, "current": m.current,

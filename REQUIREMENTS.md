@@ -963,13 +963,17 @@ digit. 18 points; tests in `tests/test_agent_round_replay.py`.
 | `add_component` refused `replay: {csv: ...}`; `validate_against_measurements` given a model id said only "unknown result_id" | The file form works there (read from the working directory); the message says to run the model first. |
 | The README had no whole model file near the replay text | A print-shop batch in full, with the priority queue. |
 
+Done the next day, each with a test: `items.<kind>.wait` is the time an item of that kind
+spent in queues along its way (a metric path, and `wait mean` in the report beside a new `max`
+column of latency); the Bottlenecks table says "busy throughout (a batch)" or "(a closed
+loop)"; a comparison whose replications all gave the same numbers is marked exact, with no
+p-value; `optimize` prints a time objective as a time; `compare --map
+components.w.service.mean=*:duration:mean` sets a metric against every record of the run.
+
 Not changed: throughput and utilization of a batch run with a duration longer than its work
-are diluted in `experiment` without the note `run` gives; the Bottlenecks table still says
-`saturated True` for a busy batch (the Stability note explains it); wait has no per-kind metric
-path (only the latency breakdown's mean); replications of a model with nothing random are run
-and given p-values all the same; `optimize` prints its objective in bare seconds; `compare`
-has no pooled mapping from a replay model's Server to all of a run's components; `import csv`
-prints a summary block per component, long for a run of single-record components.
+are diluted in `experiment` without the note `run` gives; replications of a model with nothing
+random are still run; `compare` cannot set a batch's finishing time against a measured total;
+`import csv` prints a summary block per component, long for a run of single-record components.
 
 ### Depth sweep under blktrace (2026-12-22)
 

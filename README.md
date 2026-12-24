@@ -142,7 +142,8 @@ connections:
   - {from: printers, to: out}
 ```
 
-`proxim run shop.yaml` gives the finishing time; `proxim experiment shop.yaml --sweep
+`proxim run shop.yaml` gives the finishing time and, per kind, how long its items waited
+(`items.rush.wait.mean`); `proxim experiment shop.yaml --sweep
 printers.capacity=1,2,3 --metric last_completion` compares pools. A queue that chooses
 (priority, lifo, random) chooses among everything that arrived at the same instant. A CSV
 column of the jobs' own classes (`kind`: rush, normal) becomes the items' kinds, and CSV times

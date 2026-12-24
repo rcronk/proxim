@@ -476,7 +476,8 @@ def cmd_optimize(a) -> int:
         print("| params | objective | feasible |")
         print("|---|---|---|")
         for t in sorted(res["trials"], key=lambda t: t["objective"]["mean"] if t["objective"]["mean"] is not None else float("inf")):
-            print(f"| {json.dumps(t['params'])} | {t['objective']['mean']:.4g} | {t['feasible']} |")
+            dim = analysis.metric_dimension(a.objective) if not a.objective.strip().startswith("{") else None
+            print(f"| {json.dumps(t['params'])} | {_f(t['objective']['mean'], dim)} | {t['feasible']} |")
     return 0
 
 

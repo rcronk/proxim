@@ -266,10 +266,10 @@ class Sink(Component):
         self.latency.add(self.now - item.created)
         self.latency_by_kind.setdefault(item.kind, SampleMonitor()).add(self.now - item.created)
         self.log("complete", item)
-        self._account_stages(item)
+        waited = self._account_stages(item)
         if keep and len(self.items) < cap:
             self.items.append(item.to_dict())
-        self.ctx.item_completed(item, count=count)
+        self.ctx.item_completed(item, count=count, waited=waited)
         # A batch reaching a sink completes its members too: each gets the batch's stages
         # (closed entries) and its latency is measured from its own creation. Members do not
         # count toward an `items=` stop criterion, which counts what arrives at sinks.
@@ -282,8 +282,10 @@ class Sink(Component):
                 child.history.extend([list(h) for h in carried if not (h[0] == last and h[1] == h[2])])
                 self._complete(child, keep, cap, count=False)
 
-    def _account_stages(self, item: Item) -> None:
-        """Attribute this item's latency to the stages it passed through (streaming, no item kept)."""
+    def _account_stages(self, item: Item) -> float:
+        """Attribute this item's latency to the stages it passed through (streaming, no item kept). Returns the
+        time the item spent waiting in front of stages, all told."""
+        waited = 0.0
         agg = self.stage_totals.get(item.kind)
         if agg is None:
             agg = self.stage_totals[item.kind] = {"n": 0, "latency_sum": 0.0, "order": [], "stages": {}}
@@ -298,10 +300,13 @@ class Sink(Component):
                 st = stages[comp] = {"wait": 0.0, "in": 0.0, "n": 0}
                 agg["order"].append(comp)
             x = exit_ if exit_ is not None else end
-            st["wait"] += max(0.0, enter - prev_exit)
+            w = max(0.0, enter - prev_exit)
+            waited += w
+            st["wait"] += w
             st["in"] += max(0.0, x - enter)
             st["n"] += 1
             prev_exit = x
+        return waited
 
     def extra_stats(self, now):
         d = {"completed": self.completed, "by_kind": dict(self.by_kind), "latency": self.latency.summary(),

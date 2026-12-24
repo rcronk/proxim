@@ -285,3 +285,52 @@ connections: [{from: jobs, to: printers}, {from: printers, to: out}]
     assert s.sweep(mid, "printers.capacity", [1, 2], metric="last_completion", replications=1)
     with pytest.raises(ToolError, match="run it first"):
         s.validate_against_measurements(mid, "nope")
+
+
+def test_wait_per_kind_is_a_metric_and_the_report_has_the_longest_latency():
+    """Second cold drive: how long rush jobs waited was only a mean in the latency breakdown, with no metric path."""
+    jobs = [{"work": 5, "kind": "rush", "priority": 0}, {"work": 45, "kind": "normal", "priority": 1},
+            {"work": 2, "kind": "rush", "priority": 0}, {"work": 10, "kind": "rush", "priority": 0}]
+    m = Model.from_dict({"name": "shop", "components": [
+        {"name": "jobs", "type": "Source", "params": {"replay": jobs}},
+        {"name": "printers", "type": "Server"}, {"name": "out", "type": "Sink"}],
+        "connections": [{"from": "jobs", "to": "printers", "queue": {"discipline": "priority"}},
+                        {"from": "printers", "to": "out"}]})
+    r = m.run()
+    assert r.items["rush"]["wait"]["mean"] == pytest.approx((0 + 5 + 7) / 3) and r.items["rush"]["wait"]["max"] == pytest.approx(7)
+    assert r.items["normal"]["wait"]["mean"] == pytest.approx(17)
+    assert r.metric("items.rush.wait.mean") == pytest.approx(4.0) and "items.rush.wait.mean" in r.metrics_flat()
+    assert analysis.metric_dimension("items.rush.wait.mean") == "time"
+    rep = analysis.report(r)
+    assert "| max | wait mean |" in rep and "| 17 s | 4 s |" in rep
+
+
+def test_compare_can_set_a_replay_models_server_against_every_record():
+    """Second cold drive: a replayed batch has one Server and the run a component per job, so nothing matched."""
+    run = MeasurementRun(source="csv")
+    for i, d in enumerate((45.0, 5.0, 2.0, 10.0)):
+        run.add(f"j{i}", duration=d)
+    from proxim.importers import replay_items
+    r = batch(replay_items(run)).run()
+    c = compare_to_measurements(r, run, {"components.w.service.mean": ("*", "duration", "mean"),
+                                         "components.w.service.max": ("*", "duration", "max")})
+    assert c["metrics"]["components.w.service.mean"]["measured"] == pytest.approx(15.5)
+    assert c["metrics"]["components.w.service.mean"]["n_measured"] == 4 and c["score"] == pytest.approx(0.0)
+    assert c["unmatched_measured"] == []
+    with pytest.raises(ValueError, match=r"component \* is every record"):
+        compare_to_measurements(r, run, strict=True)
+
+
+def test_reports_of_a_batch_read_as_a_batch(tmp_path, capsys):
+    jobs = [{"work": 600.0}] * 6
+    p = tmp_path / "b.yaml"
+    p.write_text(yaml.safe_dump(batch(jobs).to_dict()))
+    assert main(["run", str(p)]) == 0
+    assert "busy throughout (a batch)" in capsys.readouterr().out
+    assert main(["experiment", str(p), "--sweep", "w.capacity=1,2", "--metric", "last_completion", "--replications", "3",
+                 "--no-parallel"]) == 0
+    out = capsys.readouterr().out
+    assert "| - | exact |" in out and "one replication says it all" in out
+    assert main(["optimize", str(p), "--objective", "last_completion", "--space", "{w.capacity: {type: int, low: 1, high: 2}}",
+                 "--method", "grid", "--replications", "1", "--no-parallel"]) == 0
+    assert "| 30 min |" in capsys.readouterr().out
