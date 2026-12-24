@@ -124,8 +124,9 @@ else v2; "May" is later.
 - CMP-10 Should (added 2026-12-24): a Server's own servers break down and are repaired
   (`uptime`, `downtime`; by clock or by working time; each alone or all together; the job in
   service resumes or restarts).
-- CMP-12 Should (added 2026-12-24): items give up waiting: a Server's `patience`, and its queue
-  cleared when the last server goes off duty (`at_closing: clear`); they leave by `left`.
+- CMP-12 Should (added 2026-12-24): items give up waiting: a Server's `patience`, an arrival
+  turning away from a queue that is too long (`balk_at`), and the queue cleared when the last
+  server goes off duty (`at_closing: clear`); they leave by `left`.
 - CMP-11 Should (added 2026-12-24): a Server's own servers keep a weekly calendar of shifts,
   with a number on duty per shift; the job in hand at the end of a shift is finished or paused.
 - CMP-9 Must validate a model before running: unconnected required ports,
@@ -1014,9 +1015,13 @@ Left open by the cost round: a kiosk's customers were held overnight and charged
 `patience` (each item timed from the moment it joins the queue; `PortQueue.remove`) and
 `at_closing: clear`. Checked by hand, and against the one-server queue with impatient customers
 (equal rates: a share of 1/e gives up; the model gives it within 0.015). An item that gives up
-with nothing connected to `left` leaves the model without counting as completed. Not built:
-balking (not joining a long queue), patience while waiting for a shared resource, a value lost
-per item that left in the Cost section.
+with nothing connected to `left` leaves the model without counting as completed.
+
+Added the same day: balking (`balk_at`: the arrival counts those already waiting, not one a free
+server is about to take; `balked` is reported apart and kept out of `left_wait`), checked against
+Erlang B (two servers, 1.5 erlangs, no waiting room: 0.3103) and M/M/1/3 (0.1734), both within
+0.012; and `per_left` in `costs.components`, the price of each item a Server lost. Not built:
+patience or balking while waiting for a shared resource.
 
 ### A public project's CI: CPython (2026-12-24, fourth of the four directions)
 

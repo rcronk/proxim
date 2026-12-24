@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 462 tests).
+and each is traced to a test (`uv run pytest`, 468 tests).
 
 ## Install
 
@@ -296,10 +296,13 @@ Monday 00:00.
 - A Server drawing on a shared `resource` cannot have shifts or breakdowns.
 
 Items need not wait for ever. A Server's `patience` is how long an item stays in its queue before
-it gives up (a time or a distribution), and `at_closing: clear` sends the queue away when the last
-server goes off duty where the default keeps it for the next shift. Those items leave by the
-Server's `left` port, or leave the model when nothing is connected there. The Server reports `left`,
-`left_share` (of its arrivals) and `left_wait`, and the report lists them under "Items that gave up".
+it gives up (a time or a distribution), `balk_at: 5` turns an arriving item away at once when it finds
+five already waiting (`balk_at: 0` turns away every item that cannot be served at once: a loss system),
+and `at_closing: clear` sends the queue away when the last server goes off duty where the default
+keeps it for the next shift. Those items leave by the Server's `left` port, or leave the model when
+nothing is connected there. The Server reports `left`, `left_share` (of its arrivals), `balked` and
+`left_wait` (of those that waited), and the report lists them under "Items that gave up". A price on
+each one is `per_left` under `costs`.
 
 ```yaml
 - name: baristas
@@ -356,6 +359,7 @@ costs:
   Server keeps `shifts`, every hour otherwise. Hours broken down are still paid.
 - `per_busy_hour` is paid for each server-hour spent serving (energy, metered machine time).
 - `per_item` is paid for each item served.
+- `per_left` (a Server) is paid for each item that left it unserved: the sale lost, the call abandoned.
 - An item kind's `value` is earned when one completes; `holding_per_hour` is paid for each item for
   each hour it is in the system, waiting or in service (counted from the work in progress, so
   items that never finish cost too).

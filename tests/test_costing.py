@@ -252,3 +252,22 @@ def test_an_experiment_table_of_money_names_the_currency():
                          config=RunConfig(duration=100 * 3600), parallel=False)
     text = analysis.experiment_report(exp, ["cost.per_hour", "cost.items.job.waiting_hours"])
     assert text.count("Amounts in EUR.") == 1
+
+
+def test_ana7_an_item_that_left_unserved_has_a_price():
+    # ten one-hour jobs at once, one server, balk at four waiting: one served at once, four wait, five turn away.
+    # five served x 50 = 250 earned; 5 h x 20 there + 5 h x 5 busy + 5 x 2 items + 5 left x 30 = 285 spent
+    m = shop({"components": {"srv": {"per_hour": 20, "per_busy_hour": 5, "per_item": 2, "per_left": 30}},
+              "items": {"job": {"value": 50}}}, server={"balk_at": 4})
+    r = m.run()
+    c = r.cost["components"]["srv"]
+    assert c["left"] == 150 and c["total"] == 285 and r.cost["revenue"] == 250 and r.cost["net"] == -35
+    assert "for items that left" in analysis.report(r)
+    assert r.metrics_flat()["cost.components.srv.left"] == 150
+
+
+def test_ana7_a_price_for_leaving_goes_only_where_items_can_leave():
+    m = shop({"components": {"done": {"per_left": 30}}})
+    assert any("per_left is for a Server" in p.message for p in m.validate())
+    with pytest.raises(ModelError, match="unknown amount 'per_left'"):
+        shop({"resources": {"pool": {"per_left": 3}}}, resources={"pool": {"capacity": 1}})

@@ -11,7 +11,8 @@
 
 A component's or resource's `per_hour` is paid for each of its servers for each hour it is provided
 (on shift, when the Server keeps shifts; every hour otherwise), `per_busy_hour` for each server-hour
-spent serving, `per_item` for each item served. An item kind's `value` is earned when one completes
+spent serving, `per_item` for each item served. A component's `per_left` is paid for each item that left
+it unserved (gave up waiting, turned away from the queue, or was sent away at closing). An item kind's `value` is earned when one completes
 and `holding_per_hour` is paid for each item for each hour it is in the system, waiting or in service.
 Nothing is simulated differently: the same run is priced afterwards.
 """
@@ -29,7 +30,8 @@ ITEM_KEYS = ("value", "holding_per_hour", "waiting_per_hour")
 PER_MINUTE = {"per_minute": "per_hour", "per_busy_minute": "per_busy_hour", "holding_per_minute": "holding_per_hour",
               "waiting_per_minute": "waiting_per_hour"}        # a price by the minute, kept by the hour
 NO_SERVERS = ("Source", "Sink")
-SECTIONS = {"components": PLACE_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS}
+COMPONENT_KEYS = PLACE_KEYS + ("per_left",)
+SECTIONS = {"components": COMPONENT_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS}
 _NEAR = {"hourly": "per_hour", "cost_per_hour": "per_hour", "rate": "per_hour", "cost_per_item": "per_item",
          "per_use": "per_item", "busy": "per_busy_hour", "per_hour_busy": "per_busy_hour", "revenue": "value",
          "price": "value", "holding": "holding_per_hour", "wait_per_hour": "waiting_per_hour",
@@ -106,6 +108,9 @@ def check_names(costs: dict | None, components: dict, resources: dict, shared: d
         elif getattr(components[name], "type_name", None) in NO_SERVERS and ("per_hour" in amounts or "per_busy_hour" in amounts):
             problems.append(f"costs.components.{name}: a {components[name].type_name} has no servers to pay by the hour; "
                             "it can have per_item")
+        elif "per_left" in amounts and getattr(components[name], "type_name", None) != "Server":
+            problems.append(f"costs.components.{name}: per_left is for a Server that items can leave unserved "
+                            f"(patience, balk_at, at_closing: clear); {name} is a {components[name].type_name}")
         elif name in shared and ("per_hour" in amounts or "per_busy_hour" in amounts):
             problems.append(f"costs.components.{name}: {name} has no servers of its own, it draws on the resource "
                             f"{shared[name]!r}; put per_hour and per_busy_hour under costs.resources.{shared[name]}")
@@ -171,6 +176,9 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
                "items": amounts.get("per_item", 0.0) * float(st.get("out_count") or 0),
                "server_hours": provided if own else None, "busy_hours": worked if own else None}
         row["total"] = row["provided"] + row["busy"] + row["items"]
+        if "per_left" in amounts:
+            row["left"] = amounts["per_left"] * float(st.get("left") or 0)
+            row["total"] += row["left"]
         spend += row["total"]
         out["components"][name] = row
     for name, amounts in (costs.get("resources") or {}).items():

@@ -340,3 +340,48 @@ def test_cmp12_patience_in_a_random_queue_matches_theory():
     r = run({"service_time": {"dist": "exponential", "mean": 60}, "patience": {"dist": "exponential", "mean": 60}},
             source={"type": "Source", "interarrival": {"dist": "exponential", "mean": 60}}, duration=60 * 60 * 400, seed=4)
     assert r.components["srv"]["left_share"] == pytest.approx(0.3679, abs=0.015)
+
+
+# ---- items that turn away from a long queue (CMP-12, 2026-12-24) -------------------------------------------
+
+def test_cmp12_an_item_turns_away_from_a_queue_that_is_too_long():
+    # five ten-minute jobs at once, one server, balk at two waiting: one is served, two wait, two turn away
+    r = run({"balk_at": 2}, source={"type": "Source", "count": 5, "work": "10 min"})
+    s = r.components["srv"]
+    assert (s["left"], s["balked"], s["out_count"]) == (2, 2, 3)
+    assert s["left_wait"]["count"] == 0 and s["left_share"] == pytest.approx(0.4)
+    assert r.last_completion == pytest.approx(1800) and r.wip["item"]["current"] == 0
+    from proxim import analysis
+    text = analysis.report(r)
+    assert "turned away on arrival" in text and "never waited" in text
+
+
+def test_cmp12_balking_and_patience_together():
+    # six at once, balk at three waiting, twelve minutes of patience: one served, three wait, two turn away;
+    # the second is served at ten minutes and the other two waiting give up at twelve
+    r = run({"balk_at": 3, "patience": "12 min"}, source={"type": "Source", "count": 6, "work": "10 min"})
+    s = r.components["srv"]
+    assert (s["left"], s["balked"], s["out_count"]) == (4, 2, 2)
+    assert s["left_wait"]["count"] == 2 and s["left_wait"]["mean"] == pytest.approx(720)
+
+
+def test_cmp12_balking_matches_the_loss_formulas():
+    exp = lambda mean: {"dist": "exponential", "mean": mean}
+    # no waiting room at all, two servers, offered load 1.5 erlangs: Erlang B = (a^2/2) / (1 + a + a^2/2) = 0.3103
+    r = run({"balk_at": 0, "capacity": 2, "service_time": exp(90)},
+            source={"type": "Source", "interarrival": exp(60)}, duration=60 * 60 * 400, seed=5)
+    assert r.components["srv"]["left_share"] == pytest.approx(0.3103, abs=0.012)
+    assert r.components["srv"]["queue_length"]["mean"] == 0             # nothing ever waits
+    # one server and room for two to wait (M/M/1/3) at rho 0.8: (1 - rho) rho^3 / (1 - rho^4) = 0.1734
+    r = run({"balk_at": 2, "service_time": exp(48)},
+            source={"type": "Source", "interarrival": exp(60)}, duration=60 * 60 * 400, seed=6)
+    assert r.components["srv"]["left_share"] == pytest.approx(0.1734, abs=0.012)
+
+
+def test_cmp12_balking_at_a_shared_resource_is_warned_about():
+    m = Model.from_dict({"resources": {"crew": {"capacity": 1}},
+                         "components": [{"name": "src", "type": "Source", "params": {"count": 1, "work": 1}},
+                                        {"name": "srv", "type": "Server", "params": {"balk_at": 1, "resource": "crew"}},
+                                        {"name": "done", "type": "Sink"}],
+                         "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
+    assert any("balk_at applies to a Server's own queue" in p.message for p in m.validate())

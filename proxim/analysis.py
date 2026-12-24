@@ -485,14 +485,16 @@ def cost_lines(cost: dict | None) -> list[str]:
                  ["net per hour (every clock hour)", money(cost.get("net_per_hour"), cur)]]
     lines += [_table(["over the measured time", "amount"], head), ""]
     rows = []
+    lost = any("left" in c for c in (cost.get("components") or {}).values())    # someone prices an item that left
+    kinds = ("provided", "busy", "items") + (("left",) if lost else ())
     for where in ("components", "resources"):
         for name, c in (cost.get(where) or {}).items():
             rows.append([name if where == "components" else f"resources.{name}", _count(c.get("server_hours")),
-                         _count(c.get("busy_hours")), *(money(c.get(k)) if c.get(k) else "-" for k in ("provided", "busy", "items")),
+                         _count(c.get("busy_hours")), *(money(c.get(k)) if c.get(k) else "-" for k in kinds),
                          money(c.get("total"))])
     if rows:
         lines += [_table(["where", "server-hours provided", "server-hours busy", "for being there", "for being busy",
-                          "for items", "total"], rows), ""]
+                          "for items"] + (["for items that left"] if lost else []) + ["total"], rows), ""]
     rows = [[kind, _f(int(c.get("completed") or 0)), money(c.get("revenue")) if c.get("revenue") else "-",
              _count(c.get("item_hours")), _count(c.get("waiting_hours")), money(c.get("holding")) if c.get("holding") else "-"]
             for kind, c in (cost.get("items") or {}).items()]
@@ -563,9 +565,15 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
     gave_up = {n: c for n, c in r.components.items() if "left" in c}
     if gave_up:
         lines += ["## Items that gave up", ""]
-        rows = [[name, str(c["left"]), f"{c.get('left_share', 0):.1%}", _f((c.get("left_wait") or {}).get("mean"), "time"),
-                 _f((c.get("left_wait") or {}).get("max"), "time")] for name, c in gave_up.items()]
-        lines += [_table(["component", "left unserved", "share of arrivals", "waited, mean", "waited, longest"], rows), ""]
+        balk = any("balked" in c for c in gave_up.values())
+        rows = [[name, str(c["left"]), f"{c.get('left_share', 0):.1%}"] + ([str(c.get("balked", ""))] if balk else [])
+                + [_f((c.get("left_wait") or {}).get("mean"), "time"), _f((c.get("left_wait") or {}).get("max"), "time")]
+                for name, c in gave_up.items()]
+        lines += [_table(["component", "left unserved", "share of arrivals"] + (["turned away on arrival"] if balk else [])
+                         + ["waited, mean", "waited, longest"], rows), ""]
+        if balk:
+            lines += ["Those turned away on arrival found the queue too long and never waited; "
+                      "the waits are of the ones that did.", ""]
     part_time = {n: c for n, c in r.components.items() if "utilization_of_clock" in c}
     if part_time:
         lines += ["## Working time", "",

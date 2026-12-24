@@ -362,6 +362,9 @@ class Server(Component):
     params = {
         "patience": Param("time", description="how long an item waits in this Server's queue before it gives up and "
                                               "leaves by `left` (or leaves the model, when `left` is unconnected)"),
+        "balk_at": Param("count", description="an arriving item that finds this many already waiting in this "
+                                              "Server's queue turns away at once: it leaves by `left` and is counted "
+                                              "as `balked`; 0 turns away every item that cannot be served at once"),
         "at_closing": Param(kind="string", default="keep", choices=["keep", "clear"],
                             description="with shifts: what becomes of the queue when the last server goes off duty: "
                                         "`keep` it for the next shift, or `clear` it (the items leave by `left`)"),
@@ -430,6 +433,8 @@ class Server(Component):
             out.append("at_closing does nothing without shifts")
         if v.get("resource") and v.get("patience") is not None:
             out.append("patience applies to a Server's own queue; items waiting for a shared resource do not give up")
+        if v.get("resource") and v.get("balk_at") is not None:
+            out.append("balk_at applies to a Server's own queue; items waiting for a shared resource do not turn away")
         if v.get("uptime") is None:
             for key, default in (("on_breakdown", "resume"), ("uptime_counts", "clock"), ("breakdowns", "each")):
                 if raw.get(key) not in (None, default):
@@ -454,7 +459,8 @@ class Server(Component):
         self.closures = 0           # times the last server went off duty
         self.held_over = 0          # items waiting or in hand at those times
         self.lost_work = 0.0
-        self.left = 0               # items that gave up waiting, or were sent away at a closing
+        self.left = 0               # items that gave up waiting, turned away, or were sent away at a closing
+        self.balked = 0             # of those, the ones that turned away on arrival
         self.left_wait = SampleMonitor()
         self._units = []
         res_name = self.param("resource")
@@ -490,7 +496,7 @@ class Server(Component):
         self.closures = 0
         self.held_over = 0
         self.lost_work = 0.0
-        self.left = 0
+        self.left = self.balked = 0
         self.left_wait.reset()
         if self._gated:
             self.down.reset(now)
@@ -534,20 +540,30 @@ class Server(Component):
     def _watch_queue(self) -> None:
         """Time each item's patience from the moment it joins the queue."""
         q = self.in_ports["in"].queue
-        if q is None or self.values.get("patience") is None or self._shared:
+        patient, balk = self.values.get("patience") is not None, self.values.get("balk_at")
+        if q is None or (not patient and balk is None) or self._shared:
             return
+        balk = None if balk is None else int(self.param("balk_at"))
 
         def joined(item):
-            limit = max(0.0, float(self.sample("patience", item)))
-            self.engine.timeout(limit).callbacks.append(lambda _e, item=item: self._give_up(item))
+            # the queue calls this only for an item that has to wait, with the item already counted in it
+            # (a free server about to take one of them is not a queue: those are not counted)
+            if balk is not None and len(q) - 1 - len(q._getters) >= balk:
+                self._give_up(item, balked=True)
+            elif patient:
+                limit = max(0.0, float(self.sample("patience", item)))
+                self.engine.timeout(limit).callbacks.append(lambda _e, item=item: self._give_up(item))
         q.on_enter = joined
 
-    def _give_up(self, item) -> None:
+    def _give_up(self, item, balked: bool = False) -> None:
         waited = self.in_ports["in"].queue.remove(item)
         if waited is None:
             return                              # already being served, or already gone
         self.left += 1
-        self.left_wait.add(waited)
+        if balked:
+            self.balked += 1                    # it never waited: its zero is kept out of the waits of those who did
+        else:
+            self.left_wait.add(waited)
         item.enter(self.full_name, self.now)
         self.log("left", item, level="debug", waited=waited)
         if self.out_ports["left"].target is not None:
@@ -754,8 +770,11 @@ class Server(Component):
         busy_mean = self.busy.time_weighted_mean(now)
         d = {"busy": self.busy.summary(now), "service": self.service.summary(), "preempted": self.preempted,
              "failed": self.failed, "capacity": cap, "resource": self.param("resource")}
-        if self.values.get("patience") is not None or self.param("at_closing") == "clear":
+        if (self.values.get("patience") is not None or self.values.get("balk_at") is not None
+                or self.param("at_closing") == "clear"):
             d["left"] = self.left
+            if self.values.get("balk_at") is not None:
+                d["balked"] = self.balked
             d["left_wait"] = self.left_wait.summary()
             arrived = self.in_count + self.left
             d["left_share"] = self.left / arrived if arrived else 0.0
