@@ -1,0 +1,14 @@
+name: cpython-ci/windows/build-and-test-win32
+type: Step
+description: Step 'Windows / Build and test (Win32)' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [1058.0, 908.0, 1252.0, 1292.0, 1307.0, 885.0, 727.0, 1270.0, 1297.0,
+      960.0, 1304.0, 1322.0, 990.0, 930.0, 1316.0, 1340.0, 981.0, 743.0, 1036.0, 1275.0,
+      996.0, 698.0, 1118.0, 958.0, 1040.0, 744.0, 927.0, 939.0, 1278.0, 1316.0, 1017.0,
+      1030.0, 925.0, 1280.0, 1277.0, 1328.0, 1280.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit uniform to 37 samples (ks=0.2963711374926328, p=0.0022399871123786053);
+    poor parametric fit; empirical distribution used'}

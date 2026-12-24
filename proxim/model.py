@@ -802,11 +802,11 @@ class Model:
         step = next((st for st in steps if isinstance(st, dict) and st.get("name") == step_name), None)
         if step is None:
             raise ModelError(f"override {full!r}: unknown step {step_name!r}; steps: {[st.get('name') for st in steps]}")
-        if field == "skip":
-            step["skip"] = value
+        if field in ("skip", "chance"):
+            step[field] = value
             return
         if field not in ("duration", "failure"):
-            raise ModelError(f"override {full!r}: a step takes 'duration', 'failure' or 'skip' (skip=true switches "
+            raise ModelError(f"override {full!r}: a step takes 'duration', 'failure', 'chance' or 'skip' (skip=true switches "
                              f"the step off), not {field!r}")
         if value is None:
             step.pop(field, None)

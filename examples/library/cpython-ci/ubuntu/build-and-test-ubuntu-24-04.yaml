@@ -1,0 +1,8 @@
+name: cpython-ci/ubuntu/build-and-test-ubuntu-24-04
+type: Step
+description: Step 'Ubuntu / build and test (ubuntu-24.04)' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 610.5193459672394, std: 101.56020442327537}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 38 samples (ks=0.1428832636298819, p=0.38342898148733273)'}

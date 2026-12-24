@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 498 tests).
+and each is traced to a test (`uv run pytest`, 499 tests).
 
 ## Install
 
@@ -382,7 +382,8 @@ whose `when` does not match the job is skipped for that job: done at once, no ru
 depended on it goes ahead. `validate` warns of a `when` that no Source's `attrs` can meet. The
 report's "Critical path" table says how often each step lay on the longest chain and how often it
 was skipped. The job's own "wait" is not the steps' waits: read those from the step table.
-How often each step ran is `components.<pipeline>.steps.<step>.runs`.
+How often each step ran is `components.<pipeline>.steps.<step>.runs`. A step with `chance: 0.8`
+runs for that share of the jobs it would otherwise run for, drawn job by job.
 
 To switch a step off for every job, give it `skip: true`, or from the command line
 `--override ci.steps.docs.skip=true`: what waited on it goes ahead, as with `when`.
@@ -904,28 +905,31 @@ proxim run examples/cpython_ci.yaml --duration "8 d" --warmup "1 d"
 ```
 
 `--jobs-as-steps` proposes each job as a Step, for a Pipeline whose steps are the jobs of a run. A
-run is change detection, then 46 build-and-test jobs side by side on six kinds of runner, then
-"All required checks pass".
+run is change detection, then the build-and-test jobs side by side on six kinds of runner, then
+"All required checks pass". There are three kinds of run: a full one (81%, about 47 jobs), a push
+to a maintenance branch (11%, 37 jobs) and a docs-only change (8%, the docs jobs alone). Each step
+says which kinds it runs for (`when`) and, where it ran in only some of them, how often (`chance`).
 
 | | measured | model |
 |---|---|---|
-| time to green, median | 33.1 min | 33.8 min |
-| time to green, 90th percentile | 38.0 min | 39.9 min |
+| time to green, median | 33.1 min | 33.0 min |
+| time to green, 90th percentile | 38.0 min | 37.9 min |
 | runs that go green (of those not cancelled) | 90% | 90% (fitted) |
-| list price of a full run | 10.75 USD | 10.87 USD |
-| mean wait for a macOS runner | 51 s | 54 s (pool size fitted) |
+| list price of a run | 9.15 USD | 8.96 USD |
+| mean wait for a macOS runner | 51 s | 23 s |
 
 What the model says (six replications of a week each):
 
-- **Nothing queues except macOS.** Linux and Windows jobs start within seconds. macOS jobs wait 51 s
-  on average and up to 20 minutes, and a pool of 41 reproduces that.
-- **Four jobs tie for the critical path**: iOS free-threading (longest in 37% of runs), Windows
-  free-threading arm64ec (16%), macOS Intel (16%), Windows free-threading x64 (16%). Making the
-  slowest one 20% faster buys 0.7 minutes of 33.8; making all four 20% faster buys 2.4.
-- **macOS is two thirds of the bill**: 6 of 46 jobs, 66% of the list price (about 1,950 USD a day
-  for 180 runs, which a public repository does not pay).
-- **The margin is thin.** Half again as many pushes takes the 90th percentile from 40 to 53 minutes;
-  a macOS pool of 30 takes it to 50; both together, to 1 h 45 min. The median hardly moves in
+- **Nothing queues except macOS.** Linux and Windows jobs start within seconds. macOS jobs waited
+  51 s on average and up to 20 minutes. A pool of 40, the most this workflow used at once, gives
+  23 s and up to 15 minutes: the real limit is shared with other workflows.
+- **Four jobs tie for the critical path**: macOS Intel (longest in 22% of runs), iOS
+  free-threading (19%), Windows free-threading x64 (14%) and arm64ec (12%). Making the first 20%
+  faster buys 0.6 minutes of 33.0; making all four 20% faster buys 3.4.
+- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,700 USD a day
+  for 190 runs, which a public repository does not pay).
+- **The margin is thin.** Half again as many pushes takes the 90th percentile from 38 to 41 minutes;
+  a macOS pool of 30 takes it to 41; both together, to an hour. The median hardly moves in
   either case alone.
 
 Three things in proxim were wrong or missing for this and are fixed: a Pipeline run whose job
@@ -945,10 +949,10 @@ four providers are 23 pools; GitHub's standard macOS and Windows runners are two
 
 | | measured | model |
 |---|---|---|
-| time to all jobs done, median | 19.1 min | 19.9 min |
-| 90th percentile | 26.2 min | 23.5 min |
-| runs that go green | 73% | 74% (failure rates scaled) |
-| runner-minutes a run | 162 | 160 |
+| time to all jobs done, median | 19.1 min | 19.3 min |
+| 90th percentile | 26.2 min | 23.4 min |
+| runs that go green | 73% | 73% (failure rates scaled) |
+| runner-minutes a run | 162 | 154 |
 
 The model column is the mean of six replications of
 `uv run proxim experiment examples/uv_ci.yaml --duration "15 d" --warmup "1 d" --replications 6
@@ -959,8 +963,8 @@ One seed alone is within about 0.3 minutes and two points of these.
 What it says:
 
 - **The benchmarks set the pace.** `bench / walltime build` then `bench / walltime on x86_64 linux`
-  (6 and 12 minutes) are the longest chain in 82% of runs. Without the three bench jobs the median
-  run is done in 8.6 minutes, not 20 (`--override ci.steps.bench-walltime-build.skip=true`, and the
+  (6 and 12 minutes) are the longest chain in 65% of runs (they run in four of five). Without the
+  three bench jobs the median run is done in 8.4 minutes, not 19 (`--override ci.steps.bench-walltime-build.skip=true`, and the
   same for `bench-walltime-on-x86-64-linux` and `bench-simulated`). They are not required checks: "all required jobs passed" is
   reached after about six minutes.
 - **Almost all the waiting was one hour.** 93% of the time jobs spent waiting for a macOS runner in
@@ -968,19 +972,19 @@ What it says:
   started within the hour. Otherwise jobs start within seconds, in the history and in the model.
 - **The macOS limit is five.** No more than five standard macOS jobs of this workflow ever ran at
   once, and a release run asks for eight. Replaying Monday's runs at their real start times, the
-  limit alone makes macOS jobs wait 3.4 minutes on average and 15 at the longest; 9.5 and 40 were
+  limit alone makes macOS jobs wait 2.9 minutes on average and 14 at the longest; 9.5 and 40 were
   measured, the limit being shared with the organisation's other repositories. A limit of ten
   would cut the modelled wait to under a minute. None of it moves the time to green: the
   benchmarks are longer than any macOS queue.
 
 - **Cancelled runs cost a quarter of the runner time, and cancelling saves another quarter.**
   The example leaves out the 126 runs a newer push cancelled. Replaying all 294 at their real
-  start times and branches with `supersede_by: branch` (nothing fitted), the model cancels 131
-  runs, half of them within 5.4 minutes (measured: 126, and 6.1), and uses 35,900 runner-minutes
-  in the four days where 35,300 were measured, 8,800 of them in runs that were cancelled (8,200
-  measured). Had no run been cancelled, the same pushes would have used 44,600. The cancelled
+  start times and branches with `supersede_by: branch` (nothing fitted), the model cancels 126
+  runs, half of them within 5.1 minutes (measured: 126, and 6.1), and uses 34,900 runner-minutes
+  in the four days where 35,300 were measured, 8,600 of them in runs that were cancelled (8,200
+  measured). Had no run been cancelled, the same pushes would have used 43,000. The cancelled
   runs do not explain Monday's queue for macOS runners: with them the modelled waiting rises
-  from 12.5 to 13.5 hours, against 43.6 measured. (The replay holds the project's run times and
+  from 13.4 to 14.3 hours, against 43.6 measured. (The replay holds the project's run times and
   branch names, so it is not in the repository; `examples/cpython_ci_fetch.py` fetches such a
   history.)
 

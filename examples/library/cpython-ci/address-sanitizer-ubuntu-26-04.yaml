@@ -1,0 +1,8 @@
+name: cpython-ci/address-sanitizer-ubuntu-26-04
+type: Step
+description: Step 'Address sanitizer (ubuntu-26.04)' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 902.839297747075, std: 193.70725199436092}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 84 samples (ks=0.13946675881826426, p=0.06900309627318524)'}

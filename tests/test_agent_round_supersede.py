@@ -41,7 +41,7 @@ def test_a_step_can_be_switched_off_in_the_model_or_by_an_override():
     off = Model.from_dict(model([dict(s, failure=0) for s in STEPS])).with_overrides({"ci.steps.c.skip": True}).run()
     assert off.components["ci"]["steps"]["c"]["skipped"] == 4 and off.components["ci"]["steps"]["c"]["runs"] == 0
     assert off.components["green"]["latency"]["max"] == 60 + 120 + 180 + 60       # b gates d now, not c
-    with pytest.raises(ProximError, match="'duration', 'failure' or 'skip'"):
+    with pytest.raises(ProximError, match="'duration', 'failure', 'chance' or 'skip'"):
         Model.from_dict(model()).with_overrides({"ci.steps.c.when": "x"})
     with pytest.raises(ProximError, match="skip is true or false"):
         Model.from_dict(model([dict(STEPS[0], skip="maybe")]))

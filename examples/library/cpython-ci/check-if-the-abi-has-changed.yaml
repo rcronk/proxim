@@ -1,0 +1,18 @@
+name: cpython-ci/check-if-the-abi-has-changed
+type: Step
+description: Step 'Check if the ABI has changed' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [109.0, 108.0, 305.0, 102.0, 238.0, 84.0, 104.0, 106.0, 95.0, 369.0,
+      96.0, 101.0, 116.0, 109.0, 89.0, 97.0, 71.0, 113.0, 93.0, 116.0, 65.0, 86.0,
+      105.0, 106.0, 105.0, 108.0, 112.0, 93.0, 96.0, 129.0, 90.0, 111.0, 116.0, 106.0,
+      69.0, 58.0, 61.0, 98.0, 130.0, 105.0, 96.0, 548.0, 108.0, 477.0, 103.0, 105.0,
+      64.0, 115.0, 99.0, 108.0, 98.0, 102.0, 111.0, 105.0, 79.0, 88.0, 65.0, 146.0,
+      96.0, 78.0, 100.0, 73.0, 63.0, 115.0, 109.0, 99.0, 92.0, 103.0, 73.0, 116.0,
+      103.0, 113.0, 94.0, 97.0, 91.0, 67.0, 111.0, 71.0, 66.0, 108.0, 105.0, 108.0,
+      69.0, 87.0, 105.0, 109.0, 132.0, 100.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 88 samples (ks=0.2780181331315754, p=1.6609121506746324e-06);
+    poor parametric fit; empirical distribution used'}

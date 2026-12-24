@@ -1,0 +1,14 @@
+name: cpython-ci/ubuntu/build-and-test-ubuntu-24-04-arm
+type: Step
+description: Step 'Ubuntu / build and test (ubuntu-24.04-arm)' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [374.0, 484.0, 486.0, 477.0, 460.0, 488.0, 479.0, 482.0, 360.0, 521.0,
+      450.0, 494.0, 465.0, 509.0, 464.0, 446.0, 362.0, 373.0, 478.0, 464.0, 356.0,
+      497.0, 514.0, 380.0, 466.0, 445.0, 488.0, 345.0, 455.0, 470.0, 365.0, 369.0,
+      496.0, 447.0, 372.0, 468.0, 348.0, 443.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit uniform to 38 samples (ks=0.26734449760765544, p=0.006893620200657535);
+    poor parametric fit; empirical distribution used'}

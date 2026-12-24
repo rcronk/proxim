@@ -1,0 +1,8 @@
+name: cpython-ci/ubuntu-bolt/build-and-test-ubuntu-24-04
+type: Step
+description: Step 'Ubuntu  (bolt) / build and test (ubuntu-24.04)' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 1081.2579951804712, std: 164.66189054937024}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit lognormal to 38 samples (ks=0.20772017070030535, p=0.06466195468073488)'}

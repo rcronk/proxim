@@ -6,84 +6,102 @@
 #   PROXIM_LIBRARY=examples/library proxim propose run.json --prefix cpython-ci --save --jobs-as-steps
 #
 # A run starts with change detection, fans out to the build-and-test jobs, and ends with "All required checks
-# pass". The steps below are the 46 jobs that ran in at least half of the runs, slowest first; each step's
-# duration and failure rate is the spec `propose` fitted to that job's history. A job goes to one of six kinds
-# of GitHub-hosted runner. The `*_pickup` delays are the median measured wait for a runner on each kind when
-# one is free. Only macOS runners are ever short: macos has 41 because that reproduces the measured mean
-# wait (48 s) and is one more than the most this workflow was seen to use at once; the other pools are set
-# far above anything observed. Prices are GitHub's list prices per minute for standard runners
+# pass". Three kinds of run came out of the history, told apart by how many jobs ran: `full` (81% of runs,
+# about 47 jobs), `branch` (11%, 37 jobs: mostly pushes to a maintenance branch) and `docs` (8%, the docs jobs
+# only). A Source attribute, `change`, carries the kind; a step's `when` lists the kinds it ran for, and its
+# `chance` is the share of those runs it ran in when that is not all of them. Each step's duration and failure
+# rate is the spec `propose` fitted to that job's history. `on_failure: continue`: a failed job stops only what
+# needed it, as on GitHub. A job goes to one of six kinds of GitHub-hosted runner. The `*_pickup` delays are
+# the median measured wait for a runner on each kind when one is free. Only macOS runners are ever short:
+# macos has 40 and macos_intel 17, the most this workflow was seen to use at once; the other pools are set far
+# above anything observed. Prices are GitHub's list prices per minute for standard runners
 # (docs.github.com/en/billing/reference/actions-runner-pricing, read 2026-12-24); a public repository pays nothing.
 #
 #   proxim run examples/cpython_ci.yaml --duration "8 d" --warmup "1 d"
 #
-# Each step's `failure` is that job's measured failure rate times 0.24: failures come together (one bad commit
-# fails many jobs), so the measured rates applied job by job would turn 35% of runs red where 10% were. The
+# Each step's `failure` is that job's measured failure rate times 0.36: failures come together (one bad commit
+# fails many jobs), so the measured rates applied job by job would turn far more runs red than were. The
 # factor makes runs go green as often as they did (90% of those not cancelled).
 #
-# Against the history: time to green p50 33.8 min (measured 33.1), p90 39.9 (38.0); list price of a full run
-# 10.9 USD (measured 10.75); mean wait for a macOS runner 54 s (51). Not reproduced: every run here is a full
-# run, where a docs-only change really runs seven jobs; macos_intel waits (measured mean 48 s) are not a matter
-# of pool size, since 17 ran at once; a cancelled run (one in ten: a newer push to the same pull request).
+# Against the history (six replications): time to green p50 33.0 min (measured 33.1), p90 37.9 (38.0); list
+# price of a run 8.96 USD (measured 9.15); 90% green (90%). Not reproduced: the mean wait for a macOS runner
+# (23 s with the pickup, 51 s measured: a pool of 40 is the most seen at once, and the real limit is shared
+# with other workflows); a cancelled run (one in ten: a newer push to the same pull request; see
+# `supersede_by` in the README).
 name: cpython-ci
 description: pushes and pull requests -> change detection -> about fifty build-and-test jobs on six kinds of runner -> all required checks pass
 library: [./library]
 components:
   - name: runs
     spec: cpython-ci/triggers
-    params: {kind: run}
+    params: {kind: run, attrs: {change: {dist: choice, values: [full, branch, docs], weights: [0.8074, 0.1111, 0.0815]}}}
   - name: tests
     type: Pipeline
     params:
+      on_failure: continue
       steps:
         - {name: change-detection, spec: cpython-ci/change-detection/create-context-from-changed-files, attrs: {pool: linux}}
-        - {name: windows-free-threading-build-and-test-arm64ec-switch-case, spec: cpython-ci/windows-free-threading/build-and-test-arm64ec-switch-case, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00318}
-        - {name: ios-free-threading, spec: cpython-ci/ios-free-threading, deps: [change-detection], attrs: {pool: macos}, failure: 0.00154}
-        - {name: windows-free-threading-build-and-test-arm64-switch-case, spec: cpython-ci/windows-free-threading/build-and-test-arm64-switch-case, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00245}
-        - {name: macos-build-and-test-macos-26-intel, spec: cpython-ci/macos/build-and-test-macos-26-intel, deps: [change-detection], attrs: {pool: macos_intel}, failure: 0.00831}
-        - {name: windows-free-threading-build-and-test-x64-switch-case, spec: cpython-ci/windows-free-threading/build-and-test-x64-switch-case, deps: [change-detection], attrs: {pool: windows}, failure: 0.00245}
-        - {name: sanitizers-msan, spec: cpython-ci/sanitizers/msan, deps: [change-detection], attrs: {pool: linux}, failure: 0.00307}
-        - {name: ios, spec: cpython-ci/ios, deps: [change-detection], attrs: {pool: macos}, failure: 0.00203}
-        - {name: windows-build-and-test-arm64ec-switch-case, spec: cpython-ci/windows/build-and-test-arm64ec-switch-case, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00469}
-        - {name: sanitizers-tsan-free-threading, spec: cpython-ci/sanitizers/tsan-free-threading, deps: [change-detection], attrs: {pool: linux}, failure: 0.00104}
-        - {name: android-x86-64, spec: cpython-ci/android-x86-64, deps: [change-detection], attrs: {pool: linux}, failure: 0.00102}
-        - {name: windows-build-and-test-arm64-switch-case, spec: cpython-ci/windows/build-and-test-arm64-switch-case, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00367}
-        - {name: windows-build-and-test-x64-switch-case, spec: cpython-ci/windows/build-and-test-x64-switch-case, deps: [change-detection], attrs: {pool: windows}, failure: 0.00359}
-        - {name: ubuntu-bolt-build-and-test-ubuntu-26-04, spec: cpython-ci/ubuntu-bolt/build-and-test-ubuntu-26-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00240}
-        - {name: windows-build-and-test-win32-switch-case, spec: cpython-ci/windows/build-and-test-win32-switch-case, deps: [change-detection], attrs: {pool: windows}, failure: 0.00245}
-        - {name: sanitizers-asan, spec: cpython-ci/sanitizers/asan, deps: [change-detection], attrs: {pool: linux}, failure: 0.00151}
-        - {name: macos-free-threading-build-and-test-macos-26, spec: cpython-ci/macos-free-threading/build-and-test-macos-26, deps: [change-detection], attrs: {pool: macos}, failure: 0.00200}
-        - {name: sanitizers-ubsan, spec: cpython-ci/sanitizers/ubsan, deps: [change-detection], attrs: {pool: linux}, failure: 0.00307}
-        - {name: emscripten-build-and-test, spec: cpython-ci/emscripten/build-and-test, deps: [change-detection], attrs: {pool: linux}, failure: 0.00102}
-        - {name: ubuntu-free-threading-build-and-test-ubuntu-26-04, spec: cpython-ci/ubuntu-free-threading/build-and-test-ubuntu-26-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00240}
-        - {name: windows-free-threading-build-and-test-arm64-tail-call, spec: cpython-ci/windows-free-threading/build-and-test-arm64-tail-call, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00450}
-        - {name: windows-build-and-test-arm64-tail-call, spec: cpython-ci/windows/build-and-test-arm64-tail-call, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00450}
-        - {name: macos-build-and-test-macos-26, spec: cpython-ci/macos/build-and-test-macos-26, deps: [change-detection], attrs: {pool: macos}, failure: 0.00203}
-        - {name: ubuntu-build-and-test-ubuntu-26-04-arm, spec: cpython-ci/ubuntu/build-and-test-ubuntu-26-04-arm, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00237}
-        - {name: windows-free-threading-build-and-test-x64-tail-call, spec: cpython-ci/windows-free-threading/build-and-test-x64-tail-call, deps: [change-detection], attrs: {pool: windows}, failure: 0.00359}
-        - {name: sanitizers-tsan, spec: cpython-ci/sanitizers/tsan, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000}
-        - {name: ubuntu-build-and-test-ubuntu-26-04, spec: cpython-ci/ubuntu/build-and-test-ubuntu-26-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00237}
-        - {name: windows-build-and-test-x64-tail-call, spec: cpython-ci/windows/build-and-test-x64-tail-call, deps: [change-detection], attrs: {pool: windows}, failure: 0.00359}
-        - {name: ubuntu-free-threading-build-and-test-ubuntu-26-04-arm, spec: cpython-ci/ubuntu-free-threading/build-and-test-ubuntu-26-04-arm, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00237}
-        - {name: lazy-imports-enabled-run-tests-with-lazy-imports-all, spec: cpython-ci/lazy-imports-enabled/run-tests-with-lazy-imports-all, deps: [change-detection], attrs: {pool: linux}, failure: 0.00297}
-        - {name: hypothesis-tests-on-ubuntu, spec: cpython-ci/hypothesis-tests-on-ubuntu, deps: [change-detection], attrs: {pool: linux}, failure: 0.00200}
-        - {name: docs-doctest, spec: cpython-ci/docs/doctest, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000}
-        - {name: ubuntu-installed-build-install-and-test, spec: cpython-ci/ubuntu-installed/build-install-and-test, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00198}
-        - {name: android-aarch64, spec: cpython-ci/android-aarch64, deps: [change-detection], attrs: {pool: macos}, failure: 0.00000}
-        - {name: wasi-build-and-test, spec: cpython-ci/wasi/build-and-test, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00000}
-        - {name: cross-build-linux, spec: cpython-ci/cross-build-linux, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000}
-        - {name: check-if-generated-files-are-up-to-date, spec: cpython-ci/check-if-generated-files-are-up-to-date, deps: [change-detection], attrs: {pool: linux}, failure: 0.00193}
-        - {name: ubuntu-ssl-tests-fips-build-and-test-ubuntu-26-04-openssl-3-5-10, spec: cpython-ci/ubuntu-ssl-tests-fips/build-and-test-ubuntu-26-04-openssl-3-5-10, deps: [change-detection], attrs: {pool: linux}, failure: 0.00294}
-        - {name: ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-3-5-10, spec: cpython-ci/ubuntu-ssl-tests/build-and-test-ubuntu-26-04-openssl-3-5-10, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000}
-        - {name: ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-1-1-1w, spec: cpython-ci/ubuntu-ssl-tests/build-and-test-ubuntu-26-04-openssl-1-1-1w, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000}
-        - {name: ubuntu-ssl-tests-fips-build-and-test-ubuntu-26-04-openssl-4-0-4, spec: cpython-ci/ubuntu-ssl-tests-fips/build-and-test-ubuntu-26-04-openssl-4-0-4, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000}
-        - {name: ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-4-0-4, spec: cpython-ci/ubuntu-ssl-tests/build-and-test-ubuntu-26-04-openssl-4-0-4, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000}
-        - {name: ubuntu-ssl-tests-build-and-test-ubuntu-26-04-aws-lc-5-15-0, spec: cpython-ci/ubuntu-ssl-tests/build-and-test-ubuntu-26-04-aws-lc-5-15-0, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000}
-        - {name: docs-check-epub, spec: cpython-ci/docs/check-epub, deps: [change-detection], attrs: {pool: linux}, failure: 0.00151}
-        - {name: docs-docs, spec: cpython-ci/docs/docs, deps: [change-detection], attrs: {pool: linux}, failure: 0.01685}
-        - {name: check-if-autoconf-files-are-up-to-date, spec: cpython-ci/check-if-autoconf-files-are-up-to-date, deps: [change-detection], attrs: {pool: linux}, failure: 0.00094}
+        - {name: windows-free-threading-build-and-test-arm64ec-switch-case, spec: cpython-ci/windows-free-threading/build-and-test-arm64ec-switch-case, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00435, when: {change: [full]}, chance: 0.74}
+        - {name: ios-free-threading, spec: cpython-ci/ios-free-threading, deps: [change-detection], attrs: {pool: macos}, failure: 0.00210, when: {change: [full]}, chance: 0.75}
+        - {name: windows-free-threading-build-and-test-arm64-switch-case, spec: cpython-ci/windows-free-threading/build-and-test-arm64-switch-case, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00335, when: {change: [full]}, chance: 0.94}
+        - {name: windows-free-threading-build-and-test-arm64, spec: cpython-ci/windows-free-threading/build-and-test-arm64, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00000, when: {change: [branch]}, chance: 0.9}
+        - {name: macos-build-and-test-macos-26-intel, spec: cpython-ci/macos/build-and-test-macos-26-intel, deps: [change-detection], attrs: {pool: macos_intel}, failure: 0.01138, when: {change: [full, branch]}}
+        - {name: windows-free-threading-build-and-test-x64-switch-case, spec: cpython-ci/windows-free-threading/build-and-test-x64-switch-case, deps: [change-detection], attrs: {pool: windows}, failure: 0.00335, when: {change: [full]}, chance: 0.94}
+        - {name: sanitizers-msan, spec: cpython-ci/sanitizers/msan, deps: [change-detection], attrs: {pool: linux}, failure: 0.00421, when: {change: [full, branch]}}
+        - {name: ios, spec: cpython-ci/ios, deps: [change-detection], attrs: {pool: macos}, failure: 0.00278, when: {change: [full, branch]}}
+        - {name: windows-free-threading-build-and-test-x64, spec: cpython-ci/windows-free-threading/build-and-test-x64, deps: [change-detection], attrs: {pool: windows}, failure: 0.00000, when: {change: [branch]}, chance: 0.9}
+        - {name: windows-build-and-test-arm64ec-switch-case, spec: cpython-ci/windows/build-and-test-arm64ec-switch-case, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00642, when: {change: [full]}, chance: 0.75}
+        - {name: sanitizers-tsan-free-threading, spec: cpython-ci/sanitizers/tsan-free-threading, deps: [change-detection], attrs: {pool: linux}, failure: 0.00143, when: {change: [full, branch]}}
+        - {name: android-x86-64, spec: cpython-ci/android-x86-64, deps: [change-detection], attrs: {pool: linux}, failure: 0.00139, when: {change: [full, branch]}}
+        - {name: windows-build-and-test-arm64-switch-case, spec: cpython-ci/windows/build-and-test-arm64-switch-case, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00503, when: {change: [full]}, chance: 0.95}
+        - {name: windows-build-and-test-x64-switch-case, spec: cpython-ci/windows/build-and-test-x64-switch-case, deps: [change-detection], attrs: {pool: windows}, failure: 0.00492, when: {change: [full]}, chance: 0.95}
+        - {name: windows-build-and-test-arm64, spec: cpython-ci/windows/build-and-test-arm64, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00000, when: {change: [branch]}, chance: 0.9}
+        - {name: ubuntu-bolt-build-and-test-ubuntu-26-04, spec: cpython-ci/ubuntu-bolt/build-and-test-ubuntu-26-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00328, when: {change: [full]}, chance: 0.95}
+        - {name: windows-build-and-test-win32-switch-case, spec: cpython-ci/windows/build-and-test-win32-switch-case, deps: [change-detection], attrs: {pool: windows}, failure: 0.00335, when: {change: [full]}, chance: 0.94}
+        - {name: ubuntu-bolt-build-and-test-ubuntu-24-04, spec: cpython-ci/ubuntu-bolt/build-and-test-ubuntu-24-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [branch]}, chance: 0.93}
+        - {name: windows-build-and-test-win32, spec: cpython-ci/windows/build-and-test-win32, deps: [change-detection], attrs: {pool: windows}, failure: 0.00000, when: {change: [branch]}, chance: 0.9}
+        - {name: sanitizers-asan, spec: cpython-ci/sanitizers/asan, deps: [change-detection], attrs: {pool: linux}, failure: 0.00207, when: {change: [full]}, chance: 0.75}
+        - {name: windows-build-and-test-x64, spec: cpython-ci/windows/build-and-test-x64, deps: [change-detection], attrs: {pool: windows}, failure: 0.00000, when: {change: [branch]}, chance: 0.9}
+        - {name: macos-free-threading-build-and-test-macos-26, spec: cpython-ci/macos-free-threading/build-and-test-macos-26, deps: [change-detection], attrs: {pool: macos}, failure: 0.00275, when: {change: [full, branch]}}
+        - {name: sanitizers-ubsan, spec: cpython-ci/sanitizers/ubsan, deps: [change-detection], attrs: {pool: linux}, failure: 0.00421, when: {change: [full, branch]}}
+        - {name: emscripten-build-and-test, spec: cpython-ci/emscripten/build-and-test, deps: [change-detection], attrs: {pool: linux}, failure: 0.00139, when: {change: [full, branch]}}
+        - {name: ubuntu-free-threading-build-and-test-ubuntu-26-04, spec: cpython-ci/ubuntu-free-threading/build-and-test-ubuntu-26-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00328, when: {change: [full]}, chance: 0.95}
+        - {name: address-sanitizer-ubuntu-26-04, spec: cpython-ci/address-sanitizer-ubuntu-26-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [branch]}}
+        - {name: windows-free-threading-build-and-test-arm64-tail-call, spec: cpython-ci/windows-free-threading/build-and-test-arm64-tail-call, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00617, when: {change: [full]}, chance: 0.75}
+        - {name: ubuntu-free-threading-build-and-test-ubuntu-24-04, spec: cpython-ci/ubuntu-free-threading/build-and-test-ubuntu-24-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [branch]}, chance: 0.93}
+        - {name: windows-build-and-test-arm64-tail-call, spec: cpython-ci/windows/build-and-test-arm64-tail-call, deps: [change-detection], attrs: {pool: windows_arm}, failure: 0.00617, when: {change: [full]}, chance: 0.75}
+        - {name: macos-build-and-test-macos-26, spec: cpython-ci/macos/build-and-test-macos-26, deps: [change-detection], attrs: {pool: macos}, failure: 0.00278, when: {change: [full, branch]}}
+        - {name: ubuntu-build-and-test-ubuntu-26-04-arm, spec: cpython-ci/ubuntu/build-and-test-ubuntu-26-04-arm, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00325, when: {change: [full]}, chance: 0.95}
+        - {name: windows-free-threading-build-and-test-x64-tail-call, spec: cpython-ci/windows-free-threading/build-and-test-x64-tail-call, deps: [change-detection], attrs: {pool: windows}, failure: 0.00492, when: {change: [full]}, chance: 0.95}
+        - {name: sanitizers-tsan, spec: cpython-ci/sanitizers/tsan, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [full, branch]}}
+        - {name: ubuntu-build-and-test-ubuntu-26-04, spec: cpython-ci/ubuntu/build-and-test-ubuntu-26-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00325, when: {change: [full]}, chance: 0.95}
+        - {name: windows-build-and-test-x64-tail-call, spec: cpython-ci/windows/build-and-test-x64-tail-call, deps: [change-detection], attrs: {pool: windows}, failure: 0.00492, when: {change: [full]}, chance: 0.95}
+        - {name: ubuntu-free-threading-build-and-test-ubuntu-26-04-arm, spec: cpython-ci/ubuntu-free-threading/build-and-test-ubuntu-26-04-arm, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00325, when: {change: [full]}, chance: 0.95}
+        - {name: lazy-imports-enabled-run-tests-with-lazy-imports-all, spec: cpython-ci/lazy-imports-enabled/run-tests-with-lazy-imports-all, deps: [change-detection], attrs: {pool: linux}, failure: 0.00407, when: {change: [full]}, chance: 0.75}
+        - {name: ubuntu-free-threading-build-and-test-ubuntu-24-04-arm, spec: cpython-ci/ubuntu-free-threading/build-and-test-ubuntu-24-04-arm, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00000, when: {change: [branch]}, chance: 0.93}
+        - {name: ubuntu-build-and-test-ubuntu-24-04, spec: cpython-ci/ubuntu/build-and-test-ubuntu-24-04, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [branch]}, chance: 0.93}
+        - {name: hypothesis-tests-on-ubuntu, spec: cpython-ci/hypothesis-tests-on-ubuntu, deps: [change-detection], attrs: {pool: linux}, failure: 0.00275, when: {change: [full, branch]}}
+        - {name: ubuntu-build-and-test-ubuntu-24-04-arm, spec: cpython-ci/ubuntu/build-and-test-ubuntu-24-04-arm, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00000, when: {change: [branch]}, chance: 0.93}
+        - {name: docs-doctest, spec: cpython-ci/docs/doctest, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [full, docs]}, chance: 0.61}
+        - {name: ubuntu-installed-build-install-and-test, spec: cpython-ci/ubuntu-installed/build-install-and-test, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00271, when: {change: [full, branch]}}
+        - {name: android-aarch64, spec: cpython-ci/android-aarch64, deps: [change-detection], attrs: {pool: macos}, failure: 0.00000, when: {change: [full, branch]}}
+        - {name: wasi-build-and-test, spec: cpython-ci/wasi/build-and-test, deps: [change-detection], attrs: {pool: linux_arm}, failure: 0.00000, when: {change: [full, branch]}}
+        - {name: cross-build-linux, spec: cpython-ci/cross-build-linux, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [full, branch]}}
+        - {name: check-if-generated-files-are-up-to-date, spec: cpython-ci/check-if-generated-files-are-up-to-date, deps: [change-detection], attrs: {pool: linux}, failure: 0.00264, when: {change: [full, branch]}}
+        - {name: ubuntu-ssl-tests-fips-build-and-test-ubuntu-26-04-openssl-3-5-10, spec: cpython-ci/ubuntu-ssl-tests-fips/build-and-test-ubuntu-26-04-openssl-3-5-10, deps: [change-detection], attrs: {pool: linux}, failure: 0.00403, when: {change: [full, branch]}}
+        - {name: ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-3-5-10, spec: cpython-ci/ubuntu-ssl-tests/build-and-test-ubuntu-26-04-openssl-3-5-10, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [full, branch]}}
+        - {name: ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-1-1-1w, spec: cpython-ci/ubuntu-ssl-tests/build-and-test-ubuntu-26-04-openssl-1-1-1w, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [full, branch]}}
+        - {name: ubuntu-ssl-tests-fips-build-and-test-ubuntu-26-04-openssl-4-0-4, spec: cpython-ci/ubuntu-ssl-tests-fips/build-and-test-ubuntu-26-04-openssl-4-0-4, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [full, branch]}}
+        - {name: ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-4-0-4, spec: cpython-ci/ubuntu-ssl-tests/build-and-test-ubuntu-26-04-openssl-4-0-4, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [full, branch]}}
+        - {name: ubuntu-ssl-tests-build-and-test-ubuntu-26-04-aws-lc-5-15-0, spec: cpython-ci/ubuntu-ssl-tests/build-and-test-ubuntu-26-04-aws-lc-5-15-0, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [full]}, chance: 0.95}
+        - {name: docs-check-epub, spec: cpython-ci/docs/check-epub, deps: [change-detection], attrs: {pool: linux}, failure: 0.00207, when: {change: [full, docs]}, chance: 0.61}
+        - {name: docs-docs, spec: cpython-ci/docs/docs, deps: [change-detection], attrs: {pool: linux}, failure: 0.02308, when: {change: [full, docs]}, chance: 0.61}
+        - {name: docs-check-for-removed-html-ids-check-for-removed-html-ids, spec: cpython-ci/docs/check-for-removed-html-ids-check-for-removed-html-ids, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [full, docs]}, chance: 0.54}
+        - {name: check-if-the-abi-has-changed, spec: cpython-ci/check-if-the-abi-has-changed, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000, when: {change: [branch]}}
+        - {name: check-if-autoconf-files-are-up-to-date, spec: cpython-ci/check-if-autoconf-files-are-up-to-date, deps: [change-detection], attrs: {pool: linux}, failure: 0.00128, when: {change: [full, branch]}}
         - {name: c-api-docs-check-if-all-c-apis-are-documented, spec: cpython-ci/c-api-docs/check-if-all-c-apis-are-documented, deps: [change-detection], attrs: {pool: linux}, failure: 0.00000}
         - {name: all-required-checks-pass, spec: cpython-ci/all-required-checks-pass, attrs: {pool: linux}, failure: 0,
-           deps: [windows-free-threading-build-and-test-arm64ec-switch-case, ios-free-threading, windows-free-threading-build-and-test-arm64-switch-case, macos-build-and-test-macos-26-intel, windows-free-threading-build-and-test-x64-switch-case, sanitizers-msan, ios, windows-build-and-test-arm64ec-switch-case, sanitizers-tsan-free-threading, android-x86-64, windows-build-and-test-arm64-switch-case, windows-build-and-test-x64-switch-case, ubuntu-bolt-build-and-test-ubuntu-26-04, windows-build-and-test-win32-switch-case, sanitizers-asan, macos-free-threading-build-and-test-macos-26, sanitizers-ubsan, emscripten-build-and-test, ubuntu-free-threading-build-and-test-ubuntu-26-04, windows-free-threading-build-and-test-arm64-tail-call, windows-build-and-test-arm64-tail-call, macos-build-and-test-macos-26, ubuntu-build-and-test-ubuntu-26-04-arm, windows-free-threading-build-and-test-x64-tail-call, sanitizers-tsan, ubuntu-build-and-test-ubuntu-26-04, windows-build-and-test-x64-tail-call, ubuntu-free-threading-build-and-test-ubuntu-26-04-arm, lazy-imports-enabled-run-tests-with-lazy-imports-all, hypothesis-tests-on-ubuntu, docs-doctest, ubuntu-installed-build-install-and-test, android-aarch64, wasi-build-and-test, cross-build-linux, check-if-generated-files-are-up-to-date, ubuntu-ssl-tests-fips-build-and-test-ubuntu-26-04-openssl-3-5-10, ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-3-5-10, ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-1-1-1w, ubuntu-ssl-tests-fips-build-and-test-ubuntu-26-04-openssl-4-0-4, ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-4-0-4, ubuntu-ssl-tests-build-and-test-ubuntu-26-04-aws-lc-5-15-0, docs-check-epub, docs-docs, check-if-autoconf-files-are-up-to-date, c-api-docs-check-if-all-c-apis-are-documented]}
+           deps: [windows-free-threading-build-and-test-arm64ec-switch-case, ios-free-threading, windows-free-threading-build-and-test-arm64-switch-case, windows-free-threading-build-and-test-arm64, macos-build-and-test-macos-26-intel, windows-free-threading-build-and-test-x64-switch-case, sanitizers-msan, ios, windows-free-threading-build-and-test-x64, windows-build-and-test-arm64ec-switch-case, sanitizers-tsan-free-threading, android-x86-64, windows-build-and-test-arm64-switch-case, windows-build-and-test-x64-switch-case, windows-build-and-test-arm64, ubuntu-bolt-build-and-test-ubuntu-26-04, windows-build-and-test-win32-switch-case, ubuntu-bolt-build-and-test-ubuntu-24-04, windows-build-and-test-win32, sanitizers-asan, windows-build-and-test-x64, macos-free-threading-build-and-test-macos-26, sanitizers-ubsan, emscripten-build-and-test, ubuntu-free-threading-build-and-test-ubuntu-26-04, address-sanitizer-ubuntu-26-04, windows-free-threading-build-and-test-arm64-tail-call, ubuntu-free-threading-build-and-test-ubuntu-24-04, windows-build-and-test-arm64-tail-call, macos-build-and-test-macos-26, ubuntu-build-and-test-ubuntu-26-04-arm, windows-free-threading-build-and-test-x64-tail-call, sanitizers-tsan, ubuntu-build-and-test-ubuntu-26-04, windows-build-and-test-x64-tail-call, ubuntu-free-threading-build-and-test-ubuntu-26-04-arm, lazy-imports-enabled-run-tests-with-lazy-imports-all, ubuntu-free-threading-build-and-test-ubuntu-24-04-arm, ubuntu-build-and-test-ubuntu-24-04, hypothesis-tests-on-ubuntu, ubuntu-build-and-test-ubuntu-24-04-arm, docs-doctest, ubuntu-installed-build-install-and-test, android-aarch64, wasi-build-and-test, cross-build-linux, check-if-generated-files-are-up-to-date, ubuntu-ssl-tests-fips-build-and-test-ubuntu-26-04-openssl-3-5-10, ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-3-5-10, ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-1-1-1w, ubuntu-ssl-tests-fips-build-and-test-ubuntu-26-04-openssl-4-0-4, ubuntu-ssl-tests-build-and-test-ubuntu-26-04-openssl-4-0-4, ubuntu-ssl-tests-build-and-test-ubuntu-26-04-aws-lc-5-15-0, docs-check-epub, docs-docs, docs-check-for-removed-html-ids-check-for-removed-html-ids, check-if-the-abi-has-changed, check-if-autoconf-files-are-up-to-date, c-api-docs-check-if-all-c-apis-are-documented]}
   - name: route
     type: FanOut
     params: {outputs: [linux, linux_arm, windows, windows_arm, macos, macos_intel], policy: by_attr, attr: pool, default: linux}
@@ -116,7 +134,7 @@ components:
     params: {delay: 3 s}
   - name: macos
     type: Server
-    params: {capacity: 41}
+    params: {capacity: 40}
   - name: macos_intel_pickup
     type: Delay
     params: {delay: 6 s}

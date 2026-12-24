@@ -1,0 +1,9 @@
+name: cpython-ci/windows-free-threading/build-and-test-x64
+type: Step
+description: Step 'Windows (free-threading) / Build and test (x64)' measured from
+  github_actions
+params:
+  duration: {dist: uniform, low: 887.0, high: 1841.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit uniform to 37 samples (ks=0.12595614482406936, p=0.5574668689272686)'}

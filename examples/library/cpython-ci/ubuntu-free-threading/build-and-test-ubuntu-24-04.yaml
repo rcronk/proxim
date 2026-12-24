@@ -1,0 +1,9 @@
+name: cpython-ci/ubuntu-free-threading/build-and-test-ubuntu-24-04
+type: Step
+description: Step 'Ubuntu (free-threading) / build and test (ubuntu-24.04)' measured
+  from github_actions
+params:
+  duration: {dist: uniform, low: 629.0, high: 1078.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit uniform to 38 samples (ks=0.24106200914312503, p=0.0198683546854741)'}

@@ -9,7 +9,7 @@ from ..monitors import SampleMonitor
 from .base import spec_value, Component, Item, Param, registry, resolve_attr, Withdrawal
 
 
-STEP_KEYS = ["name", "deps", "duration", "attrs", "kind", "failure", "when", "skip", "spec"]
+STEP_KEYS = ["name", "deps", "duration", "attrs", "kind", "failure", "when", "chance", "skip", "spec"]
 
 
 def _truth(v, pipeline: str, step: str) -> bool:
@@ -58,7 +58,8 @@ class Pipeline(Component):
                        description="[{name, deps: [...], duration: <time spec>, attrs: {...}, kind: 'step', "
                                    "failure: <probability>, when: {attr: value or [values]}, skip: true}]; a failed step fails the job "
                                    "and skips the rest; a step whose `when` does not match the job's attributes "
-                                   "is skipped for that job and counts as done at once; `skip: true` switches a step off for "
+                                   "is skipped for that job and counts as done at once; `chance: 0.8` runs a step for that share of the jobs it would "
+                                   "otherwise run for, drawn per job; `skip: true` switches a step off for "
                                    "every job (what waited on it goes ahead), e.g. --override <pipeline>.steps.<step>.skip=true"),
         "on_failure": Param(kind="string", default="stop", choices=["stop", "continue"],
                             description="when a step fails: `stop` starts no more steps of that job (those running "
@@ -112,6 +113,13 @@ class Pipeline(Component):
             failure = float(s.get("failure") or 0.0)
             if not 0.0 <= failure <= 1.0:
                 raise ModelError(f"{name}: step {s['name']!r}: failure is a probability, from 0 to 1, not {failure:g}")
+            try:
+                chance = 1.0 if s.get("chance") is None else float(s["chance"])
+            except (TypeError, ValueError):
+                chance = -1.0
+            if not 0.0 <= chance <= 1.0:
+                raise ModelError(f"{name}: step {s['name']!r}: chance is the share of jobs the step runs for, "
+                                 f"from 0 to 1, not {s.get('chance')!r}")
             when = s.get("when") or {}
             if not isinstance(when, dict):
                 raise ModelError(f"{name}: step {s['name']!r}: when must be a mapping of a job attribute to the "
@@ -119,7 +127,7 @@ class Pipeline(Component):
             when = {str(k): (list(v) if isinstance(v, (list, tuple, set)) else [v]) for k, v in when.items()}
             self.steps.append({"name": s["name"], "deps": list(s.get("deps", [])), "duration": duration,
                                "attrs": attrs, "kind": kind, "spec": s.get("spec"), "failure": failure, "when": when,
-                               "skip": _truth(s.get("skip"), name, s["name"])})
+                               "skip": _truth(s.get("skip"), name, s["name"]), "chance": chance})
         for s in self.steps:
             for d in s["deps"]:
                 if d not in names:
@@ -133,6 +141,7 @@ class Pipeline(Component):
         self._deps = {s["name"]: s["deps"] for s in self.steps}
         self._when = {s["name"]: s["when"] for s in self.steps}
         self._off = {s["name"] for s in self.steps if s["skip"]}
+        self._chance = {s["name"]: s["chance"] for s in self.steps if s["chance"] < 1.0}
         self._roots = [n for n in self._order if not self._deps[n]]
 
     def _toposort(self) -> list[str]:
@@ -237,7 +246,10 @@ class Pipeline(Component):
         yield self.send("superseded", job)
 
     def _runs_for(self, name: str, job: Item) -> bool:
-        return name not in self._off and all(job.attrs.get(k) in allowed for k, allowed in self._when[name].items())
+        if name in self._off or not all(job.attrs.get(k) in allowed for k, allowed in self._when[name].items()):
+            return False
+        chance = self._chance.get(name)
+        return chance is None or self.rng_for("chance").random() < chance
 
     def _dispatch(self, st: _JobState, name: str):
         job = st.job
@@ -409,7 +421,7 @@ class Pipeline(Component):
             steps[name] = {"duration": self.step_duration[name].summary(), "wait": self.step_wait[name].summary(),
                            "turnaround": self.step_turnaround[name].summary(), "deps": list(s["deps"]),
                            "runs": self.step_duration[name].count}
-            if s["when"] or s["skip"]:
+            if s["when"] or s["skip"] or s["chance"] < 1.0:
                 steps[name]["skipped"] = self.step_skipped[name]
             if self.not_run[name]:
                 steps[name]["not_run"] = self.not_run[name]
@@ -423,7 +435,7 @@ class Pipeline(Component):
                               "on_path_count": self.on_path[name],
                               "mean_duration": self.step_duration[name].mean,
                               "mean_wait": self.step_wait[name].mean}
-            if s["when"] or s["skip"]:
+            if s["when"] or s["skip"] or s["chance"] < 1.0:
                 cp_steps[name]["skipped"] = self.step_skipped[name]
             if self.not_run[name]:
                 cp_steps[name]["not_run"] = self.not_run[name]

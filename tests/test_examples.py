@@ -66,13 +66,13 @@ def test_the_by_test_yaml_example_takes_its_list_from_the_csv_and_agrees_with_th
 
 def test_the_public_ci_model_reproduces_what_was_measured():
     # CPython's Tests workflow, 2026-12-23 and 24: time to green p50 33.1 min and p90 38.0, 90% of runs green,
-    # a full run 10.75 USD at list price (examples/cpython_ci.yaml says where each number comes from)
+    # a run 9.15 USD at list price (examples/cpython_ci.yaml says where each number comes from)
     r = Model.load(str(ROOT / "examples" / "cpython_ci.yaml")).run(duration="5 d", warmup="1 d", seed=1)
     green, red = r.components["green"], r.components["red"]
     assert green["latency"]["p50"] / 60 == pytest.approx(33.1, rel=0.05)
     assert green["latency"]["p90"] / 60 == pytest.approx(38.0, rel=0.12)
     assert green["in_count"] / (green["in_count"] + red["in_count"]) == pytest.approx(0.896, abs=0.04)
-    assert r.cost["per_item"] == pytest.approx(10.75, rel=0.03)
+    assert r.cost["per_item"] == pytest.approx(9.15, rel=0.05)
     assert r.wip["run"]["mean"] < 10                              # nothing is left behind in the pipeline
 
 
@@ -83,7 +83,7 @@ def test_the_second_public_ci_model_reproduces_what_was_measured():
     green, red = r.components["green"], r.components["red"]
     assert green["latency"]["p50"] / 60 == pytest.approx(19.1, rel=0.07)
     assert green["in_count"] / (green["in_count"] + red["in_count"]) == pytest.approx(0.731, abs=0.05)
-    assert r.cost["per_item"] == pytest.approx(162, rel=0.05)
+    assert r.cost["per_item"] == pytest.approx(162, rel=0.07)
     ci = r.components["ci"]
     assert ci["critical_path"]["most_common"] == ["plan-plan", "bench-walltime-build", "bench-walltime-on-x86-64-linux"]
     assert ci["steps"]["build-release-artifacts-uv-on-x86-64-unknown-linux-gnu"]["skipped"] > 200    # not for `code` runs

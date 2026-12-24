@@ -1107,10 +1107,18 @@ their queues, steps in service stop where they are on a plain, gated or shared-r
 and the six after it).
 
 Checked on uv's history with nothing fitted (all 294 runs replayed at their real times and
-branches): 131 runs cancelled (126 measured), half within 323 s (368 s); 35,873 runner-minutes
-in four days (35,302), 8,781 of them in cancelled runs (8,234). With no cancelling the same
-pushes use 44,552. Monday's macOS waiting is not explained by the cancelled runs (13.5 h
+branches): 126 runs cancelled (126 measured), half within 303 s (368 s); 34,946 runner-minutes
+in four days (35,302), 8,636 of them in cancelled runs (8,234). With no cancelling the same
+pushes use 43,034. Monday's macOS waiting is not explained by the cancelled runs (14.3 h
 modelled, 43.6 h measured).
+
+CMP-6 `chance` on a step: it runs for that share of the jobs it would otherwise run for
+(`tests/test_pipeline.py`). Both CI models were rebuilt with it. CPython now has three kinds
+of run (full 81%, maintenance branch 11%, docs only 8%), `when`, `chance` and `on_failure:
+continue`: p50 33.0 min (33.1 measured), p90 37.9 (38.0), 90% green (90%), 8.96 USD a run
+(9.15); its macOS wait is no longer fitted (23 s against 51 s, with the pool at the 40 seen at
+once). uv: p50 19.3 (19.1), p90 23.4 (26.2), 73% green (73%), 154 runner-minutes (162: fitted
+durations average 2% low, and a job left out after a failure is also counted in its chance).
 
 The agent (README and CLI only) worked five tasks by hand first: `on_failure` stop and continue,
 a `when` step, two steps on a shared lock, the uv example, and deliberate mistakes. Every hand

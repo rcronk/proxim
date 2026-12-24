@@ -325,3 +325,24 @@ def test_cmp6_a_step_on_a_server_with_shifts_is_stopped_when_its_job_is_replaced
     pool = r.components["pool"]
     assert pool["withdrawn"] == 1 and pool["withdrawn_work"] == 10
     assert r.components["green"]["latency"]["max"] == 25
+
+
+def test_cmp6_a_step_can_run_for_only_a_share_of_the_jobs():
+    # b runs for 30% of jobs: a 10 s, b 50 s after a, c 20 s after a. A job takes 60 s with b and 30 s without.
+    from proxim.model import Model
+    steps = [{"name": "a", "duration": 10}, {"name": "b", "duration": 50, "deps": ["a"], "chance": 0.3},
+             {"name": "c", "duration": 20, "deps": ["a"]}]
+    def run(st, seed=1):
+        return Model.from_dict({"components": [
+            {"name": "src", "type": "Source", "params": {"count": 4000, "interarrival": 100, "kind": "run"}},
+            {"name": "p", "type": "Pipeline", "params": {"steps": st}},
+            {"name": "pool", "type": "Server", "params": {"capacity": 10}}, {"name": "green", "type": "Sink"}],
+            "connections": [{"from": "src", "to": "p.in"}, {"from": "p.steps", "to": "pool"},
+                            {"from": "pool", "to": "p.done"}, {"from": "p.out", "to": "green"}]}).run(seed=seed)
+    r = run(steps)
+    b = r.components["p"]["steps"]["b"]
+    assert b["runs"] + b["skipped"] == 4000 and b["runs"] / 4000 == pytest.approx(0.3, abs=0.025)
+    assert r.components["green"]["latency"]["mean"] == pytest.approx(30 + 30 * b["runs"] / 4000)
+    assert run([dict(s, chance=0) if s["name"] == "b" else s for s in steps]).components["p"]["steps"]["b"]["runs"] == 0
+    with pytest.raises(Exception, match="from 0 to 1, not 1.5"):
+        run([dict(steps[0], chance=1.5)])

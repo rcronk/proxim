@@ -1,0 +1,8 @@
+name: cpython-ci/windows/build-and-test-arm64
+type: Step
+description: Step 'Windows / Build and test (arm64)' measured from github_actions
+params:
+  duration: {dist: weibull, shape: 13.182073282183197, scale: 1163.9937785932095}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: b409d468a13a, date: '2026-12-24',
+  notes: 'fit weibull to 37 samples (ks=0.22678702599301542, p=0.0373572563797725)'}
