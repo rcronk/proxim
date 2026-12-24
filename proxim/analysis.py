@@ -634,9 +634,14 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
             lines.append(f"**{name}**: most common path `{' -> '.join(c['most_common'])}` "
                          f"(a step's share is how often it lay on the longest chain; zero-duration steps are rarely on it)")
             lines.append("")
-            lines += [_table(["step", "on critical path", "mean duration", "mean wait"],
+            cond = any("skipped" in v for v in c["steps"].values())     # some steps run only for some jobs
+            lines += [_table(["step", "on critical path", "mean duration", "mean wait"] + (["skipped"] if cond else []),
                              [[s, f"{v['on_path_fraction']:.0%}", _f(v["mean_duration"], "time"), _f(v["mean_wait"], "time")]
+                              + ([str(v["skipped"]) if "skipped" in v else ""] if cond else [])
                               for s, v in c["steps"].items()]), ""]
+            if cond:
+                lines += ["A skipped step did not run for that job (its `when` did not match); "
+                          "its durations are of the jobs it ran for.", ""]
     return "\n".join(lines)
 
 

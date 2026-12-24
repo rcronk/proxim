@@ -134,3 +134,56 @@ def test_cmp6_a_job_whose_step_failed_beside_running_siblings_leaves_when_they_a
     # a failed run leaves when its last sibling is home: b fails at 11 s, c comes home at 21 s
     assert r.components["red"]["latency"]["max"] == 21
     assert r.wip["run"]["current"] == 0
+
+
+def _when_model(source, steps):
+    from proxim.model import Model
+    return Model.from_dict({"components": [
+        {"name": "src", "type": "Source", "params": {"interarrival": 100, "kind": "run", **source}},
+        {"name": "p", "type": "Pipeline", "params": {"steps": steps}},
+        {"name": "pool", "type": "Server", "params": {"capacity": 10}},
+        {"name": "green", "type": "Sink"}],
+        "connections": [{"from": "src", "to": "p.in"}, {"from": "p.steps", "to": "pool"},
+                        {"from": "pool", "to": "p.done"}, {"from": "p.out", "to": "green"}]})
+
+
+WHEN_STEPS = [{"name": "plan", "duration": 1},
+              {"name": "build", "duration": 10, "deps": ["plan"], "when": {"change": "code"}},
+              {"name": "test", "duration": 20, "deps": ["build"], "when": {"change": "code"}},
+              {"name": "docs", "duration": 5, "deps": ["plan"], "when": {"change": ["code", "docs"]}},
+              {"name": "gate", "duration": 1, "deps": ["test", "docs"]}]
+
+
+def test_cmp6_a_step_runs_only_for_the_jobs_its_when_names():
+    # a docs change runs plan 1 + docs 5 + gate 1 = 7 s; a code change plan 1 + build 10 + test 20 + gate 1 = 32 s;
+    # anything else plan + gate = 2 s. A skipped step takes no time and no server.
+    for change, took, path in (("docs", 7, ["plan", "docs", "gate"]), ("code", 32, ["plan", "build", "test", "gate"]),
+                               ("other", 2, ["plan", "gate"])):
+        r = _when_model({"count": 10, "attrs": {"change": change}}, WHEN_STEPS).run(duration=5000, seed=1)
+        assert r.components["green"]["in_count"] == 10
+        assert r.components["green"]["latency"]["max"] == took == r.components["green"]["latency"]["min"]
+        steps = r.components["p"]["steps"]
+        assert steps["build"]["skipped"] == (0 if change == "code" else 10)
+        assert steps["build"]["duration"]["count"] == (10 if change == "code" else 0)
+        assert "skipped" not in steps["plan"]
+        assert r.components["p"]["critical_path"]["most_common"] == path
+        assert r.components["pool"]["out_count"] == len(path) * 10 + (10 if change == "code" else 0)
+
+
+def test_cmp6_a_mix_of_jobs_skips_in_proportion_and_a_job_with_every_step_skipped_still_leaves():
+    mix = {"change": {"dist": "choice", "values": ["code", "docs"], "weights": [0.25, 0.75]}}
+    r = _when_model({"count": 400, "attrs": mix}, WHEN_STEPS).run(duration=50_000, seed=3)
+    assert r.components["green"]["in_count"] == 400
+    assert 0.68 < r.components["p"]["steps"]["test"]["skipped"] / 400 < 0.82
+    only = [{"name": "a", "duration": 5, "when": {"change": "code"}},
+            {"name": "b", "duration": 5, "deps": ["a"], "when": {"change": "code"}}]
+    r = _when_model({"count": 5, "attrs": {"change": "docs"}}, only).run(duration=1000, seed=1)
+    assert r.components["green"]["in_count"] == 5 and r.components["green"]["latency"]["max"] == 0
+    assert r.wip["run"]["current"] == 0
+
+
+def test_cmp6_a_when_that_is_not_a_mapping_is_refused():
+    import pytest
+    from proxim.errors import ModelError
+    with pytest.raises(ModelError, match="when must be a mapping"):
+        _when_model({}, [{"name": "a", "duration": 1, "when": "code"}])

@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 459 tests).
+and each is traced to a test (`uv run pytest`, 462 tests).
 
 ## Install
 
@@ -240,7 +240,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | FanOut | in, N outs | round_robin, random, weighted, least_loaded, broadcast, by_attr, rules (expressions). |
 | Merge | N ins, out | Forwards several inputs to one output. |
 | Split / Join | in, out | Fork an item into children and reassemble when all return. |
-| Pipeline | in, done / steps, out, failed | A DAG of steps per job; emits ready steps as items, collects completions, records critical path; a step's `failure` probability fails the job (remaining steps skipped, job leaves by `failed`). |
+| Pipeline | in, done / steps, out, failed | A DAG of steps per job; emits ready steps as items, collects completions, records critical path; a step's `failure` probability fails the job (remaining steps skipped, job leaves by `failed`); a step with `when: {change: [code, docs]}` runs only for jobs whose `change` attribute is one of those, and is otherwise skipped (done at once, no time, no server; what waited on it goes ahead). |
 | ExternalCall | in, out, failed | A real implementation standing in for a component: a Python callable or `module:function`, a subprocess speaking JSON lines, or an HTTP endpoint. Timing from the code's reported `duration`, from the wall clock, or from the model. See "Real code in the loop". |
 | Composite | mapped | Any internal topology with exposed ports; also definable as a reusable type. |
 

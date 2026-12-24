@@ -10,11 +10,12 @@ from .base import spec_value, Component, Item, Param, registry, resolve_attr
 
 
 class _JobState:
-    __slots__ = ("job", "remaining", "dispatched", "finished", "service", "started", "failed")
+    __slots__ = ("job", "remaining", "dispatched", "finished", "service", "started", "failed", "skipped")
 
     def __init__(self, job: Item, steps):
         self.job = job
         self.failed: str | None = None
+        self.skipped: set[str] = set()
         self.remaining = {s["name"]: len(s.get("deps", [])) for s in steps}
         self.dispatched: dict[str, float] = {}
         self.started: dict[str, float] = {}
@@ -37,7 +38,9 @@ class Pipeline(Component):
     params = {
         "steps": Param(kind="list", required=True,
                        description="[{name, deps: [...], duration: <time spec>, attrs: {...}, kind: 'step', "
-                                   "failure: <probability>}]; a failed step fails the job and skips the rest"),
+                                   "failure: <probability>, when: {attr: value or [values]}}]; a failed step fails the job "
+                                   "and skips the rest; a step whose `when` does not match the job's attributes "
+                                   "is skipped for that job and counts as done at once"),
         "max_jobs": Param("count", default=1000, description="kept job records for reporting"),
     }
 
@@ -72,8 +75,13 @@ class Pipeline(Component):
             failure = float(s.get("failure") or 0.0)
             if not 0.0 <= failure <= 1.0:
                 raise ModelError(f"{name}: step {s['name']!r}: failure must be a probability")
+            when = s.get("when") or {}
+            if not isinstance(when, dict):
+                raise ModelError(f"{name}: step {s['name']!r}: when must be a mapping of a job attribute to the "
+                                 f"value, or list of values, the step runs for, e.g. when: {{change: [code, docs]}}")
+            when = {str(k): (list(v) if isinstance(v, (list, tuple, set)) else [v]) for k, v in when.items()}
             self.steps.append({"name": s["name"], "deps": list(s.get("deps", [])), "duration": duration,
-                               "attrs": attrs, "kind": kind, "spec": s.get("spec"), "failure": failure})
+                               "attrs": attrs, "kind": kind, "spec": s.get("spec"), "failure": failure, "when": when})
         for s in self.steps:
             for d in s["deps"]:
                 if d not in names:
@@ -85,6 +93,8 @@ class Pipeline(Component):
         self._attr_values = {s["name"]: {k: resolve_attr(v) for k, v in s["attrs"].items()} for s in self.steps}
         self._dependents = {s["name"]: [t["name"] for t in self.steps if s["name"] in t["deps"]] for s in self.steps}
         self._deps = {s["name"]: s["deps"] for s in self.steps}
+        self._when = {s["name"]: s["when"] for s in self.steps}
+        self._roots = [n for n in self._order if not self._deps[n]]
 
     def _toposort(self) -> list[str]:
         indeg = {s["name"]: len(s["deps"]) for s in self.steps}
@@ -111,6 +121,7 @@ class Pipeline(Component):
         self.step_duration = {s["name"]: SampleMonitor() for s in self.steps}
         self.step_wait = {s["name"]: SampleMonitor() for s in self.steps}
         self.step_turnaround = {s["name"]: SampleMonitor() for s in self.steps}
+        self.step_skipped: Counter = Counter()
         self.path_counts: Counter = Counter()
         self.on_path: Counter = Counter()
         self.records: list[dict] = []
@@ -122,6 +133,7 @@ class Pipeline(Component):
         for m in list(self.step_duration.values()) + list(self.step_wait.values()) + list(self.step_turnaround.values()):
             m.reset()
         self.path_counts = Counter()
+        self.step_skipped = Counter()
         self.on_path = Counter()
         self.records = []
 
@@ -132,12 +144,29 @@ class Pipeline(Component):
             st = _JobState(job, self.steps)
             self.jobs[job.id] = st
             self.ctx.hold_item(job)
-            for name in self._order:
-                if st.remaining[name] == 0:
-                    yield from self._dispatch(st, name)
+            for name in self._roots:
+                yield from self._dispatch(st, name)
+            if len(st.finished) == len(self.steps):          # every step was skipped for this job
+                yield from self._finish(st)
+
+    def _runs_for(self, name: str, job: Item) -> bool:
+        return all(job.attrs.get(k) in allowed for k, allowed in self._when[name].items())
 
     def _dispatch(self, st: _JobState, name: str):
         job = st.job
+        if not self._runs_for(name, job):
+            # not for this job: done at once, taking no time and no server, and what waited on it goes ahead
+            now = self.now
+            st.dispatched[name] = st.started[name] = st.finished[name] = now
+            st.service[name] = 0.0
+            st.skipped.add(name)
+            self.step_skipped[name] += 1
+            self.log("skip", job, step=name)
+            for dep in self._dependents[name]:
+                st.remaining[dep] -= 1
+                if st.remaining[dep] == 0:
+                    yield from self._dispatch(st, dep)
+            return
         dur = self._duration[name]
         work = self.evaluate(dur, job) if dur is not None else None
         attrs = {**job.attrs, **{k: self.evaluate(v, job) for k, v in self._attr_values[name].items()},
@@ -208,7 +237,7 @@ class Pipeline(Component):
     def _finish(self, st: _JobState):
         job = st.job
         del self.jobs[job.id]
-        path = self._critical_path(st)
+        path = [n for n in self._critical_path(st) if n not in st.skipped]
         if st.failed:
             self.jobs_failed += 1
             job.attrs["failed_step"] = st.failed
@@ -220,7 +249,9 @@ class Pipeline(Component):
             self.jobs_completed += 1
             self.job_latency.add(self.now - job.created)
         job.meta["steps"] = {n: {"dispatched": st.dispatched[n], "started": st.started[n], "finished": st.finished[n],
-                                 "service": st.service[n]} for n in st.finished}
+                                 "service": st.service[n]} for n in st.finished if n not in st.skipped}
+        if st.skipped:
+            job.meta["skipped_steps"] = sorted(st.skipped)
         job.attrs["critical_path"] = path
         if len(self.records) < int(self.param("max_jobs") or 0):
             self.records.append({"job_id": job.id, "created": job.created, "finished": self.now,
@@ -259,6 +290,8 @@ class Pipeline(Component):
             name = s["name"]
             steps[name] = {"duration": self.step_duration[name].summary(), "wait": self.step_wait[name].summary(),
                            "turnaround": self.step_turnaround[name].summary(), "deps": list(s["deps"])}
+            if s["when"]:
+                steps[name]["skipped"] = self.step_skipped[name]
         most_common = list(self.path_counts.most_common(1)[0][0]) if self.path_counts else []
         cp_steps = {}
         for s in self.steps:
@@ -267,6 +300,8 @@ class Pipeline(Component):
                               "on_path_count": self.on_path[name],
                               "mean_duration": self.step_duration[name].mean,
                               "mean_wait": self.step_wait[name].mean}
+            if s["when"]:
+                cp_steps[name]["skipped"] = self.step_skipped[name]
         return {"jobs_completed": n, "jobs_failed": self.jobs_failed, "jobs_active": len(self.jobs),
                 "job_latency": self.job_latency.summary(),
                 "steps": steps,

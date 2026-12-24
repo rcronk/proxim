@@ -24,7 +24,13 @@ jobs = []
 for i, r in enumerate(runs):
     page = 1
     while True:
-        js = api(f"repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100&page={page}").get("jobs", [])
+        try:
+            js = api(f"repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100&page={page}").get("jobs", [])
+        except SystemExit as e:                   # one run the server will not list: leave it out, say so
+            print("skipped", e, flush=True)
+            jobs = [j for j in jobs if j["run_id"] != r["id"]]
+            keep = [k for k in keep if k["id"] != r["id"]]
+            break
         for j in js:
             jobs.append({k: j.get(k) for k in ("id", "run_id", "name", "status", "conclusion", "created_at", "started_at",
                                                 "completed_at", "labels", "runner_group_name", "run_attempt")})
@@ -34,4 +40,4 @@ for i, r in enumerate(runs):
     if i % 25 == 0:
         print(i, len(jobs), flush=True)
 json.dump({"runs": keep, "jobs": jobs}, open(out, "w"))
-print("runs", len(runs), "jobs", len(jobs))
+print("runs", len(keep), "jobs", len(jobs))
