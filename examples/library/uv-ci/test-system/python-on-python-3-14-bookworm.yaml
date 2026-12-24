@@ -1,0 +1,13 @@
+name: uv-ci/test-system/python-on-python-3-14-bookworm
+type: Step
+description: Step 'test-system / python on python:3.14-bookworm' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [29.0, 31.0, 30.0, 40.0, 33.0, 34.0, 30.0, 28.0, 33.0, 32.0, 35.0, 34.0,
+      37.0, 30.0, 38.0, 28.0, 32.0, 41.0, 33.0, 36.0, 34.0, 34.0, 29.0, 33.0, 28.0,
+      28.0, 30.0, 29.0, 35.0, 30.0, 30.0, 37.0, 31.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.296037296037296, p=0.004652331155852285);
+    poor parametric fit; empirical distribution used'}

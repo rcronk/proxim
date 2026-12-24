@@ -1,0 +1,8 @@
+name: uv-ci/test-integration/pyenv-on-wsl1
+type: Step
+description: Step 'test-integration / pyenv on wsl1' measured from github_actions
+params:
+  duration: {dist: weibull, shape: 12.972126300460374, scale: 70.81938399398766}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 33 samples (ks=0.11810636138925887, p=0.7028335000433659)'}

@@ -1,0 +1,9 @@
+name: uv-ci/test-release-artifacts/test-x86-64-pc-windows-msvc-wheels
+type: Step
+description: Step 'test-release-artifacts / test x86_64-pc-windows-msvc wheels' measured
+  from github_actions
+params:
+  duration: {dist: lognormal, mean: 17.65616880746356, std: 2.751992616645022}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.1382102452185811, p=0.510024594144593)'}

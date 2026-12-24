@@ -1,0 +1,10 @@
+name: uv-ci/build-dev-binaries/windows-aarch64
+type: Step
+description: Step 'build-dev-binaries / windows aarch64' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 60.27618389628729, scale: 2.538720608245539}
+  failure: 0.0061
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 164 samples (ks=0.1217296547161984, p=0.014148324832185557);
+    failed 0.6% of recorded runs'}

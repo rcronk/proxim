@@ -1,0 +1,8 @@
+name: uv-ci/test-system/python-on-rocky-linux-10
+type: Step
+description: Step 'test-system / python on rocky linux 10' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 36.48640285847984, std: 8.812751479311048}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.21914227700193428, p=0.07157471535180437)'}

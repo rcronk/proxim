@@ -1,0 +1,8 @@
+name: uv-ci/test-ecosystem/prefecthq-prefect
+type: Step
+description: Step 'test-ecosystem / prefecthq/prefect' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 49.99286437852553, scale: 0.48804511022608016}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 163 samples (ks=0.11462901883981375, p=0.02537955013949178)'}

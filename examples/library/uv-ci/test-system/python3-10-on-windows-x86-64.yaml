@@ -1,0 +1,8 @@
+name: uv-ci/test-system/python3-10-on-windows-x86-64
+type: Step
+description: Step 'test-system / python3.10 on windows x86-64' measured from github_actions
+params:
+  duration: {dist: uniform, low: 66.0, high: 104.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.18261562998405104, p=0.1953968692336574)'}

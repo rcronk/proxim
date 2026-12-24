@@ -1075,6 +1075,27 @@ Not modelled: runs that run only some of the jobs (docs-only changes, CIFuzz on 
 cancelled runs (one in ten), the organisation's other workflows on the same runners, correlated
 failures.
 
+### A second public project's CI: uv (2026-12-24)
+
+Asked for under "continue": astral-sh/uv `ci.yml`, 294 runs and 23,893 jobs (GET only; three runs
+GitHub would not list were left out). What made it worth a second model: a first job that decides
+which of 215 jobs run, reusable workflows, runners from four providers, 43% of runs cancelled.
+
+| Needed | Built |
+|---|---|
+| Jobs that run only for some kinds of change | CMP-6 `when` on a step; the kind is a Source attribute drawn by `choice`. Four kinds found from how many jobs ran (56 / 122 / 150 / 20); a step runs for a kind when it ran in half of that kind's runs. |
+| A failed job stops only what needed it | CMP-6 `on_failure: continue` (default `stop`, as before); steps not run for that reason are counted `not_run`. With `stop` the model used 156 runner-minutes a run where 162 were measured; with `continue`, 163. |
+| Waits at GitHub's standard macOS and Windows runners | Two shared resources (5 and 55, the most ever seen at once). A Server on a shared resource reported a wait of 0: it now reports the wait for the resource (RES). |
+| Dependencies among 215 jobs | The workflow's `needs` between callers; inside a reusable workflow, inferred from the history (created only after the other finished, nine runs in ten). |
+
+Checked against the history: median time to all jobs done 19.8 min (19.1 measured), p90 23.6
+(26.2), 72% green (73%), 163 runner-minutes a run (162). Findings are in the README. Not
+reproduced: the size of Monday's pile-up (a third to a half of the measured waiting; the limits
+are shared with repositories this history does not show); cancelled runs; jobs that ran in some
+runs of a kind and not others (the bench and review jobs ran in 80% of `code` runs and are modelled
+as always). Prices are not modelled (three providers): costs count runner-minutes. The raw
+history stays out of the repository; the fitted specs (216 files, 0.9 MB) are in.
+
 ### Changes from the cold-drive agent round on costs (2026-12-24)
 
 A fresh agent: a kiosk optimized for net income, three deterministic models priced on paper first

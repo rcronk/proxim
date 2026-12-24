@@ -1,0 +1,8 @@
+name: uv-ci/test-integration/cache-on-macos-aarch64
+type: Step
+description: Step 'test-integration / cache on macos aarch64' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 40.036951276373934, scale: 0.49348352278848046}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 33 samples (ks=0.0971636367647401, p=0.8847877044718057)'}

@@ -125,3 +125,16 @@ def test_preempt_restart_loses_progress():
     r = m.run(duration=100, seed=1)
     done = {it["kind"]: it["completed_at"] for it in r.components["z"]["items"]}
     assert done["lo"] == pytest.approx(13.0)
+
+
+def test_res_a_server_on_a_shared_resource_reports_the_wait_for_it():
+    # found modelling a public CI (2026-12-24): eight jobs at once for five shared runners showed a wait of 0.
+    # Four ten-second jobs at once, one unit: they wait 0, 10, 20 and 30 s
+    from proxim.model import Model
+    m = Model.from_dict({"resources": {"crew": {"capacity": 1}},
+                         "components": [{"name": "src", "type": "Source", "params": {"count": 4, "work": 10}},
+                                        {"name": "srv", "type": "Server", "params": {"resource": "crew"}},
+                                        {"name": "done", "type": "Sink"}],
+                         "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
+    w = m.run().components["srv"]["wait"]
+    assert (w["count"], w["mean"], w["max"]) == (4, 15, 30)

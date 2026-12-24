@@ -1,0 +1,16 @@
+name: uv-ci/build-docker/build-alpine-3-23-alpine3-23-alpine
+type: Step
+description: Step 'build-docker / build alpine:3.23,alpine3.23,alpine' measured from
+  github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [10.0, 45.0, 40.0, 44.0, 58.0, 17.0, 42.0, 49.0, 56.0, 36.0, 44.0, 30.0,
+      12.0, 49.0, 16.0, 49.0, 27.0, 45.0, 23.0, 18.0, 15.0, 12.0, 43.0, 42.0, 37.0,
+      45.0, 48.0, 38.0, 38.0, 53.0, 46.0]
+  failure: 0.0323
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 31 samples (ks=0.21908602150537632, p=0.08705461319398844);
+    uniform fit misses the samples (mean -7%, p50 -20%, p95 +2%); empirical distribution
+    used; failed 3.2% of recorded runs'}

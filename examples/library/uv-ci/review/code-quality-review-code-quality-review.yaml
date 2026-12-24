@@ -1,0 +1,11 @@
+name: uv-ci/review/code-quality-review-code-quality-review
+type: Step
+description: Step 'review / code quality / review / code quality review' measured
+  from github_actions
+params:
+  duration: {dist: weibull, shape: 2.1229737648501663, scale: 314.291894360731}
+  failure: 0.0364
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 110 samples (ks=0.07816733900404416, p=0.48804601235378153);
+    failed 3.6% of recorded runs'}

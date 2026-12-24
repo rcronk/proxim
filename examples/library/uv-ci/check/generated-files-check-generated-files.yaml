@@ -1,0 +1,11 @@
+name: uv-ci/check/generated-files-check-generated-files
+type: Step
+description: Step 'check / generated files / check generated files' measured from
+  github_actions
+params:
+  duration: {dist: lognormal, mean: 80.18496794181885, std: 10.163065756725283}
+  failure: 0.0061
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 164 samples (ks=0.06339002631021684, p=0.504915147403391);
+    failed 0.6% of recorded runs'}

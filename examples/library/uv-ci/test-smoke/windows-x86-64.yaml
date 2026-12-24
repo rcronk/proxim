@@ -1,0 +1,8 @@
+name: uv-ci/test-smoke/windows-x86-64
+type: Step
+description: Step 'test-smoke / windows x86_64' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 28.287088761017426, std: 4.597367133735685}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 163 samples (ks=0.10035815766271816, p=0.0699315207628225)'}

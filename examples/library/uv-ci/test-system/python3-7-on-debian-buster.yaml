@@ -1,0 +1,8 @@
+name: uv-ci/test-system/python3-7-on-debian-buster
+type: Step
+description: Step 'test-system / python3.7 on debian buster' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 105.51811642871144, scale: 0.31503997007834184}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 33 samples (ks=0.1487052873672409, p=0.4182088300322182)'}

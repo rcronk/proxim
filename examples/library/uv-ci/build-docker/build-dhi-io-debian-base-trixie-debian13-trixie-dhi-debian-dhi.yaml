@@ -1,0 +1,16 @@
+name: uv-ci/build-docker/build-dhi-io-debian-base-trixie-debian13-trixie-dhi-debian-dhi
+type: Step
+description: Step 'build-docker / build dhi.io/debian-base:trixie-debian13,trixie-dhi,debian-dhi'
+  measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [22.0, 38.0, 25.0, 43.0, 36.0, 12.0, 48.0, 47.0, 44.0, 54.0, 31.0, 39.0,
+      11.0, 35.0, 37.0, 50.0, 24.0, 15.0, 40.0, 10.0, 24.0, 14.0, 47.0, 46.0, 35.0,
+      39.0, 42.0, 41.0, 12.0, 37.0, 49.0]
+  failure: 0.0323
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 31 samples (ks=0.21334310850439886, p=0.10216761945844077);
+    uniform fit misses the samples (mean -6%, p50 -15%, p95 +5%); empirical distribution
+    used; failed 3.2% of recorded runs'}

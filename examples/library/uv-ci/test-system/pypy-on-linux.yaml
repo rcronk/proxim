@@ -1,0 +1,8 @@
+name: uv-ci/test-system/pypy-on-linux
+type: Step
+description: Step 'test-system / pypy on linux' measured from github_actions
+params:
+  duration: {dist: uniform, low: 20.0, high: 37.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.14438502673796794, p=0.45487208029919035)'}

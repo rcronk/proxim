@@ -1,0 +1,8 @@
+name: uv-ci/test-system/conda3-11-on-windows-x86-64
+type: Step
+description: Step 'test-system / conda3.11 on windows x86-64' measured from github_actions
+params:
+  duration: {dist: uniform, low: 96.0, high: 167.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.22151088348271447, p=0.06663026730853083)'}

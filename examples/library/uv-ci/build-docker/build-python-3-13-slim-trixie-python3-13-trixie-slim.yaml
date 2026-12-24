@@ -1,0 +1,16 @@
+name: uv-ci/build-docker/build-python-3-13-slim-trixie-python3-13-trixie-slim
+type: Step
+description: Step 'build-docker / build python:3.13-slim-trixie,python3.13-trixie-slim'
+  measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [12.0, 34.0, 44.0, 46.0, 31.0, 23.0, 41.0, 47.0, 45.0, 60.0, 39.0, 25.0,
+      21.0, 40.0, 39.0, 46.0, 12.0, 39.0, 41.0, 15.0, 40.0, 11.0, 37.0, 33.0, 11.0,
+      42.0, 12.0, 37.0, 49.0, 10.0, 43.0]
+  failure: 0.0323
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 31 samples (ks=0.1954838709677419, p=0.16346737653947352);
+    uniform fit misses the samples (mean +5%, p50 -12%, p95 +20%); empirical distribution
+    used; failed 3.2% of recorded runs'}

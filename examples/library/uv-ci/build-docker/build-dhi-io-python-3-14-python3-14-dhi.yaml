@@ -1,0 +1,16 @@
+name: uv-ci/build-docker/build-dhi-io-python-3-14-python3-14-dhi
+type: Step
+description: Step 'build-docker / build dhi.io/python:3.14,python3.14-dhi' measured
+  from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [21.0, 15.0, 44.0, 21.0, 28.0, 41.0, 47.0, 30.0, 49.0, 58.0, 33.0, 27.0,
+      20.0, 39.0, 41.0, 53.0, 12.0, 11.0, 17.0, 29.0, 15.0, 11.0, 11.0, 38.0, 37.0,
+      11.0, 15.0, 21.0, 51.0, 59.0, 40.0]
+  failure: 0.0323
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 31 samples (ks=0.2110215053763441, p=0.10886319197753436);
+    uniform fit misses the samples (mean +14%, p50 +19%, p95 +2%); empirical distribution
+    used; failed 3.2% of recorded runs'}

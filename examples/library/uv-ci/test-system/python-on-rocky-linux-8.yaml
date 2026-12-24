@@ -1,0 +1,14 @@
+name: uv-ci/test-system/python-on-rocky-linux-8
+type: Step
+description: Step 'test-system / python on rocky linux 8' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [58.0, 53.0, 59.0, 52.0, 64.0, 48.0, 60.0, 47.0, 54.0, 46.0, 52.0, 59.0,
+      51.0, 55.0, 45.0, 63.0, 46.0, 62.0, 52.0, 60.0, 59.0, 48.0, 59.0, 60.0, 57.0,
+      72.0, 56.0, 55.0, 49.0, 47.0, 127.0, 53.0, 48.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.19182726772994896, p=0.1543786478094038);
+    lognormal fit misses the samples (mean -0%, p50 +1%, p95 +13%); empirical distribution
+    used'}

@@ -1,0 +1,8 @@
+name: uv-ci/test-system/conda3-11-on-linux-x86-64
+type: Step
+description: Step 'test-system / conda3.11 on linux x86-64' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 52.6210691206401, std: 6.891847907953988}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.12333416122419305, p=0.6520344203091852)'}

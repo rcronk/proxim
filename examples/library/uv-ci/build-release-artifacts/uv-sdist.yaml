@@ -1,0 +1,8 @@
+name: uv-ci/build-release-artifacts/uv-sdist
+type: Step
+description: Step 'build-release-artifacts / uv sdist' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 66.73050995398188, std: 10.51670357190702}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.15013867076313975, p=0.40642743756578514)'}

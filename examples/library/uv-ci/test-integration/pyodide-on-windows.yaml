@@ -1,0 +1,8 @@
+name: uv-ci/test-integration/pyodide-on-windows
+type: Step
+description: Step 'test-integration / pyodide on windows' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 71.52391383900385, scale: 0.6842381982836349}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 33 samples (ks=0.10534210678427924, p=0.820377620060118)'}

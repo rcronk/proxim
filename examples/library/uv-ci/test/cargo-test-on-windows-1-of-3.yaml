@@ -1,0 +1,10 @@
+name: uv-ci/test/cargo-test-on-windows-1-of-3
+type: Step
+description: Step 'test / cargo test on windows 1 of 3' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 65.0702550219468, scale: 3.42434758641339}
+  failure: 0.0122
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 164 samples (ks=0.07662603570076565, p=0.27627576619470073);
+    failed 1.2% of recorded runs'}

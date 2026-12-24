@@ -1,0 +1,15 @@
+name: uv-ci/test-release-artifacts/test-source-distributions
+type: Step
+description: Step 'test-release-artifacts / test source distributions' measured from
+  github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [558.0, 555.0, 542.0, 538.0, 554.0, 547.0, 548.0, 678.0, 662.0, 712.0,
+      547.0, 572.0, 561.0, 651.0, 544.0, 551.0, 552.0, 560.0, 551.0, 662.0, 667.0,
+      535.0, 546.0, 549.0, 549.0, 570.0, 590.0, 550.0, 545.0, 541.0, 537.0, 537.0,
+      548.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.5803800719054957, p=4.4284166697833116e-11);
+    poor parametric fit; empirical distribution used'}

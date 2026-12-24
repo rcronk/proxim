@@ -1,0 +1,10 @@
+name: uv-ci/test-integration/python-install-under-wine
+type: Step
+description: Step 'test-integration / python install under wine' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 46.84125567023455, std: 10.7162319678086}
+  failure: 0.0303
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.14093542451712904, p=0.4853129171275189);
+    failed 3.0% of recorded runs'}

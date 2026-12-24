@@ -1,0 +1,15 @@
+name: uv-ci/build-release-artifacts/uv-on-aarch64-unknown-linux-musl
+type: Step
+description: Step 'build-release-artifacts / uv on aarch64-unknown-linux-musl' measured
+  from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [463.0, 469.0, 470.0, 469.0, 471.0, 649.0, 519.0, 571.0, 584.0, 612.0,
+      472.0, 619.0, 476.0, 638.0, 473.0, 478.0, 481.0, 636.0, 468.0, 492.0, 486.0,
+      478.0, 483.0, 469.0, 611.0, 515.0, 621.0, 608.0, 477.0, 468.0, 466.0, 471.0,
+      466.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.48240469208211145, p=1.369455715323362e-07);
+    poor parametric fit; empirical distribution used'}

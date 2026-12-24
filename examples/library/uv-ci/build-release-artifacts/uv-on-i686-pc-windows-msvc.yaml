@@ -1,0 +1,15 @@
+name: uv-ci/build-release-artifacts/uv-on-i686-pc-windows-msvc
+type: Step
+description: Step 'build-release-artifacts / uv on i686-pc-windows-msvc' measured
+  from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [556.0, 505.0, 495.0, 504.0, 571.0, 484.0, 467.0, 468.0, 474.0, 577.0,
+      502.0, 474.0, 516.0, 465.0, 465.0, 537.0, 535.0, 518.0, 480.0, 528.0, 495.0,
+      469.0, 474.0, 558.0, 493.0, 520.0, 510.0, 517.0, 480.0, 600.0, 599.0, 481.0,
+      564.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.28956228956228963, p=0.006053663238472784);
+    poor parametric fit; empirical distribution used'}

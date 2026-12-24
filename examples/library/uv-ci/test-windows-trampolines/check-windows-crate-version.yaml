@@ -1,0 +1,9 @@
+name: uv-ci/test-windows-trampolines/check-windows-crate-version
+type: Step
+description: Step 'test-windows-trampolines / check windows crate version' measured
+  from github_actions
+params:
+  duration: {dist: lognormal, mean: 12.369483054420543, std: 2.398796662326924}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 75 samples (ks=0.16325388180068878, p=0.03250998487400433)'}

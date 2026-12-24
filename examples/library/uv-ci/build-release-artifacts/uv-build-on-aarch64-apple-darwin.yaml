@@ -1,0 +1,9 @@
+name: uv-ci/build-release-artifacts/uv-build-on-aarch64-apple-darwin
+type: Step
+description: Step 'build-release-artifacts / uv-build on aarch64-apple-darwin' measured
+  from github_actions
+params:
+  duration: {dist: lognormal, mean: 58.908158723811894, std: 4.8500518820436636}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.13380711710965176, p=0.5510252023612292)'}

@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 478 tests).
+and each is traced to a test (`uv run pytest`, 482 tests).
 
 ## Install
 
@@ -910,6 +910,44 @@ failed while its siblings were still running never left the pipeline; a job kept
 attempt of a re-run has a start before its creation in the API, which read as a wait of minus
 fourteen hours; and a job of a reusable workflow, named "Caller / job" by GitHub, was taken for a
 step.
+
+### A second one: uv, where the first job decides the rest
+
+`examples/uv_ci.yaml` is astral-sh/uv's `ci.yml` from 294 runs over four days (167 ran to an end;
+the others were cancelled by a newer push). Its first job, `plan`, decides which of some 215 jobs
+run, so the model has four kinds of run (an ordinary pull request with 56 jobs, a push to main with
+122, a pull request that builds release artifacts with 150, a docs change with 20) and every step
+says which kinds it runs for (`when`). Dependencies come from the workflow's `needs`; runners from
+four providers are 23 pools; GitHub's standard macOS and Windows runners are two shared limits.
+
+| | measured | model |
+|---|---|---|
+| time to all jobs done, median | 19.1 min | 19.8 min |
+| 90th percentile | 26.2 min | 23.6 min |
+| runs that go green | 73% | 72% (failure rates scaled) |
+| runner-minutes a run | 162 | 163 |
+
+What it says:
+
+- **The benchmarks set the pace.** `bench / walltime build` then `bench / walltime on x86_64 linux`
+  (6 and 12 minutes) are the longest chain in 82% of runs. Without the three bench jobs the median
+  run is done in 8.5 minutes, not 20. They are not required checks: "all required jobs passed" is
+  reached after about six minutes.
+- **Almost all the waiting was one hour.** 93% of the time jobs spent waiting for a macOS runner in
+  four days, and 97% of the waiting for a Windows one, fell on Monday at 15:00 UTC, when 34 runs
+  started within the hour. Otherwise jobs start within seconds, in the history and in the model.
+- **The macOS limit is five.** No more than five standard macOS jobs of this workflow ever ran at
+  once, and a release run asks for eight. Replaying Monday's runs at their real start times, the
+  limit alone makes macOS jobs wait 3.4 minutes on average and 15 at the longest; 9.5 and 40 were
+  measured, the limit being shared with the organisation's other repositories. A limit of ten
+  would cut the modelled wait to under a minute. None of it moves the time to green: the
+  benchmarks are longer than any macOS queue.
+
+Four more things in proxim came out of this one: Pipeline steps that run only for some jobs
+(`when`), a job that goes on after a failed step (`on_failure: continue`: without it the model's
+runs used a tenth less runner time than the real ones), the wait for a shared resource missing
+from the Server that drew on it, and a fetch that gives up on one run GitHub will not list
+rather than on all of them.
 
 ## Design notes
 

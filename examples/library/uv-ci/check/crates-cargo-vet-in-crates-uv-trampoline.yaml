@@ -1,0 +1,17 @@
+name: uv-ci/check/crates-cargo-vet-in-crates-uv-trampoline
+type: Step
+description: Step 'check / crates / cargo-vet in crates/uv-trampoline' measured from
+  github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [33.0, 35.0, 32.0, 38.0, 39.0, 38.0, 34.0, 35.0, 41.0, 36.0, 38.0, 36.0,
+      36.0, 37.0, 38.0, 31.0, 39.0, 30.0, 29.0, 29.0, 30.0, 33.0, 34.0, 38.0, 38.0,
+      35.0, 31.0, 31.0, 37.0, 35.0, 33.0, 39.0, 33.0, 30.0, 26.0, 27.0, 9.0, 12.0,
+      8.0, 16.0, 7.0, 13.0, 10.0, 10.0, 10.0, 7.0, 35.0, 39.0, 29.0, 36.0, 35.0, 34.0,
+      40.0, 40.0, 31.0]
+  failure: 0.1818
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 55 samples (ks=0.42887700534759365, p=1.0538595887111982e-09);
+    poor parametric fit; empirical distribution used; failed 18.2% of recorded runs'}

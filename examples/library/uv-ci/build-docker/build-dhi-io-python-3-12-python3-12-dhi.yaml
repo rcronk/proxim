@@ -1,0 +1,11 @@
+name: uv-ci/build-docker/build-dhi-io-python-3-12-python3-12-dhi
+type: Step
+description: Step 'build-docker / build dhi.io/python:3.12,python3.12-dhi' measured
+  from github_actions
+params:
+  duration: {dist: weibull, shape: 2.976026988763971, scale: 43.814161350390464}
+  failure: 0.0323
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 31 samples (ks=0.12552202417635572, p=0.6670472766478985);
+    failed 3.2% of recorded runs'}

@@ -1,0 +1,8 @@
+name: uv-ci/test-integration/conda-on-linux
+type: Step
+description: Step 'test-integration / conda on linux' measured from github_actions
+params:
+  duration: {dist: uniform, low: 31.0, high: 51.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.18939393939393945, p=0.16448382145693563)'}

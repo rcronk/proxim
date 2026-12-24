@@ -1,0 +1,13 @@
+name: uv-ci/test-integration/pypy-on-linux
+type: Step
+description: Step 'test-integration / pypy on linux' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [12.0, 18.0, 12.0, 13.0, 10.0, 16.0, 18.0, 12.0, 18.0, 14.0, 11.0, 14.0,
+      9.0, 9.0, 12.0, 16.0, 17.0, 12.0, 14.0, 15.0, 9.0, 16.0, 13.0, 10.0, 21.0, 14.0,
+      11.0, 21.0, 9.0, 10.0, 15.0, 23.0, 12.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.28787878787878785, p=0.0064760056653065945);
+    poor parametric fit; empirical distribution used'}

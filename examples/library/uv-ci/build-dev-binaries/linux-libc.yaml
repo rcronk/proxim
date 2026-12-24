@@ -1,0 +1,10 @@
+name: uv-ci/build-dev-binaries/linux-libc
+type: Step
+description: Step 'build-dev-binaries / linux libc' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 53.0647999394312, scale: 1.2597345330974652}
+  failure: 0.0061
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 164 samples (ks=0.05785221904322069, p=0.6213663233283905);
+    failed 0.6% of recorded runs'}

@@ -1,0 +1,10 @@
+name: uv-ci/check/lint-hawk
+type: Step
+description: Step 'check / lint / hawk' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 97.12657766206637, scale: 1.892237838393776}
+  failure: 0.0671
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 164 samples (ks=0.1253074909213049, p=0.010545315402084888);
+    failed 6.7% of recorded runs'}

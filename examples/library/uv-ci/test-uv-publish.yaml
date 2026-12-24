@@ -1,0 +1,15 @@
+name: uv-ci/test-uv-publish
+type: Step
+description: Step 'test uv publish' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [342.0, 390.0, 398.0, 444.0, 430.0, 90.0, 58.0, 90.0, 68.0, 392.0, 452.0,
+      380.0, 286.0, 348.0, 334.0, 326.0, 316.0, 409.0, 415.0, 405.0, 382.0, 397.0,
+      406.0, 359.0, 407.0, 291.0, 293.0, 302.0, 279.0, 338.0, 288.0, 257.0, 308.0,
+      260.0, 281.0, 290.0, 305.0, 313.0, 347.0, 447.0]
+  failure: 0.1
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 40 samples (ks=0.4109137055837563, p=1.2676105251017751e-06);
+    poor parametric fit; empirical distribution used; failed 10.0% of recorded runs'}

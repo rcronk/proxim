@@ -1,0 +1,15 @@
+name: uv-ci/build-release-artifacts/uv-on-aarch64-apple-darwin
+type: Step
+description: Step 'build-release-artifacts / uv on aarch64-apple-darwin' measured
+  from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [557.0, 486.0, 484.0, 482.0, 478.0, 559.0, 555.0, 560.0, 564.0, 567.0,
+      558.0, 570.0, 565.0, 479.0, 564.0, 481.0, 556.0, 501.0, 582.0, 577.0, 572.0,
+      570.0, 565.0, 559.0, 490.0, 565.0, 557.0, 565.0, 483.0, 479.0, 483.0, 478.0,
+      556.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.3767482517482518, p=0.00010224153437312314);
+    poor parametric fit; empirical distribution used'}

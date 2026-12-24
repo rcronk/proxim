@@ -1,0 +1,9 @@
+name: uv-ci/test-integration/free-threaded-on-github-actions
+type: Step
+description: Step 'test-integration / free-threaded on github actions' measured from
+  github_actions
+params:
+  duration: {dist: lognormal, mean: 16.57164259054327, std: 2.9703443410469164}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.13587510728271696, p=0.5316172344109583)'}

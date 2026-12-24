@@ -1,0 +1,10 @@
+name: uv-ci/build-dev-binaries/linux-musl
+type: Step
+description: Step 'build-dev-binaries / linux musl' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 78.67094258254384, std: 13.601898069494657}
+  failure: 0.0061
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 164 samples (ks=0.07714185701135479, p=0.26913253722201536);
+    failed 0.6% of recorded runs'}

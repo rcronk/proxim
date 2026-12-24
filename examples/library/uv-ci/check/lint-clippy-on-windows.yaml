@@ -1,0 +1,10 @@
+name: uv-ci/check/lint-clippy-on-windows
+type: Step
+description: Step 'check / lint / clippy on windows' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 40.289782996502055, scale: 2.2223149073209747}
+  failure: 0.128
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 164 samples (ks=0.08503524870326645, p=0.1761085957961226);
+    failed 12.8% of recorded runs'}

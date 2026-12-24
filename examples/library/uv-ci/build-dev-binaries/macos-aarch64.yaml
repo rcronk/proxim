@@ -1,0 +1,10 @@
+name: uv-ci/build-dev-binaries/macos-aarch64
+type: Step
+description: Step 'build-dev-binaries / macos aarch64' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 44.825592888812864, std: 7.885226912170092}
+  failure: 0.0061
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 164 samples (ks=0.11492771813451308, p=0.02416228961705036);
+    failed 0.6% of recorded runs'}

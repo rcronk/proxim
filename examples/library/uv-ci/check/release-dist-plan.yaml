@@ -1,0 +1,8 @@
+name: uv-ci/check/release-dist-plan
+type: Step
+description: Step 'check / release / dist plan' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 25.907880504000985, std: 2.8545615091902445}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 167 samples (ks=0.097831263509219, p=0.07641851894195895)'}

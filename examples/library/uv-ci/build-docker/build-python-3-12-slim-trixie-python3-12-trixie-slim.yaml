@@ -1,0 +1,16 @@
+name: uv-ci/build-docker/build-python-3-12-slim-trixie-python3-12-trixie-slim
+type: Step
+description: Step 'build-docker / build python:3.12-slim-trixie,python3.12-trixie-slim'
+  measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [19.0, 49.0, 12.0, 45.0, 43.0, 11.0, 43.0, 39.0, 16.0, 67.0, 44.0, 32.0,
+      16.0, 32.0, 39.0, 39.0, 21.0, 19.0, 25.0, 44.0, 11.0, 13.0, 43.0, 30.0, 35.0,
+      37.0, 31.0, 43.0, 40.0, 46.0, 47.0]
+  failure: 0.0323
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 31 samples (ks=0.1559778961762217, p=0.3968391453697895);
+    weibull fit misses the samples (mean +0%, p50 -12%, p95 +17%); empirical distribution
+    used; failed 3.2% of recorded runs'}

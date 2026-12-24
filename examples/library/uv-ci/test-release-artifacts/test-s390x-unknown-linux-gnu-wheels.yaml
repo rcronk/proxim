@@ -1,0 +1,15 @@
+name: uv-ci/test-release-artifacts/test-s390x-unknown-linux-gnu-wheels
+type: Step
+description: Step 'test-release-artifacts / test s390x-unknown-linux-gnu wheels' measured
+  from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [160.0, 152.0, 163.0, 158.0, 167.0, 167.0, 158.0, 163.0, 199.0, 209.0,
+      161.0, 166.0, 168.0, 211.0, 182.0, 163.0, 178.0, 161.0, 165.0, 208.0, 208.0,
+      163.0, 162.0, 164.0, 165.0, 168.0, 161.0, 166.0, 160.0, 160.0, 161.0, 157.0,
+      161.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.5166923472008218, p=1.03198605231229e-08);
+    poor parametric fit; empirical distribution used'}

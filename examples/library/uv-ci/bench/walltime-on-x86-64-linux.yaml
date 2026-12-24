@@ -1,0 +1,8 @@
+name: uv-ci/bench/walltime-on-x86-64-linux
+type: Step
+description: Step 'bench / walltime on x86_64 linux' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 713.9132033847742, std: 86.76399976110059}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 144 samples (ks=0.12448860888899987, p=0.021026109948699426)'}

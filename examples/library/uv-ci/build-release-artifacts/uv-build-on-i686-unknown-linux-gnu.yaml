@@ -1,0 +1,9 @@
+name: uv-ci/build-release-artifacts/uv-build-on-i686-unknown-linux-gnu
+type: Step
+description: Step 'build-release-artifacts / uv-build on i686-unknown-linux-gnu' measured
+  from github_actions
+params:
+  duration: {dist: lognormal, mean: 155.29273968089944, std: 15.938685566853858}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.23759099060291677, p=0.04013593540061611)'}

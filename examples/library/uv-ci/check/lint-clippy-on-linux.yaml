@@ -1,0 +1,10 @@
+name: uv-ci/check/lint-clippy-on-linux
+type: Step
+description: Step 'check / lint / clippy on linux' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 84.40975127694969, std: 14.645147974272296}
+  failure: 0.0183
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 164 samples (ks=0.10440380037244801, p=0.05204007714699688);
+    failed 1.8% of recorded runs'}

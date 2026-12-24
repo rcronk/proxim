@@ -1,0 +1,8 @@
+name: uv-ci/test-windows-trampolines/check-on-x86-64
+type: Step
+description: Step 'test-windows-trampolines / check on x86_64' measured from github_actions
+params:
+  duration: {dist: weibull, shape: 9.3558852216465, scale: 155.2560979463705}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 75 samples (ks=0.10547133703488343, p=0.3498291271847886)'}

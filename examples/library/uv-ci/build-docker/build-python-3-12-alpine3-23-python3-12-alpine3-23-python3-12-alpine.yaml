@@ -1,0 +1,16 @@
+name: uv-ci/build-docker/build-python-3-12-alpine3-23-python3-12-alpine3-23-python3-12-alpine
+type: Step
+description: Step 'build-docker / build python:3.12-alpine3.23,python3.12-alpine3.23,python3.12-alpine'
+  measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [12.0, 36.0, 40.0, 62.0, 11.0, 38.0, 45.0, 35.0, 35.0, 52.0, 44.0, 35.0,
+      11.0, 52.0, 11.0, 42.0, 13.0, 26.0, 12.0, 43.0, 23.0, 13.0, 11.0, 41.0, 34.0,
+      39.0, 34.0, 38.0, 41.0, 46.0, 43.0]
+  failure: 0.0323
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 31 samples (ks=0.21884882985452245, p=0.08763964142054248);
+    uniform fit misses the samples (mean +11%, p50 +0%, p95 +14%); empirical distribution
+    used; failed 3.2% of recorded runs'}

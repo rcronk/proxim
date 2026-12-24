@@ -1,0 +1,8 @@
+name: uv-ci/test-system/x86-64-python-on-macos-aarch64
+type: Step
+description: Step 'test-system / x86-64 python on macos aarch64' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 49.75775205253714, std: 6.573295614489694}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.08441393608124897, p=0.9570332389639026)'}

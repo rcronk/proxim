@@ -1,0 +1,8 @@
+name: uv-ci/test-integration/graalpy-on-linux
+type: Step
+description: Step 'test-integration / graalpy on linux' measured from github_actions
+params:
+  duration: {dist: weibull, shape: 8.85628060715008, scale: 21.866601256935578}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 33 samples (ks=0.12413264265587631, p=0.6442501933703744)'}

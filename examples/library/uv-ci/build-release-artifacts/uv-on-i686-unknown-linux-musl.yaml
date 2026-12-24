@@ -1,0 +1,15 @@
+name: uv-ci/build-release-artifacts/uv-on-i686-unknown-linux-musl
+type: Step
+description: Step 'build-release-artifacts / uv on i686-unknown-linux-musl' measured
+  from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [551.0, 528.0, 535.0, 526.0, 523.0, 523.0, 539.0, 631.0, 643.0, 666.0,
+      553.0, 535.0, 558.0, 537.0, 563.0, 538.0, 561.0, 540.0, 518.0, 564.0, 541.0,
+      567.0, 535.0, 541.0, 565.0, 543.0, 536.0, 645.0, 634.0, 532.0, 542.0, 538.0,
+      524.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.5174037674037675, p=9.756686555064823e-09);
+    poor parametric fit; empirical distribution used'}

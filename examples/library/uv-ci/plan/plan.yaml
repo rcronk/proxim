@@ -1,0 +1,8 @@
+name: uv-ci/plan/plan
+type: Step
+description: Step 'plan / plan' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 36.19614177166528, std: 4.790127407693934}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 167 samples (ks=0.09066915954937205, p=0.12066124108492604)'}

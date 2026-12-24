@@ -1,0 +1,15 @@
+name: uv-ci/build-release-artifacts/uv-on-x86-64-unknown-linux-gnu
+type: Step
+description: Step 'build-release-artifacts / uv on x86_64-unknown-linux-gnu' measured
+  from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [736.0, 769.0, 765.0, 747.0, 742.0, 738.0, 763.0, 928.0, 911.0, 927.0,
+      751.0, 762.0, 794.0, 901.0, 763.0, 771.0, 747.0, 753.0, 754.0, 759.0, 795.0,
+      751.0, 747.0, 735.0, 764.0, 759.0, 750.0, 940.0, 760.0, 786.0, 736.0, 935.0,
+      809.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.5213599408721361, p=7.127815599294101e-09);
+    poor parametric fit; empirical distribution used'}

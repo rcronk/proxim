@@ -1,0 +1,8 @@
+name: uv-ci/test-integration/windows-registry
+type: Step
+description: Step 'test-integration / windows registry' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 42.88515804680927, std: 9.802708741361206}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.15042595063095987, p=0.40408992523258125)'}

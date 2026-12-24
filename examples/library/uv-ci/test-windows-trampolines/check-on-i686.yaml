@@ -1,0 +1,8 @@
+name: uv-ci/test-windows-trampolines/check-on-i686
+type: Step
+description: Step 'test-windows-trampolines / check on i686' measured from github_actions
+params:
+  duration: {dist: weibull, shape: 8.871283767872963, scale: 156.91637971269648}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 75 samples (ks=0.10186962660916321, p=0.39146610735270626)'}

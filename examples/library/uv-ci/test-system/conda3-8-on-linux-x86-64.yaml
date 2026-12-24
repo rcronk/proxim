@@ -1,0 +1,8 @@
+name: uv-ci/test-system/conda3-8-on-linux-x86-64
+type: Step
+description: Step 'test-system / conda3.8 on linux x86-64' measured from github_actions
+params:
+  duration: {dist: weibull, shape: 9.243134293203905, scale: 54.29658074982767}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 33 samples (ks=0.12865545064630957, p=0.6003031691872444)'}

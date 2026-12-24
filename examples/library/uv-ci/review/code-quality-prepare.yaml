@@ -1,0 +1,8 @@
+name: uv-ci/review/code-quality-prepare
+type: Step
+description: Step 'review / code quality / prepare' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 9.440676519908399, std: 2.035151131323883}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 106 samples (ks=0.116611489812597, p=0.10326285663656086)'}

@@ -1,0 +1,9 @@
+name: uv-ci/build-release-artifacts/uv-on-x86-64-unknown-linux-musl
+type: Step
+description: Step 'build-release-artifacts / uv on x86_64-unknown-linux-musl' measured
+  from github_actions
+params:
+  duration: {dist: lognormal, mean: 568.7594538304422, std: 45.89660547158908}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.2749682321301582, p=0.010712758207655715)'}

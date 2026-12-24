@@ -1,0 +1,8 @@
+name: uv-ci/test-system/graalpy-on-linux
+type: Step
+description: Step 'test-system / graalpy on linux' measured from github_actions
+params:
+  duration: {dist: uniform, low: 85.0, high: 120.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.21645021645021645, p=0.07756705597463742)'}

@@ -1,0 +1,15 @@
+name: uv-ci/review/security-report
+type: Step
+description: Step 'review / security / report' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [15.0, 13.0, 8.0, 14.0, 8.0, 11.0, 9.0, 13.0, 7.0, 11.0, 8.0, 7.0, 11.0,
+      17.0, 7.0, 9.0, 9.0, 9.0, 9.0, 11.0, 8.0, 17.0, 10.0, 6.0, 15.0, 8.0, 8.0, 6.0,
+      12.0, 12.0, 10.0, 8.0, 6.0, 7.0, 15.0, 8.0, 15.0, 5.0]
+  failure: 0.0526
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 38 samples (ks=0.21929824561403516, p=0.04380806608273702);
+    uniform fit misses the samples (mean +9%, p50 +21%, p95 +7%); empirical distribution
+    used; failed 5.3% of recorded runs'}

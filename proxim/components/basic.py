@@ -466,6 +466,7 @@ class Server(Component):
     def setup(self):
         self.busy = LevelMonitor(self.now)
         self.waiting = LevelMonitor(self.now)
+        self.resource_wait = SampleMonitor()      # how long each item waited for a unit of the shared resource
         self.service = SampleMonitor()
         self.preempted = 0
         self.failed = 0
@@ -503,6 +504,7 @@ class Server(Component):
     def reset_extra(self, now):
         self.busy.reset(now)
         self.waiting.reset(now)
+        self.resource_wait.reset()
         self.service.reset()
         self.preempted = 0
         self.failed = 0
@@ -761,8 +763,11 @@ class Server(Component):
         duration = self.service_time(item)
         mode = self.param("preempt_mode")
         if self._shared:
+            asked = self.now
+
             def _acquired(first):
                 if first:
+                    self.resource_wait.add(self.now - asked)
                     self.waiting.decrement(self.now)
                     self.busy.increment(self.now)
             served = yield from self.hold(self._res, duration, priority=item.priority, preempt=self.param("preempt"),
@@ -833,6 +838,7 @@ class Server(Component):
         if self._shared:
             d["queue_length"]["mean"] += self.waiting.time_weighted_mean(now)
             d["queue_length"]["max"] = max(d["queue_length"]["max"], self.waiting.max)
+            d["wait"] = self.resource_wait.summary()     # nothing waits at the port: the wait is for the resource
         return d
 
 

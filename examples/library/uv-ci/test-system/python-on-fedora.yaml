@@ -1,0 +1,14 @@
+name: uv-ci/test-system/python-on-fedora
+type: Step
+description: Step 'test-system / python on fedora' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [29.0, 26.0, 26.0, 32.0, 32.0, 28.0, 32.0, 32.0, 26.0, 29.0, 25.0, 29.0,
+      29.0, 33.0, 22.0, 27.0, 25.0, 30.0, 26.0, 30.0, 24.0, 58.0, 31.0, 30.0, 24.0,
+      25.0, 26.0, 26.0, 27.0, 25.0, 24.0, 33.0, 28.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.14613149685051763, p=0.4398474110292827);
+    lognormal fit misses the samples (mean -0%, p50 +1%, p95 +14%); empirical distribution
+    used'}

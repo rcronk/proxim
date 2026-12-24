@@ -1,0 +1,8 @@
+name: uv-ci/test-system/conda3-8-on-macos-aarch64
+type: Step
+description: Step 'test-system / conda3.8 on macos aarch64' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 46.64015518036388, scale: 1.7457969877965396}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 33 samples (ks=0.08465258073073778, p=0.9560396964463798)'}

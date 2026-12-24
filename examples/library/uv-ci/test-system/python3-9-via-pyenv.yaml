@@ -1,0 +1,8 @@
+name: uv-ci/test-system/python3-9-via-pyenv
+type: Step
+description: Step 'test-system / python3.9 via pyenv' measured from github_actions
+params:
+  duration: {dist: uniform, low: 80.0, high: 128.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.16287878787878787, p=0.31074782037266313)'}

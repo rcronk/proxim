@@ -1,0 +1,8 @@
+name: uv-ci/test-smoke/linux-musl
+type: Step
+description: Step 'test-smoke / linux musl' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 25.73488926791021, std: 3.3112533410529097}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 163 samples (ks=0.08548657760907159, p=0.17419385865104875)'}

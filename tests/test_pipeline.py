@@ -214,3 +214,29 @@ def test_round_paths_as_common_as_the_most_common_are_mentioned():
     r = _when_model({"count": 2, "attrs": mix}, WHEN_STEPS).run(seed=1)
     paths = r.components["p"]["critical_path"]["paths"]
     assert ("other path as common" in analysis.report(r)) == (len(paths) == 2 and paths[0]["count"] == paths[1]["count"])
+
+
+def test_cmp6_a_job_can_go_on_after_a_step_fails_as_a_ci_run_does():
+    # a -> (b fails always, c 20 s) ; d needs b ; e needs c. With on_failure: continue, c and e still run and d
+    # does not: the job leaves by `failed` at 1 + 20 + 5 = 26 s. With stop it leaves when c is home, at 21 s.
+    from proxim.model import Model
+    steps = [{"name": "a", "duration": 1}, {"name": "b", "duration": 10, "deps": ["a"], "failure": 1.0},
+             {"name": "c", "duration": 20, "deps": ["a"]}, {"name": "d", "duration": 7, "deps": ["b"]},
+             {"name": "e", "duration": 5, "deps": ["c"]}, {"name": "f", "duration": 3, "deps": ["d", "e"]}]
+    def run(mode):
+        m = Model.from_dict({"components": [
+            {"name": "src", "type": "Source", "params": {"count": 3, "interarrival": 100, "kind": "run"}},
+            {"name": "p", "type": "Pipeline", "params": {"steps": steps, "on_failure": mode}},
+            {"name": "pool", "type": "Server", "params": {"capacity": 10}},
+            {"name": "green", "type": "Sink"}, {"name": "red", "type": "Sink"}],
+            "connections": [{"from": "src", "to": "p.in"}, {"from": "p.steps", "to": "pool"}, {"from": "pool", "to": "p.done"},
+                            {"from": "p.out", "to": "green"}, {"from": "p.failed", "to": "red"}]})
+        return m.run()
+    go, stop = run("continue"), run("stop")
+    assert go.components["red"]["in_count"] == 3 == stop.components["red"]["in_count"]
+    assert go.components["red"]["latency"]["max"] == 26 and stop.components["red"]["latency"]["max"] == 21
+    st = go.components["p"]["steps"]
+    assert st["e"]["duration"]["count"] == 3 and st["d"]["duration"]["count"] == 0 and st["d"]["not_run"] == 3
+    assert st["f"]["not_run"] == 3                                   # it needed d, which needed b
+    assert stop.components["p"]["steps"]["e"]["duration"]["count"] == 0
+    assert go.wip["run"]["current"] == 0 and go.components["pool"]["out_count"] == 3 * 4

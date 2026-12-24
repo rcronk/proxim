@@ -1,0 +1,15 @@
+name: uv-ci/build-release-artifacts/uv-on-s390x-unknown-linux-gnu
+type: Step
+description: Step 'build-release-artifacts / uv on s390x-unknown-linux-gnu' measured
+  from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [589.0, 556.0, 563.0, 570.0, 569.0, 675.0, 562.0, 793.0, 683.0, 698.0,
+      586.0, 561.0, 575.0, 584.0, 562.0, 695.0, 561.0, 581.0, 560.0, 599.0, 618.0,
+      584.0, 586.0, 576.0, 583.0, 727.0, 567.0, 684.0, 558.0, 565.0, 561.0, 697.0,
+      575.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.29768979098673004, p=0.004345651732981626);
+    poor parametric fit; empirical distribution used'}

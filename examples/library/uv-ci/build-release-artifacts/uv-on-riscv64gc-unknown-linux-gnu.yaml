@@ -1,0 +1,15 @@
+name: uv-ci/build-release-artifacts/uv-on-riscv64gc-unknown-linux-gnu
+type: Step
+description: Step 'build-release-artifacts / uv on riscv64gc-unknown-linux-gnu' measured
+  from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [509.0, 497.0, 500.0, 499.0, 502.0, 608.0, 512.0, 512.0, 631.0, 627.0,
+      511.0, 513.0, 526.0, 522.0, 511.0, 512.0, 530.0, 518.0, 512.0, 522.0, 545.0,
+      507.0, 515.0, 505.0, 513.0, 513.0, 509.0, 530.0, 608.0, 504.0, 514.0, 500.0,
+      506.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.6022161917684306, p=5.5194921457809434e-12);
+    poor parametric fit; empirical distribution used'}

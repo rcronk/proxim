@@ -13,7 +13,7 @@ EXAMPLES = sorted(glob.glob(str(ROOT / "examples" / "*.yaml")))
 DURATIONS = {"ci_pipeline": ("6 h", "30 min"), "nvme_storage_stack": ("0.2 s", "0.02 s"), "packing_line": ("4 h", "20 min"),
              "home_projects": ("3 d", "6 h"), "home_projects_ci": ("3 d", "6 h"), "test_suite": ("5 min", 0),
              "test_suite_by_test": (None, 0), "machine_shop": ("3 weeks", "1 week"),
-             "cpython_ci": ("1 d", "2 h")}       # a fixed batch: it runs until it is done
+             "cpython_ci": ("1 d", "2 h"), "uv_ci": ("1 d", "2 h")}       # a fixed batch: it runs until it is done
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[Path(p).stem for p in EXAMPLES])
@@ -74,3 +74,17 @@ def test_the_public_ci_model_reproduces_what_was_measured():
     assert green["in_count"] / (green["in_count"] + red["in_count"]) == pytest.approx(0.896, abs=0.04)
     assert r.cost["per_item"] == pytest.approx(10.75, rel=0.03)
     assert r.wip["run"]["mean"] < 10                              # nothing is left behind in the pipeline
+
+
+def test_the_second_public_ci_model_reproduces_what_was_measured():
+    # uv's CI workflow, 2026-12-21 to 24: all jobs done p50 19.1 min, 73% of runs green, 162 runner-minutes a
+    # run; the walltime benchmark chain is the longest in most runs (examples/uv_ci.yaml says where each is from)
+    r = Model.load(str(ROOT / "examples" / "uv_ci.yaml")).run(duration="15 d", warmup="1 d", seed=1)
+    green, red = r.components["green"], r.components["red"]
+    assert green["latency"]["p50"] / 60 == pytest.approx(19.1, rel=0.07)
+    assert green["in_count"] / (green["in_count"] + red["in_count"]) == pytest.approx(0.731, abs=0.05)
+    assert r.cost["per_item"] == pytest.approx(162, rel=0.05)
+    ci = r.components["ci"]
+    assert ci["critical_path"]["most_common"] == ["plan-plan", "bench-walltime-build", "bench-walltime-on-x86-64-linux"]
+    assert ci["steps"]["build-release-artifacts-uv-on-x86-64-unknown-linux-gnu"]["skipped"] > 200    # not for `code` runs
+    assert r.resources["macos_standard"]["in_use"]["max"] == 5 and r.wip["run"]["mean"] < 5

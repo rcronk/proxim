@@ -1,0 +1,10 @@
+name: uv-ci/build-dev-binaries/msrv
+type: Step
+description: Step 'build-dev-binaries / msrv' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 74.36109182407968, std: 15.559907559127081}
+  failure: 0.0061
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 164 samples (ks=0.1116165207438099, p=0.031004859453661715);
+    failed 0.6% of recorded runs'}

@@ -1,0 +1,8 @@
+name: uv-ci/test-system/python3-9-via-chocolatey
+type: Step
+description: Step 'test-system / python3.9 via chocolatey' measured from github_actions
+params:
+  duration: {dist: gamma, shape: 39.99058251986842, scale: 2.315696715846822}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit gamma to 33 samples (ks=0.10206637241738453, p=0.8475595768504229)'}

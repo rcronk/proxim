@@ -1,0 +1,9 @@
+name: uv-ci/test-integration/windows-python-install-manager
+type: Step
+description: Step 'test-integration / windows python install manager' measured from
+  github_actions
+params:
+  duration: {dist: lognormal, mean: 28.50469668081473, std: 5.008093502328921}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.15499047691299167, p=0.3680409173462136)'}

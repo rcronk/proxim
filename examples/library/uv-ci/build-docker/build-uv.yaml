@@ -1,0 +1,15 @@
+name: uv-ci/build-docker/build-uv
+type: Step
+description: Step 'build-docker / build uv' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [24.0, 504.0, 490.0, 475.0, 27.0, 509.0, 484.0, 541.0, 486.0, 470.0,
+      482.0, 503.0, 484.0, 520.0, 511.0, 535.0, 529.0, 543.0, 494.0, 512.0, 465.0,
+      507.0, 511.0, 553.0, 494.0, 496.0, 503.0, 522.0, 518.0, 474.0, 491.0, 495.0,
+      481.0]
+  failure: 0.0606
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.7730423325886464, p=2.942771961483777e-21);
+    poor parametric fit; empirical distribution used; failed 6.1% of recorded runs'}

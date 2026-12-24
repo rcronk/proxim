@@ -1,0 +1,8 @@
+name: uv-ci/test-system/python-on-debian-12
+type: Step
+description: Step 'test-system / python on debian:12' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 47.60290160514911, std: 5.7932874205459335}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.23088240312833885, p=0.04980859677542138)'}

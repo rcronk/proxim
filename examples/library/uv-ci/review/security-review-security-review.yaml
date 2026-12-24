@@ -1,0 +1,8 @@
+name: uv-ci/review/security-review-security-review
+type: Step
+description: Step 'review / security / review / security review' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 243.334509047332, std: 88.13803379678019}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 119 samples (ks=0.08691458343763753, p=0.311571951307849)'}

@@ -1,0 +1,9 @@
+name: uv-ci/test-release-artifacts/test-aarch64-unknown-linux-gnu-wheels
+type: Step
+description: Step 'test-release-artifacts / test aarch64-unknown-linux-gnu wheels'
+  measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 56.00870960708906, std: 6.208708074885601}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.17284677771420331, p=0.2475827454887224)'}

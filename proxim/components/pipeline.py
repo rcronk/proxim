@@ -44,6 +44,10 @@ class Pipeline(Component):
                                    "failure: <probability>, when: {attr: value or [values]}}]; a failed step fails the job "
                                    "and skips the rest; a step whose `when` does not match the job's attributes "
                                    "is skipped for that job and counts as done at once"),
+        "on_failure": Param(kind="string", default="stop", choices=["stop", "continue"],
+                            description="when a step fails: `stop` starts no more steps of that job (those running "
+                                        "finish), or `continue` skips only the steps that depended on it and runs "
+                                        "the rest, as a CI run does; either way the job leaves by `failed`"),
         "max_jobs": Param("count", default=1000, description="kept job records for reporting"),
     }
 
@@ -132,6 +136,7 @@ class Pipeline(Component):
         self.step_wait = {s["name"]: SampleMonitor() for s in self.steps}
         self.step_turnaround = {s["name"]: SampleMonitor() for s in self.steps}
         self.step_skipped: Counter = Counter()
+        self.not_run: Counter = Counter()           # steps not run because one they needed failed (on_failure: continue)
         self.path_counts: Counter = Counter()
         self.on_path: Counter = Counter()
         self.records: list[dict] = []
@@ -144,6 +149,7 @@ class Pipeline(Component):
             m.reset()
         self.path_counts = Counter()
         self.step_skipped = Counter()
+        self.not_run = Counter()
         self.on_path = Counter()
         self.records = []
 
@@ -208,24 +214,39 @@ class Pipeline(Component):
             self.step_wait[name].add(max(0.0, turnaround - service))
             step.exit(now)
             self.ctx.item_absorbed(step)
-            if st.failed:
+            go_on = self.param("on_failure") == "continue"
+            if st.failed and not go_on:
                 # a sibling step already failed this job: the stragglers are drained, and the last one home lets it go
                 if not self._in_flight(st):
                     yield from self._finish(st)
                 continue
             p_fail = self._failure[name]
             if p_fail > 0 and self.rng.random() < p_fail:
-                st.failed = name
+                st.failed = st.failed or name
                 self.log("step_failed", step, step=name, level="info")
-                if not self._in_flight(st):
+                if go_on:
+                    self._skip_dependents(st, name)         # what needed it will not run; the rest of the job goes on
+                    if len(st.finished) == len(self.steps):
+                        yield from self._finish(st)
+                elif not self._in_flight(st):
                     yield from self._finish(st)
                 continue
             for dep in self._dependents[name]:
                 st.remaining[dep] -= 1
-                if st.remaining[dep] == 0:
+                if st.remaining[dep] == 0 and dep not in st.finished:
                     yield from self._dispatch(st, dep)
             if len(st.finished) == len(self.steps):
                 yield from self._finish(st)
+
+    def _skip_dependents(self, st: _JobState, name: str) -> None:
+        now = self.now
+        for dep in self._dependents[name]:
+            if dep not in st.finished and dep not in st.dispatched:
+                st.dispatched[dep] = st.started[dep] = st.finished[dep] = now
+                st.service[dep] = 0.0
+                st.skipped.add(dep)
+                self.not_run[dep] += 1
+                self._skip_dependents(st, dep)
 
     def _in_flight(self, st: _JobState) -> bool:
         return any(n in st.dispatched and n not in st.finished for n in st.remaining)
@@ -302,6 +323,8 @@ class Pipeline(Component):
                            "turnaround": self.step_turnaround[name].summary(), "deps": list(s["deps"])}
             if s["when"]:
                 steps[name]["skipped"] = self.step_skipped[name]
+            if self.not_run[name]:
+                steps[name]["not_run"] = self.not_run[name]
         most_common = list(self.path_counts.most_common(1)[0][0]) if self.path_counts else []
         cp_steps = {}
         for s in self.steps:

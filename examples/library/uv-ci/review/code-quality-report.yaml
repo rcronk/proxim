@@ -1,0 +1,10 @@
+name: uv-ci/review/code-quality-report
+type: Step
+description: Step 'review / code quality / report' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 11.7019326179712, std: 3.6723261283519073}
+  failure: 0.0606
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 99 samples (ks=0.1429189819126101, p=0.031545337158868265);
+    failed 6.1% of recorded runs'}

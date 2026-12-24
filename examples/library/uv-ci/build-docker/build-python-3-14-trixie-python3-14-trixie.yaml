@@ -1,0 +1,11 @@
+name: uv-ci/build-docker/build-python-3-14-trixie-python3-14-trixie
+type: Step
+description: Step 'build-docker / build python:3.14-trixie,python3.14-trixie' measured
+  from github_actions
+params:
+  duration: {dist: uniform, low: 14.0, high: 78.0}
+  failure: 0.0323
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 31 samples (ks=0.11844758064516125, p=0.7332200777362086);
+    failed 3.2% of recorded runs'}

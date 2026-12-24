@@ -1,0 +1,15 @@
+name: uv-ci/build-release-artifacts/uv-build-on-armv7-unknown-linux-musleabihf
+type: Step
+description: Step 'build-release-artifacts / uv-build on armv7-unknown-linux-musleabihf'
+  measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [116.0, 137.0, 126.0, 122.0, 117.0, 156.0, 120.0, 143.0, 143.0, 142.0,
+      115.0, 145.0, 116.0, 123.0, 115.0, 118.0, 119.0, 117.0, 116.0, 119.0, 117.0,
+      118.0, 120.0, 118.0, 122.0, 137.0, 169.0, 121.0, 142.0, 122.0, 118.0, 119.0,
+      117.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.28150815617635266, p=0.008327200955273062);
+    poor parametric fit; empirical distribution used'}

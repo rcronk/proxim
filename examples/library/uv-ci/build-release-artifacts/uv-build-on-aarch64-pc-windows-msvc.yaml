@@ -1,0 +1,14 @@
+name: uv-ci/build-release-artifacts/uv-build-on-aarch64-pc-windows-msvc
+type: Step
+description: Step 'build-release-artifacts / uv-build on aarch64-pc-windows-msvc'
+  measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [98.0, 85.0, 84.0, 86.0, 86.0, 72.0, 74.0, 83.0, 85.0, 93.0, 73.0, 74.0,
+      73.0, 71.0, 73.0, 75.0, 74.0, 74.0, 72.0, 72.0, 106.0, 76.0, 87.0, 98.0, 71.0,
+      72.0, 73.0, 84.0, 71.0, 72.0, 73.0, 79.0, 82.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.43290043290043295, p=3.872974736886835e-06);
+    poor parametric fit; empirical distribution used'}

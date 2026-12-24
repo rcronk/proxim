@@ -1,0 +1,8 @@
+name: uv-ci/test-windows-trampolines/check-on-aarch64
+type: Step
+description: Step 'test-windows-trampolines / check on aarch64' measured from github_actions
+params:
+  duration: {dist: weibull, shape: 12.26792223384276, scale: 160.34568389278667}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 75 samples (ks=0.1659557869443412, p=0.028361847059576062)'}

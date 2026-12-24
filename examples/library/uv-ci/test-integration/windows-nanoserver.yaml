@@ -1,0 +1,14 @@
+name: uv-ci/test-integration/windows-nanoserver
+type: Step
+description: Step 'test-integration / windows nanoserver' measured from github_actions
+params:
+  duration:
+    dist: empirical
+    samples: [53.0, 47.0, 55.0, 42.0, 54.0, 53.0, 58.0, 45.0, 56.0, 89.0, 45.0, 49.0,
+      47.0, 56.0, 58.0, 36.0, 56.0, 51.0, 55.0, 48.0, 52.0, 46.0, 52.0, 52.0, 54.0,
+      52.0, 53.0, 45.0, 56.0, 48.0, 50.0, 53.0, 40.0]
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.17491536956834053, p=0.23574808254029544);
+    lognormal fit misses the samples (mean +0%, p50 -2%, p95 +13%); empirical distribution
+    used'}

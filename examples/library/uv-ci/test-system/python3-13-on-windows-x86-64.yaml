@@ -1,0 +1,8 @@
+name: uv-ci/test-system/python3-13-on-windows-x86-64
+type: Step
+description: Step 'test-system / python3.13 on windows x86-64' measured from github_actions
+params:
+  duration: {dist: lognormal, mean: 34.118504779561114, std: 5.414399183225382}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit lognormal to 33 samples (ks=0.12846332783842412, p=0.6021608275239825)'}

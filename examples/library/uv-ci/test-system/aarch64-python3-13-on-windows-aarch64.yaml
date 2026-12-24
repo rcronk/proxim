@@ -1,0 +1,9 @@
+name: uv-ci/test-system/aarch64-python3-13-on-windows-aarch64
+type: Step
+description: Step 'test-system / aarch64 python3.13 on windows aarch64' measured from
+  github_actions
+params:
+  duration: {dist: weibull, shape: 9.632787443501755, scale: 42.11575839616188}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 33 samples (ks=0.1065886154400314, p=0.8096222792814552)'}

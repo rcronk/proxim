@@ -1,0 +1,9 @@
+name: uv-ci/test-integration/deadsnakes-python3-9-on-ubuntu
+type: Step
+description: Step 'test-integration / deadsnakes python3.9 on ubuntu' measured from
+  github_actions
+params:
+  duration: {dist: uniform, low: 25.0, high: 51.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.1317016317016317, p=0.5710241569696191)'}

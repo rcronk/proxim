@@ -1,0 +1,9 @@
+name: uv-ci/build-release-artifacts/uv-build-on-armv7-unknown-linux-gnueabihf
+type: Step
+description: Step 'build-release-artifacts / uv-build on armv7-unknown-linux-gnueabihf'
+  measured from github_actions
+params:
+  duration: {dist: uniform, low: 107.0, high: 155.0}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit uniform to 33 samples (ks=0.26136363636363635, p=0.01773420275103421)'}

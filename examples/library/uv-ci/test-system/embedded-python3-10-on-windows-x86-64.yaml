@@ -1,0 +1,9 @@
+name: uv-ci/test-system/embedded-python3-10-on-windows-x86-64
+type: Step
+description: Step 'test-system / embedded python3.10 on windows x86-64' measured from
+  github_actions
+params:
+  duration: {dist: weibull, shape: 7.715923107997235, scale: 33.99656164772563}
+tags: [github_actions, measured, step]
+provenance: {source: measurement, measurement_id: 98b546b81471, date: '2026-12-24',
+  notes: 'fit weibull to 33 samples (ks=0.1544256399149544, p=0.3723888077042734)'}
