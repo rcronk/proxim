@@ -2,8 +2,9 @@
 
     python examples/cpython_ci_fetch.py python/cpython build.yml 3 raw.json     # 3 pages of 100 runs
 
-Writes {"runs": [...], "jobs": [...]} with the timing fields only. `proxim import github_actions` reads the
-jobs (drop the skipped and cancelled ones first: they have no real duration). About one request a run.
+Writes {"runs": [...], "jobs": [...]} with the timing fields only. `proxim import github_actions` reads it as
+it is: it leaves out the skipped and cancelled jobs, which have no real duration, and keeps the runs for
+`proxim measurements run.json --replay run`. About one request a run.
 """
 import json, subprocess, sys, time
 repo, wf, pages, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]

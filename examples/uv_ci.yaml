@@ -3,7 +3,7 @@
 # the model is of the 167 that ran to an end (one had no job that ran), and their 14,409 jobs that ran.
 #
 #   python examples/cpython_ci_fetch.py astral-sh/uv ci.yml 3 raw.json        # GET requests only, through `gh api`
-#   proxim import github_actions jobs.json --out run.json                     # jobs.json: the jobs that ran
+#   proxim import github_actions raw.json --out run.json                      # skipped and cancelled jobs are left out
 #   PROXIM_LIBRARY=examples/library proxim propose run.json --prefix uv-ci --save --jobs-as-steps
 #
 # The first job, `plan`, decides what the rest of the run is. Four kinds of run came out of the history, told

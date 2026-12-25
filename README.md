@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 506 tests).
+and each is traced to a test (`uv run pytest`, 508 tests).
 
 ## Install
 
@@ -904,7 +904,7 @@ ran on 23 and 24 December 2026: 300 runs, 12,056 jobs.
 
 ```bash
 python examples/cpython_ci_fetch.py python/cpython build.yml 3 raw.json   # GET requests only
-proxim import github_actions jobs.json --out run.json                     # jobs.json: raw.json's jobs that ran
+proxim import github_actions raw.json --out run.json                      # skipped and cancelled jobs are left out
 PROXIM_LIBRARY=examples/library proxim propose run.json --prefix cpython-ci --save --jobs-as-steps
 proxim run examples/cpython_ci.yaml --duration "8 d" --warmup "1 d"
 ```
@@ -990,8 +990,38 @@ What it says:
   measured). Had no run been cancelled, the same pushes would have used 43,000. The cancelled
   runs do not explain Monday's queue for macOS runners: with them the modelled waiting rises
   from 13.4 to 14.3 hours, against 43.6 measured. (The replay holds the project's run times and
-  branch names, so it is not in the repository; `examples/cpython_ci_fetch.py` fetches such a
-  history.)
+  branch names, so it is not in the repository; see "Replaying the pushes themselves" below.)
+
+### Replaying the pushes themselves
+
+A fitted arrival process loses what makes runs cancel each other: pushes to one pull request come
+in quick succession. The import keeps every workflow run, and `--replay run` prints them as a
+Source's list:
+
+```bash
+proxim import github_actions raw.json --out run.json
+proxim measurements run.json --replay run        # one line a run: at, jobs, branch, event, conclusion, pr
+```
+
+```yaml
+  - name: runs
+    type: Source
+    params:
+      kind: run
+      replay:
+        - {at: 0, jobs: 56, branch: fix-lock, event: pull_request, conclusion: cancelled, pr: fix-lock}
+        - {at: 212, jobs: 122, branch: main, event: push, conclusion: success}
+  - name: ci
+    type: Pipeline
+    params: {supersede_by: pr, steps: [...]}
+```
+
+`pr` is the branch of a pull request's run and is absent from a push, so `supersede_by: pr`
+cancels pull-request runs only, the usual `cancel-in-progress` arrangement; `supersede_by: branch`
+cancels pushes to a branch as well. `jobs` is how many of the run's jobs ran (0 for a run cancelled
+before any did): where a model tells kinds of run apart by an attribute, as the two above do with
+`change`, add it to each line from that count. Run the model with no `--duration`: it ends when
+the last run does.
 
 Four more things in proxim came out of this one: Pipeline steps that run only for some jobs
 (`when`), a job that goes on after a failed step (`on_failure: continue`: without it the model's

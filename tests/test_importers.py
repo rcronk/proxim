@@ -994,3 +994,58 @@ def test_imp1_a_job_carried_over_a_rerun_has_no_wait():
     assert run.durations("build") == pytest.approx([221.0, 240.0])
     assert run.waits("build") == pytest.approx([10.0])
     assert run.metadata["waits_unknown"] == 1
+
+
+def _history():
+    def t(s): return f"2026-12-24T10:{s // 60:02d}:{s % 60:02d}Z"
+    runs = [{"id": 1, "created_at": t(0), "head_branch": "fix", "event": "pull_request", "conclusion": "cancelled"},
+            {"id": 2, "created_at": t(10), "head_branch": "fix", "event": "pull_request", "conclusion": "success"},
+            {"id": 3, "created_at": t(20), "head_branch": "main", "event": "push", "conclusion": "success"},
+            {"id": 4, "created_at": t(30), "head_branch": "main", "event": "push", "conclusion": "success"}]
+    jobs = []
+    for r in runs:
+        s = int(r["created_at"][14:16]) * 60 + int(r["created_at"][17:19])
+        gone = r["conclusion"] == "cancelled"
+        jobs.append({"id": r["id"] * 10, "run_id": r["id"], "name": "build", "status": "completed",
+                     "conclusion": "cancelled" if gone else "success", "created_at": t(s), "started_at": t(s),
+                     "completed_at": t(s + (10 if gone else 25))})
+        jobs.append({"id": r["id"] * 10 + 1, "run_id": r["id"], "name": "deploy", "status": "completed",
+                     "conclusion": "skipped", "created_at": t(s), "started_at": t(s + 25), "completed_at": t(s + 25)})
+    return {"runs": runs, "jobs": jobs}
+
+
+def test_imp1_skipped_and_cancelled_jobs_are_not_durations_and_the_runs_are_kept():
+    run = import_github_actions(_history())
+    comps = {r["component"] for r in run.records}
+    assert "deploy" not in comps                                        # skipped in every run: it never ran
+    assert [r["duration"] for r in run.records if r["component"] == "build"] == [25, 25, 25]   # not the 10 s cut short
+    assert run.metadata["jobs_skipped_by_the_workflow"] == 4 and run.metadata["jobs_cancelled"] == 1
+    assert run.metadata["runs"] == 4
+
+
+def test_imp1_the_pushes_of_a_history_replay_with_the_newer_one_cancelling_the_older(tmp_path, capsys):
+    from proxim.importers import replay_items
+    from proxim.cli import main
+    from proxim.model import Model
+    run = import_github_actions(_history())
+    items = replay_items(run, by="run")
+    assert [i["at"] for i in items] == [0, 10, 20, 30] and [i["jobs"] for i in items] == [0, 1, 1, 1]
+    assert [i.get("pr") for i in items] == ["fix", "fix", None, None] and items[2]["branch"] == "main"
+    m = Model.from_dict({"components": [
+        {"name": "pushes", "type": "Source", "params": {"kind": "run", "replay": items}},
+        {"name": "ci", "type": "Pipeline", "params": {"steps": [{"name": "build", "duration": 25}], "supersede_by": "pr"}},
+        {"name": "runners", "type": "Server", "params": {"capacity": 4}}, {"name": "green", "type": "Sink"}],
+        "connections": [{"from": "pushes", "to": "ci.in"}, {"from": "ci.steps", "to": "runners"},
+                        {"from": "runners", "to": "ci.done"}, {"from": "ci.out", "to": "green"}]})
+    assert not [p for p in m.validate() if p.severity in ("error", "warning")]
+    r = m.run()
+    # the first pull-request run is cancelled 10 s in by the second, as it was; the pushes to main are not
+    assert r.components["ci"]["jobs_superseded"] == 1 and r.components["ci"]["jobs_completed"] == 3
+    assert r.components["runners"]["withdrawn_work"] == 10
+    p = tmp_path / "run.json"
+    run.save(p)
+    assert main(["measurements", str(p), "--replay", "run"]) == 0
+    out = capsys.readouterr()
+    assert "pr: fix" in out.out and "supersede_by: pr" in out.err
+    with pytest.raises(ValueError, match="github_actions import"):
+        replay_items(import_csv(FIX / "timings.csv") if (FIX / "timings.csv").exists() else MeasurementRun(source="csv"), by="run")

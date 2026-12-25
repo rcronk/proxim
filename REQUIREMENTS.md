@@ -1164,6 +1164,17 @@ time spent on replaced jobs, `chance` alone and with `when`, `skip`, `failure` a
 Not changed: a Server on a shared resource reports as utilization the share of time it was not
 idle (the slots are the resource's); diagrams do not show `supersede_by` or `chance`.
 
+### A CI history's pushes as a replay (2026-12-25)
+
+IMP-1: `import github_actions` reads the fetch script's whole output. Jobs that were skipped or
+cancelled are left out of the durations (a skipped job has none; a cancelled one's says when the
+run was cancelled) and counted in the metadata. The workflow runs are kept, and `proxim
+measurements run.json --replay run` prints them as a Source's `replay` list: `at`, `jobs` (how
+many ran), `branch`, `event`, `conclusion`, and `pr` for a pull request's run, so that
+`supersede_by: pr` cancels pull-request runs alone. This is the path by which the uv
+cancellation figures above can be repeated on any repository. Tests: `tests/test_importers.py`
+(`test_imp1_skipped_and_cancelled…`, `test_imp1_the_pushes_of_a_history…`).
+
 ### Changes from the cold-drive agent round on costs (2026-12-24)
 
 A fresh agent: a kiosk optimized for net income, three deterministic models priced on paper first

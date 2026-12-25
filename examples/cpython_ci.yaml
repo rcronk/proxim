@@ -2,7 +2,7 @@
 # 300 workflow runs and their 12,056 completed jobs, read from GitHub's public API.
 #
 #   python examples/cpython_ci_fetch.py python/cpython build.yml 3 raw.json   # GET requests only, through `gh api`
-#   proxim import github_actions jobs.json --out run.json
+#   proxim import github_actions raw.json --out run.json
 #   PROXIM_LIBRARY=examples/library proxim propose run.json --prefix cpython-ci --save --jobs-as-steps
 #
 # A run starts with change detection, fans out to the build-and-test jobs, and ends with "All required checks

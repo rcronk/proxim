@@ -544,7 +544,7 @@ def cmd_import(a) -> int:
     out = {"id": run.id, "source": run.source, "components": run.components(), "records": len(run.records),
            "summary": run.summary(compact=True)}
     if run.metadata:
-        out["metadata"] = run.metadata
+        out["metadata"] = run.brief_metadata()
     many = len(out["components"]) - IMPORT_SHOWN
     if a.format != "json" and many > 0:
         # a csv with a component per row (a test, a job): the first few say what was read, the file has them all
@@ -867,6 +867,11 @@ def cmd_measurements(a) -> int:
             print("replay:")
             for it in items:
                 print("  - " + yaml.safe_dump(_short_floats(it), default_flow_style=True, sort_keys=False, width=10_000).strip())
+        if a.replay == "run":
+            print(f"({len(items)} workflow runs: put the list in the params of the Source that feeds the Pipeline. "
+                  f"`supersede_by: pr` then cancels a pull request's run when a newer one of the same branch "
+                  f"starts; `jobs` is how many jobs of the run ran)", file=sys.stderr)
+            return 0
         how = "each with the mean duration of its component's records" if a.replay == "component" else "one per record"
         print(f"({len(items)} items, {how}: put the list in a Source's params; a Server with no "
               f"service_time then takes each item's work)", file=sys.stderr)
@@ -874,7 +879,7 @@ def cmd_measurements(a) -> int:
     summary = run.summary()
     if a.format == "json":
         _emit({"id": run.id, "source": run.source, "collected_at": run.collected_at, "records": len(run.records),
-               "components": summary, "metadata": run.metadata}, "json")
+               "components": summary, "metadata": run.brief_metadata()}, "json")
         return 0
     print(f"# Measurement run {run.id} ({run.source}, {len(run.records)} records)\n")
     rows = []
@@ -889,7 +894,8 @@ def cmd_measurements(a) -> int:
         for comp, e in facts.items():
             print(f"- {comp}: " + ", ".join(f"{k} {_fact(v, k)}" for k, v in e.items()))
     if run.metadata:
-        print("\nRun metadata: " + ", ".join(f"{k} {_fact(v, k)}" for k, v in run.metadata.items() if v not in (None, {}, [])))
+        print("\nRun metadata: " + ", ".join(f"{k} {_fact(v, k)}" for k, v in run.metadata.items()
+                                               if v not in (None, {}, []) and k != "workflow_runs"))
     if getattr(a, "fio", None):
         from .importers import time_outside_device
         rows = time_outside_device(run, _load_run(a.fio))
@@ -1181,9 +1187,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run")
     p.add_argument("--fio", default=None, metavar="FIO_RUN.json",
                    help="with a blktrace run: the fio import of the same job, to show the time fio saw outside the device")
-    p.add_argument("--replay", nargs="?", const="record", choices=["record", "component"], default=None,
+    p.add_argument("--replay", nargs="?", const="record", choices=["record", "component", "run"], default=None,
                    help="print the measured items as a Source's `replay` list instead: one per record (default; with "
-                        "its start time when every record has one) or one per component with its mean duration")
+                        "its start time when every record has one), one per component with its mean duration, or, for a "
+                        "github_actions import, one per workflow run (its start, branch and event: the pushes "
+                        "themselves, for a Pipeline with supersede_by)")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.set_defaults(fn=cmd_measurements)
 

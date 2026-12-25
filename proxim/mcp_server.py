@@ -742,7 +742,7 @@ class Session:
             run.use_content_id()
         self.measurements[run.id] = run
         return {"measurement_id": run.id, "source": run.source, "components": run.components(), "records": len(run.records),
-                "summary": run.summary(), "metadata": run.metadata}
+                "summary": run.summary(), "metadata": run.brief_metadata()}
 
     @_guard
     def propose_specs(self, measurement_id: str, prefix: str, author: str | None = None, tz_offset_hours: float = 0.0,
@@ -817,7 +817,7 @@ class Session:
         direction, which a model needs as a Delay beside the device."""
         run = self._measurement(measurement_id)
         out = {"measurement_id": run.id, "source": run.source, "collected_at": run.collected_at, "records": len(run.records),
-               "components": run.summary(), "metadata": run.metadata}
+               "components": run.summary(), "metadata": run.brief_metadata()}
         if fio_measurement_id is not None:
             from .importers import time_outside_device
             out["time_outside_device"] = time_outside_device(run, self._measurement(fio_measurement_id))

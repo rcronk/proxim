@@ -37,15 +37,18 @@ def import_github_actions(src: Any) -> MeasurementRun:
     Each completed job yields a record (duration = completed - started, wait = started - created)
     and one record per timed step named "<job>/<step>" (step names normalized across action
     versions). Gaps between distinct runs' created_at become "triggers" records of kind
-    "arrival": the measured arrival process.
+    "arrival": the measured arrival process. A job that was skipped or cancelled has no duration of its own
+    and is left out. The runs themselves (when each started, how many of its jobs ran and, given the API's
+    {"runs": [...]} beside the jobs, its branch, event and conclusion) are kept for `replay_items(by="run")`.
     """
     data = load_json_source(src, "github_actions")
     jobs = data.get("jobs", []) if isinstance(data, dict) else data
     if not isinstance(jobs, list):
         raise ImportError_("github_actions: expected a list of jobs or {'jobs': [...]}")
     run = MeasurementRun(source="github_actions")
-    kept = skipped = carried = 0
+    kept = skipped = carried = not_run = cancelled = 0
     run_created: dict[Any, float] = {}
+    ran: dict[Any, int] = {}
     for job in jobs:
         if isinstance(job, dict) and job.get("created_at"):
             # Every triggered run is an arrival, whether or not its jobs completed.
@@ -56,6 +59,15 @@ def import_github_actions(src: Any) -> MeasurementRun:
         if not isinstance(job, dict) or job.get("status") != "completed" or not job.get("completed_at") or not job.get("started_at"):
             skipped += 1
             continue
+        if job.get("conclusion") in ("skipped", "cancelled"):
+            # skipped: it never ran (start and end are the same instant). Cancelled: it ran until it was stopped,
+            # which says when the run was cancelled, not how long the job takes
+            if job["conclusion"] == "skipped":
+                not_run += 1
+            else:
+                cancelled += 1
+            continue
+        ran[job.get("run_id", job.get("id"))] = ran.get(job.get("run_id", job.get("id")), 0) + 1
         name = str(job.get("name", "job"))
         created = parse_time(job.get("created_at"))
         started = parse_time(job["started_at"])
@@ -82,6 +94,24 @@ def import_github_actions(src: Any) -> MeasurementRun:
     for a, b in zip(times, times[1:]):
         run.add("triggers", duration=b - a, start=a, end=b, kind="arrival")
     run.metadata.update({"jobs": kept, "skipped": skipped, "runs": len(times)})
+    if not_run:
+        run.metadata["jobs_skipped_by_the_workflow"] = not_run
+    if cancelled:
+        run.metadata["jobs_cancelled"] = cancelled
+    listed = {r.get("id"): r for r in (data.get("runs") or []) if isinstance(r, dict)} if isinstance(data, dict) else {}
+    for rid, r in listed.items():
+        c = parse_time(r["created_at"]) if r.get("created_at") else None
+        if c is not None:
+            run_created[rid] = min(c, run_created.get(rid, c))     # a run none of whose jobs is listed is still a push
+    rows = []
+    for rid, at in sorted(run_created.items(), key=lambda kv: kv[1]):
+        row: dict[str, Any] = {"at": at, "jobs": ran.get(rid, 0)}
+        info = listed.get(rid) or {}
+        for key, field in (("branch", "head_branch"), ("event", "event"), ("conclusion", "conclusion")):
+            if info.get(field) is not None:
+                row[key] = str(info[field])
+        rows.append(row)
+    run.metadata["workflow_runs"] = rows
     if carried:
         run.metadata["waits_unknown"] = carried     # jobs carried over a re-run (see above)
     if kept == 0:

@@ -475,9 +475,27 @@ def replay_items(run: MeasurementRun, by: str = "record", components: list[str] 
     measured, not draws from a distribution fitted to it. `by="record"` gives one item per record, in the run's
     order, with `work` its duration and `name` its component, and `at` its start (from the first start) when
     every record has one. `by="component"` gives one item per component with the mean of its durations: a batch
-    measured several times over (a test suite's files over three runs) as it is on average."""
+    measured several times over (a test suite's files over three runs) as it is on average. `by="run"`, for a
+    GitHub Actions import, gives one item per workflow run: `at` its start, `jobs` how many of its jobs ran, and
+    `branch`, `event`, `conclusion` when the import had the runs; `pr` is the branch of a pull request's run."""
+    if by == "run":
+        rows = run.metadata.get("workflow_runs") or []
+        if not rows:
+            raise ValueError("this measurement has no workflow runs to replay: `--replay run` is for a "
+                             "github_actions import")
+        t0 = rows[0]["at"]
+        out = []
+        for r in rows:
+            item = {"at": float(r["at"] - t0), "jobs": r.get("jobs", 0)}
+            for k in ("branch", "event", "conclusion"):
+                if r.get(k) is not None:
+                    item[k] = r[k]
+            if r.get("event") == "pull_request" and r.get("branch") is not None:
+                item["pr"] = r["branch"]            # only pull requests carry it: `supersede_by: pr` cancels those alone
+            out.append(item)
+        return out
     if by not in ("record", "component"):
-        raise ValueError(f"by must be 'record' or 'component', not {by!r}")
+        raise ValueError(f"by must be 'record', 'component' or 'run', not {by!r}")
     recs = [r for r in run.records if r.get("duration") is not None and (not components or r["component"] in components)]
     if not recs:
         raise ValueError("no record with a duration to replay" + (f" among {', '.join(components)}" if components else ""))

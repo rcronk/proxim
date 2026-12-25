@@ -53,6 +53,10 @@ class MeasurementRun:
     records: list[dict[str, Any]] = field(default_factory=list)
     extras: dict[str, dict[str, Any]] = field(default_factory=dict)
 
+    def brief_metadata(self) -> dict[str, Any]:
+        """The metadata to show: without the lists kept for other uses (a CI import's workflow runs)."""
+        return {k: v for k, v in self.metadata.items() if k != "workflow_runs"}
+
     def add(self, component: str, duration: float | None = None, start: float | None = None,
             end: float | None = None, wait: float | None = None, size: float | None = None,
             kind: str | None = None, attrs: dict | None = None) -> None:
