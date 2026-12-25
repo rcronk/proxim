@@ -276,6 +276,7 @@ class Sink(Component):
 
     def setup(self):
         self.completed = 0
+        self.unserved = 0
         self.by_kind: dict[str, int] = {}
         self.latency = SampleMonitor()
         self.latency_by_kind: dict[str, SampleMonitor] = {}
@@ -295,9 +296,12 @@ class Sink(Component):
     def _complete(self, item: Item, keep: bool, cap: int, count: bool = True) -> None:
         item.exit(self.now)
         item.completed_at = self.now
-        self.completed += 1
-        self.by_kind[item.kind] = self.by_kind.get(item.kind, 0) + 1
-        self.latency.add(self.now - item.created)
+        if item.meta.get("unserved"):
+            self.unserved += 1                  # it arrived here without having been served: received, not completed
+        else:
+            self.completed += 1
+            self.by_kind[item.kind] = self.by_kind.get(item.kind, 0) + 1
+        self.latency.add(self.now - item.created)       # this Sink's own: how long what arrived here had been about
         self.latency_by_kind.setdefault(item.kind, SampleMonitor()).add(self.now - item.created)
         self.log("complete", item)
         waited = self._account_stages(item)
@@ -351,6 +355,8 @@ class Sink(Component):
              "latency_by_kind": {k: m.summary() for k, m in self.latency_by_kind.items()},
              "stage_totals": {k: {"n": v["n"], "latency_sum": v["latency_sum"], "order": list(v["order"]),
                                   "stages": {n: dict(st) for n, st in v["stages"].items()}} for k, v in self.stage_totals.items()}}
+        if self.unserved:
+            d["unserved"] = self.unserved
         if self.param("keep_items"):
             d["items"] = list(self.items)
         return d
@@ -447,10 +453,6 @@ class Server(Component):
             out.append("off_shift does nothing without shifts")
         if v.get("shifts") is None and self.param("at_closing") != "keep":
             out.append("at_closing does nothing without shifts")
-        if v.get("resource") and v.get("patience") is not None:
-            out.append("patience applies to a Server's own queue; items waiting for a shared resource do not give up")
-        if v.get("resource") and v.get("balk_at") is not None:
-            out.append("balk_at applies to a Server's own queue; items waiting for a shared resource do not turn away")
         if v.get("uptime") is None:
             for key, default in (("on_breakdown", "resume"), ("uptime_counts", "clock"), ("breakdowns", "each")):
                 if raw.get(key) not in (None, default):
@@ -588,6 +590,9 @@ class Server(Component):
         waited = self.in_ports["in"].queue.remove(item)
         if waited is None:
             return                              # already being served, or already gone
+        self._leave(item, waited, balked)
+
+    def _leave(self, item, waited: float, balked: bool = False) -> None:
         self.left += 1
         item.meta["unserved"] = self.full_name      # until a Server serves it: a Sink does not count it as completed
         if balked:
@@ -762,6 +767,11 @@ class Server(Component):
 
     def _serve_shared(self, item):
         if self._res.in_use.current >= self._res.capacity:      # a free unit is taken at once: that is not a wait
+            balk = self.values.get("balk_at")
+            if balk is not None and self.waiting.current >= int(self.param("balk_at")):
+                self.in_count -= 1              # it turned away at the door: counted among the arrived, not the taken in
+                self._leave(item, 0.0, balked=True)
+                return
             item.meta["_waits"] = True
             self.waiting.increment(self.now)
         yield from self._do_service(item)
@@ -780,6 +790,9 @@ class Server(Component):
         if self._shared:
             asked = self.now
             got = []
+            tired = None
+            if item.meta.get("_waits") and self.values.get("patience") is not None:
+                tired = self.timeout(max(0.0, float(self.sample("patience", item))))
 
             def _acquired(first):
                 if first:
@@ -789,11 +802,15 @@ class Server(Component):
                     self.busy.increment(self.now)
             served = yield from self.hold(self._res, duration, priority=item.priority, preempt=self.param("preempt"),
                                           mode=mode if mode != "none" else "resume", item=item, on_acquire=_acquired,
-                                          gone=gone)
+                                          gone=gone, give_up=tired)
             if got:
                 self.busy.decrement(self.now)
             else:
-                self._stop_waiting(item)    # called back while it waited for the resource
+                self._stop_waiting(item)    # called back, or out of patience, while it waited for the resource
+                if not (gone is not None and gone.triggered):
+                    self.in_count -= 1
+                    self._leave(item, self.now - asked)
+                    return
         elif unit is not None:
             served = yield from self._gated_service(item, duration, unit, gone)
         elif gone is not None:

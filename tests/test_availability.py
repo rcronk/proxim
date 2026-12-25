@@ -378,13 +378,43 @@ def test_cmp12_balking_matches_the_loss_formulas():
     assert r.components["srv"]["left_share"] == pytest.approx(0.1734, abs=0.012)
 
 
-def test_cmp12_balking_at_a_shared_resource_is_warned_about():
-    m = Model.from_dict({"resources": {"crew": {"capacity": 1}},
-                         "components": [{"name": "src", "type": "Source", "params": {"count": 1, "work": 1}},
-                                        {"name": "srv", "type": "Server", "params": {"balk_at": 1, "resource": "crew"}},
+def _shared(server, replay=None, source=None, **run):
+    src = source or {"replay": replay, "work": 10}
+    m = Model.from_dict({"resources": {"crew": {"capacity": server.pop("crew", 1)}},
+                         "components": [{"name": "src", "type": "Source", "params": src},
+                                        {"name": "srv", "type": "Server", "params": {"resource": "crew", **server}},
                                         {"name": "done", "type": "Sink"}],
                          "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
-    assert any("balk_at applies to a Server's own queue" in p.message for p in m.validate())
+    assert not [p for p in m.validate() if "patience" in p.message or "balk" in p.message]
+    return m.run(**run)
+
+
+def test_cmp12_items_waiting_for_a_shared_resource_give_up_too():
+    # one crew, 10 s jobs arriving at 0, 1 and 2 s, patience 5 s: the first is served, the others leave at 6 and 7 s
+    r = _shared({"patience": 5}, [{"at": 0}, {"at": 1}, {"at": 2}])
+    srv = r.components["srv"]
+    assert srv["left"] == 2 and srv["left_wait"]["mean"] == 5 and srv["out_count"] == 1
+    assert srv["arrived"] == 3 and srv["left_share"] == pytest.approx(2 / 3)
+    assert r.items["item"]["left"] == 2 and r.items["item"]["completed"] == 1
+    assert r.resources["crew"]["in_use"]["current"] == 0 and srv["queue_length"]["current"] == 0
+    # patient enough, they are served in turn: 0-10, 10-20, 20-30
+    ok = _shared({"patience": 50}, [{"at": 0}, {"at": 1}, {"at": 2}])
+    assert ok.components["srv"]["left"] == 0 and ok.last_completion == 30
+
+
+def test_cmp12_items_turn_away_from_a_shared_resource_with_too_many_waiting():
+    # balk_at 1: the first is served, the second waits, the third finds one waiting and turns away
+    r = _shared({"balk_at": 1}, [{"at": 0}, {"at": 1}, {"at": 2}])
+    srv = r.components["srv"]
+    assert srv["left"] == 1 == srv["balked"] and srv["out_count"] == 2 and r.last_completion == 20
+    assert srv["left_wait"]["count"] == 0
+
+
+def test_cmp12_a_shared_resource_with_no_waiting_room_loses_what_erlang_b_says():
+    # 2 crews, 1.5 erlangs, no waiting: 0.3103 turned away
+    r = _shared({"balk_at": 0, "crew": 2, "service_time": {"dist": "exponential", "mean": 90}},
+                source={"interarrival": {"dist": "exponential", "mean": 60}}, duration=60 * 60 * 300, seed=3)
+    assert r.components["srv"]["left_share"] == pytest.approx(0.3103, abs=0.012)
 
 
 # ---- cold-drive round on giving up, balking and conditional steps (2026-12-24) -----------------------------
@@ -452,12 +482,12 @@ def test_round_values_that_mean_nothing_are_refused():
 def test_round_a_setting_that_does_nothing_is_said_in_the_run_report():
     m = Model.from_dict({"resources": {"crew": {"capacity": 1}},
                          "components": [{"name": "src", "type": "Source", "params": {"count": 3, "work": 1}},
-                                        {"name": "srv", "type": "Server", "params": {"balk_at": 1, "resource": "crew"}},
+                                        {"name": "srv", "type": "Server", "params": {"at_closing": "clear", "resource": "crew"}},
                                         {"name": "done", "type": "Sink"}],
                          "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
     r = m.run()
-    assert any(w["kind"] == "setting_ignored" and "balk_at" in w["message"] for w in analysis.warnings(r))
-    assert "balk_at applies to a Server's own queue" in analysis.report(r)
+    assert any(w["kind"] == "setting_ignored" and "at_closing" in w["message"] for w in analysis.warnings(r))
+    assert "at_closing does nothing without shifts" in analysis.report(r)
 
 
 def test_round_validate_takes_overrides(tmp_path, capsys):

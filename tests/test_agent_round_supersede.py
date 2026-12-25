@@ -94,3 +94,47 @@ def test_supersede_by_an_attribute_nothing_sets_is_warned_about():
 
 def test_large_counts_are_printed_in_full():
     assert analysis._f(11226.0) == "11226" and analysis._f(0.01234) == "0.01234"
+
+
+# ---- second round: supersede_by and chance (2026-12-25) ------------------------------------------------------
+
+def _pushes(replay, sink=False, **pipe):
+    d = model([{"name": "a", "duration": 25}], supersede_by="branch", **pipe)
+    d["components"][0]["params"] = {"kind": "run", "replay": replay}
+    if sink:
+        d["components"].append({"name": "cancelled", "type": "Sink"})
+        d["connections"].append({"from": "ci.superseded", "to": "cancelled"})
+    return d
+
+
+def test_the_run_report_has_a_table_of_replaced_jobs():
+    r = Model.from_dict(_pushes([{"at": 10 * i, "branch": "b"} for i in range(5)])).run()
+    text = analysis.report(r)
+    assert "## Jobs replaced by a newer one" in text and "| ci | 4 | 80.0% | 10 s | 10 s | 4 |" in text
+    assert "| pool | 4 | 40 s |" in text
+
+
+def test_a_replayed_attribute_counts_for_supersede_by_and_a_misspelt_one_is_warned_about():
+    d = _pushes([{"at": 0, "branch": "b"}])
+    assert not any("replaced" in p.message for p in Model.from_dict(d).validate())
+    d["components"][1]["params"]["supersede_by"] = "brnch"
+    assert any("no job is ever replaced" in p.message for p in Model.from_dict(d).validate())
+
+
+def test_times_of_replaced_jobs_have_a_unit_and_the_count_is_there_when_nothing_replaces():
+    assert analysis.metric_dimension("components.ci.superseded_after.mean") == "time"
+    assert analysis.metric_dimension("components.pool.withdrawn_work") == "time"
+    assert Model.from_dict(model()).run().components["ci"]["jobs_superseded"] == 0
+
+
+def test_a_sink_does_not_call_replaced_jobs_completed():
+    r = Model.from_dict(_pushes([{"at": 10 * i, "branch": "b"} for i in range(3)], sink=True)).run()
+    gone = r.components["cancelled"]
+    assert gone["in_count"] == 2 and gone["unserved"] == 2 and gone["completed"] == 0
+    assert gone["latency"]["mean"] == 10                           # how far in they were, still told
+    assert "| run @ cancelled |" not in analysis.report(r)          # not a row of completed items
+
+
+def test_the_note_on_skipped_steps_names_chance():
+    steps = [{"name": "a", "duration": 1}, {"name": "b", "duration": 1, "chance": 0.5}]
+    assert "its `chance` fell the other way" in analysis.report(Model.from_dict(model(steps)).run())

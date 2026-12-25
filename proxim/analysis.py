@@ -242,7 +242,7 @@ def _weekly_growth(r: Results) -> list[dict[str, Any]]:
     return issues
 
 
-_TIME_BLOCKS = {"latency", "service", "wait", "left_wait", "duration", "turnaround", "job_latency", "batch_age", "delay", "period",
+_TIME_BLOCKS = {"latency", "service", "wait", "left_wait", "superseded_after", "duration", "turnaround", "job_latency", "batch_age", "delay", "period",
                 "overhead", "waiting", "wall", "cycle"}      # not "busy": that is the number of servers in use
 _STAT_KEYS = {"mean", "std", "min", "max", "p50", "p90", "p95", "p99", "ci_low", "ci_high", "median"}
 
@@ -263,7 +263,7 @@ def metric_dimension(path: str) -> str | None:
     if len(parts) >= 3 and parts[-3] == "latency_by_kind" and last in _STAT_KEYS:
         return "time"
     if last in ("mean_latency", "mean_wait", "mean_in", "mean_duration", "measured_time", "wall_seconds", "end_time",
-                "last_completion", "lost_work"):
+                "last_completion", "lost_work", "withdrawn_work"):
         return "time"
     if last == "throughput":
         return "rate"
@@ -580,6 +580,24 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
         if balk:
             lines += ["Those turned away on arrival found the queue too long and never waited; "
                       "the waits are of the ones that did.", ""]
+    replaced = {n: c for n, c in r.components.items() if c.get("jobs_superseded")}
+    if replaced:
+        called = {n: c for n, c in r.components.items() if c.get("withdrawn")}
+        lines += ["## Jobs replaced by a newer one", ""]
+        rows = []
+        for name, c in replaced.items():
+            total = c["jobs_superseded"] + c.get("jobs_completed", 0) + c.get("jobs_failed", 0)
+            after = c.get("superseded_after") or {}
+            rows.append([name, str(c["jobs_superseded"]), f"{c['jobs_superseded'] / total:.1%}" if total else "-",
+                         _f(after.get("mean"), "time"), _f(after.get("p50"), "time"),
+                         str(sum(s.get("cancelled", 0) for s in c.get("steps", {}).values()))])
+        lines += [_table(["pipeline", "jobs replaced", "share of jobs ended", "replaced after, mean", "median",
+                          "steps called back"], rows), ""]
+        if called:
+            lines += [_table(["server", "steps stopped while being worked on", "time already spent on them"],
+                             [[n, str(c["withdrawn"]), _f(c.get("withdrawn_work"), "time")] for n, c in called.items()]), ""]
+        lines += ["A replaced job is not completed: it counts as left. Its waiting steps were taken out of their "
+                  "queues; the time spent on the ones stopped stays in the servers' busy time and in the cost.", ""]
     part_time = {n: c for n, c in r.components.items() if "utilization_of_clock" in c}
     if part_time:
         lines += ["## Working time", "",
@@ -664,7 +682,8 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                           + (" A step not run never started for that job, because a step before it failed."
                              if lost else ""), ""]
             if cond:
-                lines += ["A skipped step did not run for that job (its `when` did not match); "
+                lines += ["A skipped step did not run for that job (its `when` did not match, its `chance` fell "
+                          "the other way, or it is switched off); "
                           "its durations are of the jobs it ran for.", ""]
     return "\n".join(lines)
 

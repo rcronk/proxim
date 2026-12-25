@@ -439,9 +439,9 @@ class Pipeline(Component):
                 cp_steps[name]["skipped"] = self.step_skipped[name]
             if self.not_run[name]:
                 cp_steps[name]["not_run"] = self.not_run[name]
-        extra = {}
+        extra = {"jobs_superseded": self.jobs_superseded}
         if self.values.get("supersede_by"):
-            extra = {"jobs_superseded": self.jobs_superseded, "superseded_after": self.superseded_after.summary()}
+            extra["superseded_after"] = self.superseded_after.summary()
         return {"jobs_completed": n, "jobs_failed": self.jobs_failed, "jobs_active": len(self.jobs), **extra,
                 "job_latency": self.job_latency.summary(),
                 "steps": steps,

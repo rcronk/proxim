@@ -62,8 +62,12 @@ def _unmet_whens(pipeline, flat) -> list[str]:
             else:
                 vals = None
             seen[k] = None if (vals is None or (k in seen and seen[k] is None)) else (seen.get(k) or set()) | vals
-        if comp.type_name == "Source" and comp.values.get("replay") is not None or comp.type_name == "ExternalCall":
-            return []                           # attributes can come from a replayed list or a real call
+        for row in getattr(comp, "_replay", None) or [] if comp.type_name == "Source" else []:
+            for k, v in (row.get("attrs") or {}).items():
+                if not (k in seen and seen[k] is None):
+                    seen[k] = (seen.get(k) or set()) | {str(v)}
+        if comp.type_name == "ExternalCall":
+            return []                           # attributes can come from a real call
     out = []
     for st in pipeline.steps:
         for attr, allowed in st["when"].items():

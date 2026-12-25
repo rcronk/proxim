@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 499 tests).
+and each is traced to a test (`uv run pytest`, 506 tests).
 
 ## Install
 
@@ -305,7 +305,9 @@ nothing is connected there. The Server reports `left`, `left_share` (of its arri
 each one is `per_left` under `costs`. An item that left is not one of the completed, even when `left` leads
 to a Sink: it earns no `value`, stays out of the item latency, and is counted as `items.<kind>.left`;
 sent on to another Server and served there, it completes like any other. `left_share` is of everything
-that arrived, those still waiting included.
+that arrived, those still waiting included. A Server that draws on a shared resource has `patience`
+and `balk_at` too: patience runs while the item waits for a unit of the resource, and `balk_at`
+counts the items waiting at that Server.
 
 ```yaml
 - name: baristas
@@ -405,7 +407,10 @@ reports them as `withdrawn`, and the time already spent as `withdrawn_work`: it 
 is priced), and the job leaves by `superseded`, or leaves the model counted as left, not
 completed. A job without the attribute is never replaced. This is a CI run cancelled by a newer
 push to the same pull request: `jobs_superseded` and `superseded_after` say how many and how far
-in they were.
+in they were, and the report has a "Jobs replaced by a newer one" table. A step's `runs` counts
+the times it ran to its end; `cancelled` counts the times it was out, waiting or being worked on,
+when its job was replaced. A Sink that receives replaced jobs, or items that gave up, reports them
+as `unserved`, not `completed`.
 
 ### What a run costs
 
@@ -419,7 +424,7 @@ costs:
     machines: {per_hour: 60, per_busy_hour: 12}    # per server
     packing: {per_hour: 28, per_item: 1.5}
   resources:
-    runners: {per_hour: 0.48}                      # per slot of a shared resource
+    runners: {per_hour: 0.48}                      # per slot of a shared resource; per_busy_minute works here too
   items:
     order: {value: 95, holding_per_hour: 0.4}
 ```
@@ -916,7 +921,7 @@ says which kinds it runs for (`when`) and, where it ran in only some of them, ho
 | time to green, 90th percentile | 38.0 min | 37.9 min |
 | runs that go green (of those not cancelled) | 90% | 90% (fitted) |
 | list price of a run | 9.15 USD | 8.96 USD |
-| mean wait for a macOS runner | 51 s | 23 s |
+| mean wait for a macOS runner | 51 s | 23 s (`components.macos.wait.mean` plus the 3 s pickup) |
 
 What the model says (six replications of a week each):
 
@@ -926,8 +931,8 @@ What the model says (six replications of a week each):
 - **Four jobs tie for the critical path**: macOS Intel (longest in 22% of runs), iOS
   free-threading (19%), Windows free-threading x64 (14%) and arm64ec (12%). Making the first 20%
   faster buys 0.6 minutes of 33.0; making all four 20% faster buys 3.4.
-- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,700 USD a day
-  for 190 runs, which a public repository does not pay).
+- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,600 USD a day
+  for 180 runs, which a public repository does not pay).
 - **The margin is thin.** Half again as many pushes takes the 90th percentile from 38 to 41 minutes;
   a macOS pool of 30 takes it to 41; both together, to an hour. The median hardly moves in
   either case alone.

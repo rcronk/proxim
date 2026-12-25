@@ -1020,8 +1020,9 @@ with nothing connected to `left` leaves the model without counting as completed.
 Added the same day: balking (`balk_at`: the arrival counts those already waiting, not one a free
 server is about to take; `balked` is reported apart and kept out of `left_wait`), checked against
 Erlang B (two servers, 1.5 erlangs, no waiting room: 0.3103) and M/M/1/3 (0.1734), both within
-0.012; and `per_left` in `costs.components`, the price of each item a Server lost. Not built:
-patience or balking while waiting for a shared resource.
+0.012; and `per_left` in `costs.components`, the price of each item a Server lost. Patience and
+balking while waiting for a shared resource were added on 2026-12-25 (`balk_at` counts the items
+waiting at that Server; Erlang B again within 0.012 on a shared resource of two).
 
 ### Cold-drive round on giving up, balking and conditional steps (2026-12-24)
 
@@ -1139,6 +1140,29 @@ figure matched. Tests in `tests/test_agent_round_supersede.py`.
 
 Not changed: a counted resource of capacity 1 is reported as `exclusive` (they are the same
 thing); `validate` exits 1 for an invalid model and 2 for one it cannot load.
+
+### Cold-drive round on replaced jobs and `chance` (2026-12-25)
+
+An agent with the README and the CLI only. Every hand figure matched: three deterministic
+cases of `supersede_by` (a pool of ten, a pool of one with steps taken from the queue, two
+Servers on a shared resource), a random one (4 branches, a push a minute, 120 s runs: 0.3935 of
+runs replaced by theory, 0.3931 run; 94.43 s of server time a push, 94.57), the cost of the
+time spent on replaced jobs, `chance` alone and with `when`, `skip`, `failure` and both
+`on_failure` modes, and the CPython example against its README. Tests in
+`tests/test_agent_round_supersede.py` (second half).
+
+| Found | Change |
+|---|---|
+| The run report said nothing of replaced jobs | A "Jobs replaced by a newer one" table: how many, their share, how far in, steps called back, and the time servers had spent on them. |
+| A misspelt `supersede_by` passed `validate` when the Source replays a list | Attributes of a replayed list are read, for `supersede_by` and for `when`. |
+| `superseded_after` and `withdrawn_work` had no unit | Times. |
+| `jobs_superseded` was absent with `supersede_by` off, so a scenario without it had no figure to compare | Always reported, 0 when nothing replaces. |
+| A Sink on `superseded` listed replaced jobs as completed | A Sink counts items that arrive unserved (replaced, gave up) as `unserved`, not `completed`, and they are no row of the Items table; its own latency still covers them. |
+| The note on skipped steps named only `when` | It names `chance` and `skip` too. |
+| `runs` and `cancelled` of a step, `per_busy_minute` on a resource, and which metric the CPython table's macOS wait is, were not in the README | Added. The CPython daily cost is corrected to about 1,600 USD for 180 runs (six seeds, not one). |
+
+Not changed: a Server on a shared resource reports as utilization the share of time it was not
+idle (the slots are the resource's); diagrams do not show `supersede_by` or `chance`.
 
 ### Changes from the cold-drive agent round on costs (2026-12-24)
 

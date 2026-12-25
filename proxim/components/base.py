@@ -816,25 +816,29 @@ class Component:
         return len(p.target.queue)
 
     def hold(self, resource, duration: float, priority: float = 0, preempt: bool = False, mode: str = "resume",
-             item: Item | None = None, on_acquire=None, gone=None):
+             item: Item | None = None, on_acquire=None, gone=None, give_up=None):
         """Acquire `resource` and hold it for `duration`, handling preemption.
 
         mode: "resume" continues with the remaining time, "restart" starts over.
         on_acquire(first: bool) is called each time the resource is granted.
         Returns the actual service time (excluding waits) via StopIteration value.
         `gone` is an event that calls the work off: the wait or the work stops there (the caller sees it fired).
+        `give_up` is an event that ends the first wait for the resource only (patience ran out): on_acquire is
+        then never called.
         """
         remaining = duration
         served = 0.0
         first = True
         while True:
             with resource.request(priority=priority, preempt=preempt) as req:
-                if gone is None:
+                if gone is None and (give_up is None or not first):
                     yield req
                 else:
-                    yield self.engine.any_of([req, gone])
-                    if gone.triggered:
+                    yield self.engine.any_of([req] + [e for e in (gone, give_up if first else None) if e is not None])
+                    if gone is not None and gone.triggered:
                         return served
+                    if not req.triggered:
+                        return served               # patience ran out before a unit came free
                 if on_acquire is not None:
                     on_acquire(first)
                 first = False
