@@ -88,3 +88,29 @@ def test_the_second_public_ci_model_reproduces_what_was_measured():
     assert ci["critical_path"]["most_common"] == ["plan-plan", "bench-walltime-build", "bench-walltime-on-x86-64-linux"]
     assert ci["steps"]["build-release-artifacts-uv-on-x86-64-unknown-linux-gnu"]["skipped"] > 200    # not for `code` runs
     assert r.resources["macos_standard"]["in_use"]["max"] == 5 and r.wip["run"]["mean"] < 5
+
+
+def test_the_loop_on_a_real_system_finds_what_drifted_and_refits_it():
+    # the home-projects model was built on 20 November to 20 December; the week after, apply runs took 36 s where
+    # they had taken 25, and the droplet's slow commits were gone (examples/home_projects_loop.py is the whole loop)
+    from proxim.mcp_server import Session
+    s = Session()
+    built = s.import_model_file(str(ROOT / "examples" / "home_projects.yaml"))["model_id"]
+    wid = s.import_measurements("csv", str(ROOT / "examples" / "data" / "home_projects_week.csv"))["measurement_id"]
+    targets = {}
+    for stat in ("p50", "p90"):
+        targets[f"components.brain_poll.batch_age.{stat}"] = ["brain-pickup", "wait", stat]
+        targets[f"components.brain_run.service.{stat}"] = ["apply-inbox", "duration", stat]
+        targets[f"components.droplet_commit.service.{stat}"] = ["droplet-commit", "duration", stat]
+
+    def check(mid):
+        r = s.run(mid, duration="28 d", warmup="1 d", seed=1)
+        return s.validate_against_measurements(r["result_id"], wid, targets)
+    before = check(built)
+    off = {p.split(".")[1] for p, row in before["metrics"].items() if abs(row["relative_error"]) > 0.25}
+    assert off == {"brain_run", "droplet_commit"}                      # the poller's wait still holds: within 10%
+    specs = {sp["name"].split("/")[-1]: sp for sp in s.propose_specs(wid, prefix="week", full=True)["specs"]}
+    now = s.clone_model(built, name="week")["model_id"]
+    s.set_parameter(now, "brain_run.service_time", specs["apply-inbox"]["params"]["service_time"])
+    s.set_parameter(now, "droplet_commit.service_time", specs["droplet-commit"]["params"]["service_time"])
+    assert check(now)["score"] < 0.15 < before["score"]

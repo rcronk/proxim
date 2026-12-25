@@ -470,7 +470,7 @@ def cmd_optimize(a) -> int:
         objective = _val(objective)
     constraints = _val(a.constraints) if a.constraints else None
     res = optimize(m, space, objective, cfg, not a.maximize, a.trials, a.replications, a.method, a.seed, constraints,
-                   parallel=not a.no_parallel)
+                   parallel=not a.no_parallel, refine=a.refine)
     if a.save_model and res.get("model"):
         Model.from_dict(res["model"]).save(a.save_model)
     if a.format == "json":
@@ -1067,6 +1067,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--space", required=True, help="YAML/JSON: {path: {type: int, low: 1, high: 8}}")
     p.add_argument("--constraints", default=None, help="YAML/JSON list [{metric, min, max}]")
     p.add_argument("--maximize", action="store_true")
+    p.add_argument("--refine", type=int, default=0, help="further trials closing in on the best one found, each numeric "
+                   "parameter a step up and down on the same seeds")
     p.add_argument("--trials", type=int, default=20)
     p.add_argument("--replications", type=int, default=1)
     p.add_argument("--method", choices=["random", "grid", "bayesian"], default="random")

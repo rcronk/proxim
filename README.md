@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 508 tests).
+and each is traced to a test (`uv run pytest`, 511 tests).
 
 ## Install
 
@@ -434,6 +434,8 @@ costs:
 - `per_busy_hour` is paid for each server-hour spent serving (energy, metered machine time).
 - `per_item` is paid for each item served.
 - `per_left` (a Server) is paid for each item that left it unserved: the sale lost, the call abandoned.
+- `per_tick` (a Poller) is paid for every look it takes, whether or not it finds anything: against
+  an item's `holding_per_hour`, that is what polling more often buys and costs.
 - An item kind's `value` is earned when one completes; `holding_per_hour` is paid for each item for
   each hour it is in the system, waiting or in service (counted from the work in progress, so
   items that never finish cost too).
@@ -895,6 +897,49 @@ run with the item that triggered them (`on_error: fail` routes such items to `fa
 and, with `timeout`, the timeout becomes that call's service time). In-process callables
 (`fn`, `python:`) receive the Item object, or `(item, request)` when they take two arguments,
 so one handler can serve both the subprocess and the in-process form.
+
+## The whole loop on a real system
+
+`examples/home_projects_loop.py` is the loop this tool is for, run by an agent through the same
+tools the MCP server offers, against a system that is really running, without touching it:
+
+```bash
+python examples/home_projects_extract.py ~/src/home-projects 2026-12-21 2026-12-26 week.csv   # reads git history only
+uv run python examples/home_projects_loop.py week.csv
+```
+
+1. **Measure.** The extractor reads the running system's own records (commit times and a status
+   file's history) and writes instants and durations, nothing else.
+2. **Test the model.** The model was built on 20 November to 20 December. Against the week after:
+   the poller's wait still holds (median 205 s modelled, 188 measured), apply runs had slowed
+   from 25 s to 36 s, and the droplet's occasional slow commit (a 90th percentile of 47 s) was
+   gone (3 s). Mean error 255%.
+3. **Refit what drifted.** A factor cannot turn one of those shapes into the other, so the two
+   components are proposed again from the week's measurements and set in a copy of the model:
+   mean error 5%.
+4. **Put a real part in.** With `PROXIM_PROBE_URL` set, the modelled HTTPS hop is replaced by
+   real GET requests to the droplet's health endpoint (`examples/real_https_probe.py`: a budget of
+   real calls, after which the measured times are handed out again). The real hop took 0.22 s at
+   the median where the model has 0.23, and end to end nothing changes: an event waits for the
+   next timer either way.
+5. **Ask what matters, and try it.** Two settings carry the latency, the brain's poll period and
+   the droplet's sync period, about equally; nothing else comes near.
+
+   | brain poll, droplet sync | event to phone, median | 95th percentile | looks a day |
+   |---|---|---|---|
+   | 5 min, 5 min (now) | 6.5 min | 10.4 min | 574 |
+   | 2 min, 5 min | 5.0 min | 7.8 min | 1,006 |
+   | 2 min, 2 min | 3.2 min | 4.4 min | 1,440 |
+   | 1 min, 1 min | 2.5 min | 3.6 min | 2,880 |
+
+6. **Price the trade.** With a look costing 1 (`per_tick`) and an event's waiting costing `w` a
+   minute, `optimize` on `cost.total` puts both periods near 7 minutes for `w` = 2, 3 to 4 minutes
+   for 10 and a minute and a half for 50. What a look and a minute are worth is the owner's to say.
+
+What this run changed in proxim: the measurements can be extracted again by a script that is in
+the repository; a calibration closes in on its best value after the search (`refine`) and says
+when a factor ended at the edge of its range with its targets still off; a Poller's looks have a
+price (`per_tick`); and a real part can have a budget of real calls.
 
 ## A public project's CI, from its own history
 

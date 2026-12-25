@@ -297,8 +297,11 @@ def calibration_objective(run: MeasurementRun, metric_map: dict[str, tuple]):
 def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig | dict, trials: int = 20,
               replications: int = 1, method: str = "random", seed: int = 0, parallel: bool = True, workers: int | None = None,
               metrics: list[str] | None = None, metric_map: dict[str, tuple] | None = None,
-              store: "ResultsStore | None" = None, label: str = "") -> dict[str, Any]:
+              store: "ResultsStore | None" = None, label: str = "", refine: int | None = None) -> dict[str, Any]:
     """Adjust parameters within bounds so the model reproduces the measurements (VAL-2).
+
+    After the search, up to `refine` further trials (default: half the trials, six at least) close in on the
+    best values found; `refine=0` leaves the search as it ended.
 
     With `store`, the calibrated values are recorded per parameter and per originating spec
     (VAL-4), so `calibration_history` can show how a spec's values drift over time."""
@@ -314,7 +317,8 @@ def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig 
         raise ValueError("no simulated metrics could be matched to the measurements; pass metric_map explicitly")
     obj, targets = calibration_objective(run, metric_map)
     res = optimize(model, space, obj, cfg, minimize=True, trials=trials, replications=replications, method=method, seed=seed,
-                   parallel=parallel, workers=workers, objective_name="calibration_error")
+                   parallel=parallel, workers=workers, objective_name="calibration_error",
+                   refine=max(6, trials // 2) if refine is None else refine)
     res["targets"] = targets
     res["metric_map"] = {k: list(v) for k, v in metric_map.items()}
     res["measurement_id"] = run.id
@@ -331,12 +335,39 @@ def calibrate(model: Model, run: MeasurementRun, space: dict, config: RunConfig 
                 f"calibration did not improve on the uncalibrated model (score before {b}, after {a}); "
                 f"try more trials ({trials} {method} were run, and few random trials can miss a good value inside "
                 f"the space), widen or change the search space, or the model's structure is what is wrong")
+        res["comparison"].setdefault("warnings", []).extend(_fit_notes(res))
         res["calibrated_params"] = calibrated_params(Model.from_dict(res["model"]), res["best"]["overrides"])
         if store is not None:
             res["calibration_id"] = store.save_calibration(
                 model.name, run.id, res["comparison"].get("score"), res["metric_map"], res["best"]["overrides"],
                 res["calibrated_params"], res["model"], label, improved=res.get("improved"))
     return res
+
+
+def _fit_notes(res: dict) -> list[str]:
+    """What the fit could not do: a value that stopped at the edge of its range, and targets still far off."""
+    notes = []
+    space, best = res.get("space") or {}, (res.get("best") or {}).get("params") or {}
+    rows = (res.get("comparison") or {}).get("metrics") or {}
+    for path, v in best.items():
+        sp = space.get(path) or {}
+        lo, hi = sp.get("low"), sp.get("high")
+        if not isinstance(v, (int, float)) or lo is None or hi is None or hi <= lo:
+            continue
+        edge = "lower" if v - lo <= 0.02 * (hi - lo) else "upper" if hi - v <= 0.02 * (hi - lo) else None
+        if edge is None:
+            continue
+        comp = path.split(".")[0]
+        off = [f"{k.split('.')[-1]} {r['relative_error']:+.0%}" for k, r in rows.items()
+               if k.split(".")[1:2] == [comp] and r.get("relative_error") is not None and abs(r["relative_error"]) > 0.25]
+        text = f"{path} ended at the {edge} end of its range ({v:.3g} in {lo:g} to {hi:g})"
+        if off:
+            text += (f", and {comp}'s targets are still off ({', '.join(off)}): one factor cannot give this shape. "
+                     f"Refit the component from the measurements (`proxim propose`, or propose_specs) and use that spec")
+        else:
+            text += ": the best value may lie outside; widen the range"
+        notes.append(text)
+    return notes
 
 
 def _component_at(model: Model, parts: list[str]):

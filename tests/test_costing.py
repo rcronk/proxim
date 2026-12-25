@@ -271,3 +271,49 @@ def test_ana7_a_price_for_leaving_goes_only_where_items_can_leave():
     assert any("per_left is for a Server" in p.message for p in m.validate())
     with pytest.raises(ModelError, match="unknown amount 'per_left'"):
         shop({"resources": {"pool": {"per_left": 3}}}, resources={"pool": {"capacity": 1}})
+
+
+def test_cost_a_poller_is_charged_for_every_look_it_takes():
+    # a look every 60 s for an hour is 60 looks at 0.01, whether or not anything was waiting; waiting costs 6 an hour
+    from proxim.model import Model
+    from proxim import analysis
+    d = {"components": [{"name": "src", "type": "Source", "params": {"interarrival": 590, "kind": "msg"}},
+                        {"name": "poll", "type": "Poller", "params": {"period": 60}}, {"name": "out", "type": "Sink"}],
+         "connections": [{"from": "src", "to": "poll"}, {"from": "poll", "to": "out"}],
+         "costs": {"components": {"poll": {"per_tick": 0.01}}, "items": {"msg": {"holding_per_hour": 6}}}}
+    r = Model.from_dict(d).run(duration=3600)
+    ticks = r.components["poll"]["ticks"]
+    assert ticks in (59, 60, 61) and r.cost["components"]["poll"]["ticks"] == pytest.approx(0.01 * ticks)
+    assert "for polling" in analysis.report(r)
+    slow = Model.from_dict(d).with_overrides({"poll.period": 300}).run(duration=3600)
+    assert slow.cost["components"]["poll"]["ticks"] < r.cost["components"]["poll"]["ticks"]
+    assert slow.cost["holding"] > r.cost["holding"]                      # fewer looks, longer waits: the trade
+    d["costs"]["components"] = {"src": {"per_tick": 1}}
+    assert any("per_tick is the price of each look a Poller takes" in p.message for p in Model.from_dict(d).validate())
+
+
+def test_val2_calibration_closes_in_on_the_value_and_says_when_a_factor_cannot_fit():
+    # the measured service is 1.5 times the model's: eight random trials alone land wherever they land, the refining
+    # steps end within a few percent. A second parameter that cannot fit is reported at the end of its range.
+    from proxim.model import Model
+    from proxim.importers.base import MeasurementRun
+    from proxim.validation import calibrate
+    m = Model.from_dict({"components": [
+        {"name": "src", "type": "Source", "params": {"interarrival": 100}},
+        {"name": "a", "type": "Server", "params": {"service_time": {"dist": "uniform", "low": 8, "high": 12}}},
+        {"name": "b", "type": "Server", "params": {"service_time": {"dist": "uniform", "low": 8, "high": 12}}},
+        {"name": "out", "type": "Sink"}],
+        "connections": [{"from": "src", "to": "a"}, {"from": "a", "to": "b"}, {"from": "b", "to": "out"}]})
+    run = MeasurementRun(source="csv")
+    for i in range(200):
+        run.add("a", duration=12 + 6 * (i % 100) / 99)                  # uniform 12..18: the model's times 1.5
+        run.add("b", duration=1.0 if i % 10 else 300.0)                 # mostly 1 s, now and then 300: no factor gives that
+    mm = {f"components.{c}.service.{st}": (c, "duration", st) for c in "ab" for st in ("mean", "p50")}
+    space = {"a.service_time": {"type": "scale", "low": 0.5, "high": 3}, "b.service_time": {"type": "scale", "low": 0.1, "high": 3}}
+    res = calibrate(m, run, space, {"duration": 50_000}, trials=8, metric_map=mm, parallel=False)
+    assert res["best"]["params"]["a.service_time"] == pytest.approx(1.5, rel=0.12)
+    assert any(t.get("phase") == "refine" for t in res["trials"])
+    rough = calibrate(m, run, space, {"duration": 50_000}, trials=8, metric_map=mm, parallel=False, refine=0)
+    assert res["best"]["objective"]["mean"] <= rough["best"]["objective"]["mean"]
+    notes = res["comparison"]["warnings"]
+    assert not any(n.startswith("a.service_time ended") for n in notes)

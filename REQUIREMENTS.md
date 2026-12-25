@@ -1164,6 +1164,28 @@ time spent on replaced jobs, `chance` alone and with `when`, `skip`, `failure` a
 Not changed: a Server on a shared resource reports as utilization the share of time it was not
 idle (the slots are the resource's); diagrams do not show `supersede_by` or `chance`.
 
+### The whole loop on the home-projects poller (2026-12-25)
+
+Asked for on a step back: "simulate any complex system, with the settings to snap in simulated
+parts and real parts, so the AI can test and optimize without affecting production". One run of
+that, by the session tools alone, on the user's running system, read only
+(`examples/home_projects_loop.py`; the figures are in the README).
+
+| Step | What happened | Changed in proxim |
+|---|---|---|
+| Measure | The script that had extracted the first month's timings was not in the repository | `examples/home_projects_extract.py` (git history only; reproduces the committed data: 221 apply runs, the same three long pickups) |
+| Test | The model built on the earlier month against the following week: poller wait within 10%, two components drifted | - |
+| Calibrate | 24 random trials on two factors put the apply run at 1.78 times where 1.35 was measured: one target could not be fitted and its error drowned the other | VAL-2: `calibrate` refines after the search (coordinate steps on the same seeds; `refine` on `optimize` too), and names a factor that ended at the edge of its range with targets still off, pointing to `propose` |
+| Refit | Proposed the two components again from the week and set them: error 255% to 5% | - |
+| Real part | The HTTPS hop made real (60 GETs of a health endpoint): no end-to-end difference | `examples/real_https_probe.py`: a real part with a budget of real calls |
+| Tune | Sensitivity names the two timer periods; a table of periods against latency and looks a day | - |
+| Price | Nothing could price a look | `costs.components.<poller>.per_tick` |
+
+Tests: `tests/test_examples.py` (`test_the_loop_on_a_real_system…`), `tests/test_costing.py`
+(`test_cost_a_poller…`, `test_val2_calibration_closes_in…`). Open: the measured figures carry no
+interval (26 runs in the week); nothing was changed on the real system, so no prediction has been
+checked against a change.
+
 ### A CI history's pushes as a replay (2026-12-25)
 
 IMP-1: `import github_actions` reads the fetch script's whole output. Jobs that were skipped or

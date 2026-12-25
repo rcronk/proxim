@@ -668,17 +668,22 @@ class Session:
     @_guard
     def optimize(self, model_id: str, space: dict, objective: Any, minimize: bool = True, duration: Any = None,
                  warmup: Any = 0, items: int | None = None, trials: int = 20, replications: int = 1,
-                 method: str = "random", constraints: list[dict] | None = None, seed: int = 0, parallel: bool = True) -> dict:
+                 method: str = "random", constraints: list[dict] | None = None, seed: int = 0, parallel: bool = True,
+                 refine: int = 0) -> dict:
         """Search a parameter space {path: {type: int|float|scale|choice, low, high|values}} for the best objective
         (a metric path or {expr: "m['a'] + 2*m['b']"}); constraints [{metric, min, max}]. Returns the trials (each with
-        its overrides, objective CI and the seeds it ran with, so `run` with that seed reproduces it) and the model_id
+        its overrides, objective CI and the seeds it ran with, so `run` with that seed reproduces it; `refine: N` spends
+        up to N more trials closing in on the best one, a step at a time on the same seeds) and the model_id
         of a copy of the model with the best overrides applied (export_model shows it)."""
         m = self._model(model_id)
         if trials < 1 or trials > self.limits.max_trials:
             raise ToolError(f"trials must be between 1 and {self.limits.max_trials}")
         self._check_reps(replications)
         cfg = self._config(duration, warmup, items, model=m)
-        res = _optimize(m, space, objective, cfg, minimize, trials, replications, method, seed, constraints, parallel)
+        if refine < 0 or refine > self.limits.max_trials:
+            raise ToolError(f"refine must be between 0 and {self.limits.max_trials}")
+        res = _optimize(m, space, objective, cfg, minimize, trials, replications, method, seed, constraints, parallel,
+                        refine=refine)
         oid = self._id("o")
         self.optimizations[oid] = res
         if res.get("model"):

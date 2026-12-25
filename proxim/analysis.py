@@ -492,7 +492,8 @@ def cost_lines(cost: dict | None) -> list[str]:
     lines += [_table(["over the measured time", "amount"], head), ""]
     rows = []
     lost = any("left" in c for c in (cost.get("components") or {}).values())    # someone prices an item that left
-    kinds = ("provided", "busy", "items") + (("left",) if lost else ())
+    polled = any("ticks" in c for c in (cost.get("components") or {}).values())
+    kinds = ("provided", "busy", "items") + (("left",) if lost else ()) + (("ticks",) if polled else ())
     for where in ("components", "resources"):
         for name, c in (cost.get(where) or {}).items():
             rows.append([name if where == "components" else f"resources.{name}", _count(c.get("server_hours")),
@@ -500,7 +501,8 @@ def cost_lines(cost: dict | None) -> list[str]:
                          money(c.get("total"))])
     if rows:
         lines += [_table(["where", "server-hours provided", "server-hours busy", "for being there", "for being busy",
-                          "for items"] + (["for items that left"] if lost else []) + ["total"], rows), ""]
+                          "for items"] + (["for items that left"] if lost else []) + (["for polling"] if polled else [])
+                         + ["total"], rows), ""]
     rows = [[kind, _f(int(c.get("completed") or 0)), money(c.get("revenue")) if c.get("revenue") else "-",
              _count(c.get("item_hours")), _count(c.get("waiting_hours")), money(c.get("holding")) if c.get("holding") else "-"]
             for kind, c in (cost.get("items") or {}).items()]

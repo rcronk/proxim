@@ -184,8 +184,13 @@ def _check_constraints(constraints: list[dict] | None, means: dict[str, float]) 
 
 def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config: RunConfig | dict, minimize: bool = True,
              trials: int = 20, replications: int = 1, method: str = "random", seed: int = 0, constraints: list[dict] | None = None,
-             parallel: bool = True, workers: int | None = None, base_seed: int = 0, objective_name: str | None = None) -> dict[str, Any]:
-    """Search the parameter space for the best objective. Methods: random, grid, bayesian (Optuna)."""
+             parallel: bool = True, workers: int | None = None, base_seed: int = 0, objective_name: str | None = None,
+             refine: int = 0) -> dict[str, Any]:
+    """Search the parameter space for the best objective. Methods: random, grid, bayesian (Optuna).
+
+    `refine` spends up to that many further trials closing in on the best one found: each numeric parameter in
+    turn is moved a step up and down (a quarter of its range at first, halved when no move helps) on the same
+    seeds, so a search that landed near a good value ends on it."""
     ps = ParameterSpace.from_dict(space)
     obj = make_objective(objective)
     cfg = RunConfig.from_dict(config)
@@ -255,6 +260,44 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
         study.optimize(objective_fn, n_trials=trials)
     else:
         raise OptimizeError(f"unknown method {method!r}; use random, grid or bayesian")
+
+    def step(p: ParamSpec, v, frac: float):
+        if p.type == "scale" or p.log:
+            new = float(v) * math.exp(frac * math.log(p.high / p.low)) if p.low > 0 and p.high > p.low else float(v)
+        else:
+            new = float(v) + frac * (p.high - p.low)
+        new = min(max(new, p.low), p.high)
+        if p.type == "int":
+            new = int(round(new))
+            if new == v:
+                new = int(min(max(v + (1 if frac > 0 else -1), p.low), p.high))
+        return new
+
+    numeric = [p for p in ps.params if p.type in ("int", "float", "scale")]
+    start = [t for t in results if t["feasible"] and t["objective"]["mean"] is not None]
+    if refine > 0 and numeric and start:
+        cur = min(start, key=lambda t: sign * t["objective"]["mean"])
+        frac, used = 0.25, 0
+        while used < refine and frac >= 0.01:
+            moved = False
+            for p in numeric:
+                for direction in (1, -1):
+                    if used >= refine:
+                        break
+                    values = {**cur["params"], p.path: step(p, cur["params"][p.path], direction * frac)}
+                    k = key(values)
+                    if k in seen or values[p.path] == cur["params"][p.path]:
+                        continue
+                    seen.add(k)
+                    t = evaluate(values)
+                    t["phase"] = "refine"
+                    used += 1
+                    if t["feasible"] and t["objective"]["mean"] is not None \
+                            and sign * t["objective"]["mean"] < sign * cur["objective"]["mean"]:
+                        cur, moved = t, True
+                        break
+            if not moved:
+                frac /= 2
 
     feasible = [t for t in results if t["feasible"] and t["objective"]["mean"] is not None]
     pool = feasible or results
