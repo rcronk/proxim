@@ -90,6 +90,11 @@ def import_github_actions(src: Any) -> MeasurementRun:
             run.add(f"{name}/{normalize_step_name(str(step.get('name', 'step')))}", start=s0, end=s1, kind="step",
                     attrs={"conclusion": step.get("conclusion"), "job": name, "run_id": job.get("run_id"),
                            "step_name": step.get("name")})
+    listed = {r.get("id"): r for r in (data.get("runs") or []) if isinstance(r, dict)} if isinstance(data, dict) else {}
+    for rid, r in listed.items():
+        c = parse_time(r["created_at"]) if r.get("created_at") else None
+        if c is not None:
+            run_created[rid] = min(c, run_created.get(rid, c))     # a run none of whose jobs is listed is still a push
     times = sorted(run_created.values())
     for a, b in zip(times, times[1:]):
         run.add("triggers", duration=b - a, start=a, end=b, kind="arrival")
@@ -98,11 +103,6 @@ def import_github_actions(src: Any) -> MeasurementRun:
         run.metadata["jobs_skipped_by_the_workflow"] = not_run
     if cancelled:
         run.metadata["jobs_cancelled"] = cancelled
-    listed = {r.get("id"): r for r in (data.get("runs") or []) if isinstance(r, dict)} if isinstance(data, dict) else {}
-    for rid, r in listed.items():
-        c = parse_time(r["created_at"]) if r.get("created_at") else None
-        if c is not None:
-            run_created[rid] = min(c, run_created.get(rid, c))     # a run none of whose jobs is listed is still a push
     rows = []
     for rid, at in sorted(run_created.items(), key=lambda kv: kv[1]):
         row: dict[str, Any] = {"at": at, "jobs": ran.get(rid, 0)}
