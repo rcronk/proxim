@@ -1,0 +1,44 @@
+# uv's "CI" workflow (astral-sh/uv, .github/workflows/ci.yml) as it ran from 2026-12-21 to 24: 294 workflow
+# runs and their 23,893 jobs, read from GitHub's public API. 126 of the runs were cancelled by a newer push;
+# the model is of the 167 that ran to an end (one had no job that ran), and their 14,409 jobs that ran.
+#
+#   python examples/cpython_ci_fetch.py astral-sh/uv ci.yml 3 raw.json        # GET requests only, through `gh api`
+#   proxim import github_actions raw.json --out run.json                      # skipped and cancelled jobs are left out
+#   PROXIM_LIBRARY=examples/library proxim propose run.json --prefix uv-ci --save --jobs-as-steps
+#
+# The first job, `plan`, decides what the rest of the run is. Four kinds of run came out of the history, told
+# apart by how many jobs ran: `code` (an ordinary pull request, 56 jobs, 59% of runs), `main` (a push to main,
+# 122 jobs, 21%), `release` (a pull request that also builds the release artifacts, 150 jobs, 19%) and `docs`
+# (20 jobs, 2%). A Source attribute, `change`, carries the kind, and each step's `when` lists the kinds it ran
+# for in at least a tenth of their runs, and its `chance` is the share of those runs it ran in when that is
+# not all of them (the benchmark and review jobs ran in four ordinary pull requests of five). The 215 steps are
+# the jobs that ran in at least eight runs; each one's
+# duration and failure rate is the spec `propose` fitted to its history.
+#
+# `deps` come from the workflow file's `needs` between its top-level jobs (a job needs every job of the
+# reusable workflows its caller needs), and inside one reusable workflow from the history: a job created only
+# after another had finished, in nine runs of ten, needs it. `on_failure: continue`: a failed job stops only
+# what needed it, as on GitHub.
+#
+# Runners come from GitHub, Depot, Namespace and CodSpeed, 23 labels, one pool each. A `*_pickup` delay is
+# the median measured wait on that label; where waits vary widely (two labels) the measured waits are
+# replayed. GitHub's standard macOS runners share one limit, and so do its standard Windows runners: no more
+# than 5 macOS jobs of this workflow ever ran at once, and no more than 55 Windows jobs. Those are the two
+# `resources`. Costs are in runner-minutes (every runner-minute counts 1), since three providers' prices differ.
+#
+#   proxim run examples/uv_ci.yaml --duration "15 d" --warmup "1 d"
+#
+# Each step's `failure` is the job's measured failure rate times 0.34: failures come together, and the factor
+# makes runs go green as often as they did (73%).
+#
+# Against the history (six replications): time to all jobs done p50 19.3 min (measured 19.1), p90 23.4 (26.2);
+# 154 runner-minutes a run (162: the fitted durations average 2% under the measured ones, and a job left out
+# because one it needed failed is counted in its `chance` as well); 73% green (73%). The benchmark jobs set the pace: `bench / walltime
+# build` then `bench / walltime on x86_64 linux` are the longest chain in 65% of runs (they run in four of five), and without
+# the three bench jobs the median run would be done in 8.4 minutes. They are not among the required checks.
+#
+# Waiting: 93% of all the waiting for a macOS runner in these four days, and 97% of the waiting for a Windows
+# one, fell in a single hour (Monday 15:00 UTC, 34 runs started). Outside it the model's waits are the measured
+# ones (seconds). Replaying Monday's 148 runs at their real start times, the two limits do pile work up (macOS
+# jobs wait 2.9 minutes on average, 14 at the longest) but less than was measured (9.5 minutes, 40): the
+# limits are shared with the organisation's other repositories, which this history does not show.

@@ -1,0 +1,30 @@
+# CPython's "Tests" workflow (python/cpython, .github/workflows/build.yml) as it ran on 2026-12-23 and 24:
+# 300 workflow runs and their 12,056 completed jobs, read from GitHub's public API.
+#
+#   python examples/cpython_ci_fetch.py python/cpython build.yml 3 raw.json   # GET requests only, through `gh api`
+#   proxim import github_actions raw.json --out run.json
+#   PROXIM_LIBRARY=examples/library proxim propose run.json --prefix cpython-ci --save --jobs-as-steps
+#
+# A run starts with change detection, fans out to the build-and-test jobs, and ends with "All required checks
+# pass". Three kinds of run came out of the history, told apart by how many jobs ran: `full` (81% of runs,
+# about 47 jobs), `branch` (11%, 37 jobs: mostly pushes to a maintenance branch) and `docs` (8%, the docs jobs
+# only). A Source attribute, `change`, carries the kind; a step's `when` lists the kinds it ran for, and its
+# `chance` is the share of those runs it ran in when that is not all of them. Each step's duration and failure
+# rate is the spec `propose` fitted to that job's history. `on_failure: continue`: a failed job stops only what
+# needed it, as on GitHub. A job goes to one of six kinds of GitHub-hosted runner. The `*_pickup` delays are
+# the median measured wait for a runner on each kind when one is free. Only macOS runners are ever short:
+# macos has 40 and macos_intel 17, the most this workflow was seen to use at once; the other pools are set far
+# above anything observed. Prices are GitHub's list prices per minute for standard runners
+# (docs.github.com/en/billing/reference/actions-runner-pricing, read 2026-12-24); a public repository pays nothing.
+#
+#   proxim run examples/cpython_ci.yaml --duration "8 d" --warmup "1 d"
+#
+# Each step's `failure` is that job's measured failure rate times 0.36: failures come together (one bad commit
+# fails many jobs), so the measured rates applied job by job would turn far more runs red than were. The
+# factor makes runs go green as often as they did (90% of those not cancelled).
+#
+# Against the history (six replications): time to green p50 33.0 min (measured 33.1), p90 37.9 (38.0); list
+# price of a run 8.96 USD (measured 9.15); 90% green (90%). Not reproduced: the mean wait for a macOS runner
+# (23 s with the pickup, 51 s measured: a pool of 40 is the most seen at once, and the real limit is shared
+# with other workflows); a cancelled run (one in ten: a newer push to the same pull request; see
+# `supersede_by` in the README).
