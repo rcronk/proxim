@@ -408,8 +408,8 @@ class Server(Component):
         "failure": Param("dimensionless", default=0.0, description="probability (or expression) that service fails; "
                                                                    "failed items leave by `failed`, or by `out` if it is unconnected"),
         "capacity": Param("count", default=1, description="parallel servers (ignored when `resource` is set)"),
-        "set": Param(kind="dict", description="item attributes written when service ends, before `failure` is "
-                                              "drawn: {name: value, distribution or {expr: ...}}"),
+        "set": Param(kind="dict", description="item attributes written when service ends: {name: value}"),
+        "add": Param(kind="dict", description="amounts added to levels when service ends: {level: value}"),
         "service_time": Param("time", description="service time; defaults to item.work / speed"),
         "load_factor": Param("dimensionless", default=1.0,
                              description="multiplies each service time; an expression may read state.queue, state.busy "
@@ -942,8 +942,8 @@ class Delay(Component):
     inputs = ["in"]
     outputs = ["out"]
     params = {"delay": Param("time", required=True, description="delay per item"),
-              "set": Param(kind="dict", description="item attributes written when the delay ends: "
-                                                    "{name: value, distribution or {expr: ...}}")}
+              "set": Param(kind="dict", description="item attributes written when the delay ends"),
+              "add": Param(kind="dict", description="amounts added to levels when the delay ends")}
 
     def setup(self):
         self.in_flight = LevelMonitor(self.now)

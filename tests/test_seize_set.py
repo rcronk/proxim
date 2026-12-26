@@ -116,3 +116,49 @@ def test_cmp14_set_takes_constants_and_distributions_on_a_delay_and_survives_yam
     m["components"][1]["params"]["set"] = ["lane"]
     with pytest.raises(ProximError, match="expected a mapping"):
         Model.from_dict(m).run()
+
+
+def filling(extra=None):
+    """Ten jobs, one at a time; each stores 100 and takes 1 s plus 1 s for every 500 already stored."""
+    m = {"name": "filling", "levels": {"stored": 0},
+         "components": [
+             {"name": "jobs", "type": "Source", "params": {"count": 10, "interarrival": 0}},
+             {"name": "store", "type": "Server", "params": {"service_time": {"expr": "1 + levels.stored / 500"},
+                                                            "add": {"stored": 100}}},
+             {"name": "end", "type": "Sink"}],
+         "connections": [{"from": "jobs", "to": "store"}, {"from": "store", "to": "end"}]}
+    m.update(extra or {})
+    return m
+
+
+def test_cmp15_a_level_fills_and_slows_the_work_that_fills_it():
+    """Job k (from 0) takes 1 + 100k/500 s: ten jobs take 10 + 0.2 x 45 = 19 s and leave 1000 stored."""
+    r = Model.from_dict(filling()).run()
+    assert r.end_time == pytest.approx(19.0)
+    assert r.levels["stored"]["final"] == 1000 and r.levels["stored"]["max"] == 1000
+    assert r.metric("levels.stored.final") == 1000
+    assert r.metrics_flat()["levels.stored.mean"] == pytest.approx(r.levels["stored"]["mean"])
+
+
+def test_cmp15_a_level_can_start_part_full_and_be_overridden_and_survives_yaml():
+    """Starting at 500 every job takes 1 s longer: 29 s."""
+    m = Model.from_yaml(Model.from_dict(filling({"levels": {"stored": 500}})).to_yaml())
+    assert m.run().end_time == pytest.approx(29.0)
+    assert Model.from_dict(filling()).with_overrides({"levels.stored": 500}).run().end_time == pytest.approx(29.0)
+    with pytest.raises(ProximError, match="unknown level"):
+        Model.from_dict(filling()).with_overrides({"levels.kept": 5})
+
+
+def test_cmp15_mistakes_with_levels_are_named():
+    m = filling()
+    m["components"][1]["params"]["add"] = {"kept": 1}
+    with pytest.raises(ProximError, match="add names 'kept', which is not one of the model's levels \\(stored\\)"):
+        Model.from_dict(m).run()
+    m = filling()
+    m["components"][1]["params"]["service_time"] = {"expr": "1 + levels.kept"}
+    with pytest.raises(ProximError, match="no level named 'kept'"):
+        Model.from_dict(m).run()
+    with pytest.raises(ProximError, match="must be a plain name"):
+        Model.from_dict(filling({"levels": {"a-b": 0}}))
+    with pytest.raises(ProximError, match="starting amount must be a number"):
+        Model.from_dict(filling({"levels": {"stored": "lots"}}))

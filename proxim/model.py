@@ -18,7 +18,7 @@ from .errors import ModelError, ProximError
 from .monitors import LevelMonitor, SampleMonitor
 from .specs import BUILTIN_DIR
 from .results import Results, downsample
-from .units import to_base, UnitError
+from .units import to_base, parse_quantity, UnitError
 
 __all__ = ["Model", "QueueSpec", "ModelError", "Problem", "component_from_dict", "SimContext"]
 
@@ -109,12 +109,65 @@ def _unrouted_values(fanout, flat) -> list[str]:
             for v, where in found.items() if v not in outs]
 
 
-MODEL_KEYS = ["name", "description", "library", "resources", "components", "connections", "costs"]
+MODEL_KEYS = ["name", "description", "library", "resources", "levels", "components", "connections", "costs"]
 RESOURCE_FIELDS = {
     "counted": {"capacity": "count", "preemptive": None},
     "exclusive": {"preemptive": None},
     "processor_sharing": {"rate": None, "max_users": "count"},
 }
+
+
+def read_levels(raw: Any) -> dict[str, float]:
+    """`levels: {stored: 0, allowance: 2000}`: each name with the amount it starts at."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ModelError(f"levels: expected a mapping of names to starting amounts, got {raw!r}")
+    out = {}
+    for name, v in raw.items():
+        if not str(name).isidentifier():
+            raise ModelError(f"levels: {name!r} is read in expressions as levels.<name>, so it must be a plain name "
+                             f"(letters, digits and _)")
+        try:
+            out[str(name)] = float(parse_quantity(v).value) if isinstance(v, str) else float(v)
+        except (TypeError, ValueError, UnitError):
+            raise ModelError(f"levels.{name}: the starting amount must be a number, got {v!r}") from None
+    return out
+
+
+class Levels:
+    """The model's levels: amounts that components add to and expressions read as `levels.<name>` (how much is
+    stored, how much of an allowance is used). They are state, so a warm-up does not put them back."""
+
+    def __init__(self):
+        object.__setattr__(self, "_m", {})
+
+    def define(self, name: str, initial: float, now: float) -> None:
+        self._m[name] = LevelMonitor(now, initial=float(initial))
+
+    def __getattr__(self, name: str) -> float:
+        m = object.__getattribute__(self, "_m")
+        if name not in m:
+            raise AttributeError(f"no level named {name!r}; the model's levels are {sorted(m) or 'none'}")
+        return m[name].current
+
+    def add(self, name: str, amount: float, now: float) -> None:
+        m = self._m[name]
+        m.record(now, m.current + amount)
+
+    def __contains__(self, name: str) -> bool:
+        return name in self._m
+
+    def names(self) -> list[str]:
+        return sorted(self._m)
+
+    def reset(self, now: float) -> None:
+        for m in self._m.values():
+            m.reset(now)
+
+    def stats(self, now: float) -> dict:
+        return {name: {"final": m.current, "mean": m.time_weighted_mean(now), "max": m.max,
+                       "series": downsample(m.series())} for name, m in self._m.items()}
 
 
 class SimContext:
@@ -124,6 +177,7 @@ class SimContext:
         self.engine = engine
         self.model_name = model_name
         self.resources: dict[str, Any] = {}
+        self.levels = Levels()
         self.components: dict[str, Component] = {}
         self._next_id = 0
         self.wip: dict[str, LevelMonitor] = {}
@@ -264,6 +318,7 @@ class Model:
         self.components: dict[str, Component] = {}
         self.connections: list[Connection] = []
         self.resources: dict[str, dict[str, Any]] = {}
+        self.levels: dict[str, float] = {}       # name -> the amount it starts at
         self.library_dirs: list[str] = []
         self.library_base: str | None = None      # where relative library_dirs were resolved from
         self.costs: dict[str, Any] | None = None  # what things cost and items are worth (ANA-7, proxim/costing.py)
@@ -519,6 +574,8 @@ class Model:
                 ctx.resources[name] = ProcessorSharing(engine, name, spec["rate"], spec.get("max_users"))
             else:
                 ctx.resources[name] = CountedResource(engine, name, spec.get("capacity", 1), spec.get("preemptive", False))
+        for name, initial in self.levels.items():
+            ctx.levels.define(name, initial, engine.now)
         fresh = {name: c.clone() for name, c in self.components.items()}
         flat, conns = self._flatten(fresh)
         for full, comp in flat.items():
@@ -542,6 +599,7 @@ class Model:
                 c.reset_statistics(now)
             for r in ctx.resources.values():
                 r.reset(now)
+            ctx.levels.reset(now)
             ctx.reset(now)
 
         engine.on_warmup_end(_reset)
@@ -593,7 +651,7 @@ class Model:
                        end_time=now, measured_time=measured, components=components, resources=resources,
                        items=items, wip=wip, throughput=(total / measured) if measured > 0 else 0.0,
                        event_log=engine.event_log, last_completion=ctx.last_completion,
-                       random_streams=engine.streams.drawn(), cost=cost)
+                       random_streams=engine.streams.drawn(), cost=cost, levels=ctx.levels.stats(now))
 
     # -- serialization (CMP-8) -----------------------------------------------
     def to_dict(self) -> dict[str, Any]:
@@ -604,6 +662,8 @@ class Model:
             d["library"] = list(self.library_dirs)
         if self.resources:
             d["resources"] = copy.deepcopy(self.resources)
+        if self.levels:
+            d["levels"] = dict(self.levels)
         d["components"] = [c.to_dict() for c in self.components.values()]
         d["connections"] = [c.to_dict() for c in self.connections]
         if self.costs:
@@ -639,6 +699,7 @@ class Model:
             spec = dict(spec)
             kind = spec.pop("kind", "counted")
             m.add_resource(name, kind=kind, **spec)
+        m.levels = read_levels(d.get("levels"))
         m.costs = costing.read(d.get("costs"))
         for c in d.get("components") or []:
             m.add(component_from_dict(_replay_from_file(c, base_dir)))
@@ -687,6 +748,12 @@ class Model:
             if parts[0] == "costs" and "costs" not in {c.get("name") for c in d["components"]}:
                 d["costs"] = costing.set_path(d.get("costs"), parts[1:], value) or {}
                 priced = True
+                continue
+            if parts[0] == "levels" and "levels" not in {c.get("name") for c in d["components"]}:
+                if len(parts) != 2 or parts[1] not in (d.get("levels") or {}):
+                    raise ModelError(f"override {path!r}: unknown level; the model's levels are "
+                                     f"{sorted(d.get('levels') or {}) or 'none'}")
+                d["levels"] = {**d["levels"], **read_levels({parts[1]: value})}
                 continue
             if parts[0] == "resources":
                 if len(parts) != 3 or parts[1] not in (d.get("resources") or {}):

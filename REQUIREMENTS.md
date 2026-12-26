@@ -135,6 +135,9 @@ else v2; "May" is later.
 - CMP-14 Should (added 2026-12-26): a Server or Delay writes item attributes when it is done
   (`set`: constants, distributions or expressions over the item), so a job can count its rounds
   and a rule can send it round again or out.
+- CMP-15 Should (added 2026-12-26): a model has levels, amounts that components add to (`add`) and
+  expressions read (`levels.<name>`): how much is stored, how much of an allowance is used. A
+  service time can depend on one, and each is reported (final, mean, max) and is a metric.
 - CMP-9 Must validate a model before running: unconnected required ports,
   unit mismatches, unknown parameters, cycles where disallowed.
 
@@ -449,7 +452,7 @@ with one change: also fit a slowdown that levels off):
   left-out depth within 6.4% on average and the levelling form within 12.1%, so the line stays.
 ## 10. Implementation status
 
-Where it stands (2026-12-26, audited by requirement): of the 84 functional requirements 83 are
+Where it stands (2026-12-26, audited by requirement): of the 85 functional requirements 84 are
 done and one is not started by choice (SIL-8, hardware-in-the-loop, a May). Of the seven
 non-functional ones six are met and one is partly met (NFR-4). The NeXosim backend and a GUI
 are "Later" and not started. The table below names, for each requirement, tests that show it;
@@ -508,6 +511,7 @@ CPython and uv.
 | CMP-8 | Must | Done | `tests/test_model.py::test_yaml_roundtrip_is_lossless`; `tests/test_pipeline.py::test_pipeline_yaml_roundtrip` |  |
 | CMP-13 | Should | Done | `tests/test_seize_set.py::test_cmp13_a_slot_is_held_from_seize_to_release`; `tests/test_seize_set.py::test_cmp13_two_slots_share_the_resource_behind_them`; `tests/test_seize_set.py::test_cmp13_a_sink_gives_back_what_an_item_still_holds` | Asked for by the NOMAD embedding queue: a queue worker's slot held across extraction, embedding and a pause. |
 | CMP-14 | Should | Done | `tests/test_seize_set.py::test_cmp14_a_job_goes_round_a_counted_number_of_times`; `tests/test_seize_set.py::test_cmp14_jobs_that_rejoin_the_back_take_turns` | Asked for by the same: a job that does one batch and puts its continuation at the back of the queue. |
+| CMP-15 | Should | Done | `tests/test_seize_set.py::test_cmp15_a_level_fills_and_slows_the_work_that_fills_it`; `tests/test_seize_set.py::test_cmp15_a_level_can_start_part_full_and_be_overridden_and_survives_yaml` | Asked for by the same: the vector store slows as it grows past what memory holds. |
 | CMP-9 | Must | Done | `tests/test_model.py::test_validate_reports_problems`; `tests/test_components.py::test_unknown_param_and_unit_mismatch_rejected`; `tests/test_pipeline.py::test_pipeline_rejects_cyclic_or_unknown_deps` | Cycles are refused among a Pipeline's steps; a loop between components is allowed (retries, closed loops). |
 | CMP-10 | Should | Done | `tests/test_availability.py::test_cmp10_a_server_breaks_down_and_is_repaired`; `tests/test_availability.py::test_cmp10_the_job_in_service_resumes_or_restarts`; `tests/test_availability.py::test_cmp10_servers_break_each_on_their_own_or_all_together` |  |
 | CMP-11 | Should | Done | `tests/test_availability.py::test_cmp11_a_day_shift_spreads_a_batch_over_the_week`; `tests/test_availability.py::test_cmp11_the_job_in_hand_is_finished_or_paused_at_the_end_of_a_shift`; `tests/test_availability.py::test_cmp11_a_shift_may_staff_fewer_servers` |  |

@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 594 tests).
+and each is traced to a test (`uv run pytest`, 597 tests).
 
 ## Install
 
@@ -591,6 +591,14 @@ A Server or Delay can write item attributes when it is done: `set: {done: {expr:
 (constants and distributions too). With a FanOut on `rules` after it, a job counts its rounds and
 goes back to the queue until they are done, as a worker job does that handles one batch and puts
 its continuation at the back. A model with such a loop needs a duration, even when the loop ends.
+
+### Levels: amounts that build up
+
+`levels: {stored: 0}` at the top of a model declares an amount. A Server or Delay adds to it when
+it is done (`add: {stored: {expr: "item.attrs['chunks']"}}`), and any expression reads it as
+`levels.stored`, so a service time can grow with what has already been stored. Each level is
+reported with its final, mean and highest value, and `levels.stored.final` is a metric. A level
+is state: a warm-up does not put it back. `--override levels.stored=500000` starts it part full.
 
 ### Distributions and expressions in YAML
 

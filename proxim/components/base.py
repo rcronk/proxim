@@ -759,16 +759,21 @@ class Component:
 
     def apply_set(self, item: Item) -> None:
         """Write the `set` parameter's attributes onto the item (a component that has one calls this)."""
-        raw = self.values.get("set")
-        if not raw:
+        raw, more = self.values.get("set"), self.values.get("add")
+        if not raw and not more:
             return
         rules = self.__dict__.get("_set_rules")
         if rules is None:
-            if not isinstance(raw, dict):
-                raise ModelError(f"{self.full_name}: set must be a mapping of attribute names to values, got {raw!r}")
-            rules = self._set_rules = [(str(k), resolve_attr(v)) for k, v in raw.items()]
+            rules = self._set_rules = [(str(k), resolve_attr(v)) for k, v in (raw or {}).items()]
+            self._add_rules = [(str(k), resolve_attr(v)) for k, v in (more or {}).items()]
+            unknown = [k for k, _v in self._add_rules if k not in self.ctx.levels]
+            if unknown:
+                raise ModelError(f"{self.full_name}: add names {unknown[0]!r}, which is not one of the model's levels "
+                                 f"({', '.join(self.ctx.levels.names()) or 'it has none: declare it under levels:'})")
         for k, v in rules:
             item.attrs[k] = self.evaluate(v, item, rng=self.rng_for("set"))
+        for k, v in self._add_rules:
+            self.ctx.levels.add(k, float(self.evaluate(v, item, rng=self.rng_for("add"))), self.now)
 
     def sample(self, name: str, item: Item | None = None) -> Any:
         v = self.values.get(name)
@@ -790,7 +795,8 @@ class Component:
             return v.sample(rng)
         if isinstance(v, Expression):
             try:
-                return v.evaluate({"item": item, "state": self.state, "params": self._params_ns, "now": self.now},
+                return v.evaluate({"item": item, "state": self.state, "params": self._params_ns, "now": self.now,
+                                   "levels": self.ctx.levels},
                                   rng=rng)
             except ExpressionError as e:
                 raise ModelError(f"{self.full_name}: {e}") from None

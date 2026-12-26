@@ -26,7 +26,9 @@ class Results:
                  stop_reason: str, event_count: int, wall_seconds: float, end_time: float, measured_time: float,
                  components: dict[str, dict], resources: dict[str, dict], items: dict[str, dict],
                  wip: dict[str, dict], throughput: float, event_log=None,
-                 last_completion: float | None = None, random_streams: int | None = None, cost: dict | None = None):
+                 last_completion: float | None = None, random_streams: int | None = None, cost: dict | None = None,
+                 levels: dict | None = None):
+        self.levels = levels or {}                  # the model's levels: final, mean, max and a series each
         self.cost = cost                            # the run priced by the model's costs section, or None
         self.model = model
         self.model_dict = model_dict
@@ -56,6 +58,8 @@ class Results:
             "random_streams": self.random_streams, "throughput": self.throughput,
             "components": self.components, "resources": self.resources, "items": self.items, "wip": self.wip,
         }
+        if self.levels:
+            d["levels"] = self.levels
         if self.cost is not None:
             d["cost"] = self.cost
         if include_model:
@@ -101,6 +105,9 @@ class Results:
 
         for key in ("throughput", "components", "resources", "items", "wip"):
             walk(getattr(self, key), key, 0)
+        for name, lv in self.levels.items():
+            for k in ("final", "mean", "max"):
+                out[f"levels.{name}.{k}"] = float(lv[k])
         if self.cost is not None:
             walk(self.cost, "cost", 0, ())
         out["end_time"] = float(self.end_time)
@@ -121,4 +128,4 @@ class Results:
                    measured_time=d.get("measured_time", 0.0), components=d.get("components", {}),
                    resources=d.get("resources", {}), items=d.get("items", {}), wip=d.get("wip", {}),
                    throughput=d.get("throughput", 0.0), last_completion=d.get("last_completion"),
-                   random_streams=d.get("random_streams"), cost=d.get("cost"))
+                   random_streams=d.get("random_streams"), cost=d.get("cost"), levels=d.get("levels"))
