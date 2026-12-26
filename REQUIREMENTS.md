@@ -1024,6 +1024,23 @@ a day: 7.3 measured against 109 busy five-minute windows in 14 days (7.8); the d
 briefing folding in what waits at 07:07, which the model leaves out. A limit ("no slower than") is an input (`constraints`, as in optimize). Open: advise takes
 one benefit metric.
 
+### The advice handed to the system's own developers (2026-12-25)
+
+The user asked for the analysis to go to the home-projects development session, for it to decide
+what to change, and for the result of any change to be tested against the simulation. Sent; filed
+there as issue 417. State on 2026-12-25: nothing changed yet; the droplet's sync timer is installed
+by Ansible and waits for the user's go-ahead; the brain's poll period stays at five minutes.
+
+To do when a go-live time arrives: record the prediction (mean wait from a brain push to the
+droplet's pull about 2.5 min before, about 0.5 min after; apply runs a day, model runs a day and
+the brain's pickup wait unchanged) and check it a week later with
+`examples/home_projects_sync_delay.py` on the droplet's sync-log lines (asked of that session; the
+script has only been tried on a made-up line) and `examples/home_projects_extract.py`.
+
+From 2026-12-26 the five-minute poll may start a morning briefing that failed to launch at 07:07
+(until 11:00; the system's ADR-121). Those runs hold the run lock; they are marked in the system's
+cron log and are to be left out of pickup-wait comparisons.
+
 ### Changes from the cold-drive agent round on the ledger, value by lateness and advise (2026-12-25)
 
 Round 12: a fresh agent with the README and the command line only. Every hand figure matched
