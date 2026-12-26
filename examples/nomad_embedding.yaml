@@ -1,0 +1,75 @@
+name: nomad-embedding
+description: >
+  Project NOMAD's knowledge-base indexing on one home server, from its own admin.log of 2026-12-21 to 12-26
+  (examples/nomad_log_batches.py, examples/nomad_fit.py). A ZIM file is a chain of jobs on a queue with two
+  workers: each job reads 50 entries, embeds their sections one call at a time and stores them, pauses 1 s,
+  and puts its continuation at the back of the queue. Embedding and storing go one at a time whichever job
+  asks (the embedding server takes one request at a time, and the vector store sits on one spinning disk).
+  The time per section is flat until the store holds about 650,000 sections and then grows with every
+  section added: the store has outgrown the memory it is allowed, and the disk is busy 87% of the time.
+levels:
+  stored: 0                       # sections in the vector store
+  per_section: 0.1485             # s to embed and store one, while the store fits in memory (half the 0.297 s a job sees with two taking turns)
+  knee: 650000                    # sections stored when the time starts to grow
+  read_growth: 9                  # s added to reading a batch for each million sections past 800,000 (same disk)
+  growth: 0.879                   # share by which it grows for each million sections past the knee
+resources:
+  workers: {kind: counted, capacity: 2}      # BullMQ concurrency of the file-embeddings queue
+  backend: {kind: exclusive}                 # the embedding server (one request at a time) and the store's disk
+components:
+  - name: files                   # each file: when its first job was queued, the entries it has, sections per batch of 50
+    type: Source
+    params:
+      kind: zim
+      replay:
+        - {at: 0,     attrs: {file: diy,          entries: 180700,   per_batch: 140.2, done: 0}}
+        - {at: 348,   attrs: {file: arduino,      entries: 50200,    per_batch: 131.4, done: 0}}
+        - {at: 557,   attrs: {file: raspberrypi,  entries: 82500,    per_batch: 116.3, done: 0}}
+        - {at: 1865,  attrs: {file: robotics,     entries: 63250,    per_batch: 113.9, done: 0}}
+        - {at: 3510,  attrs: {file: electronics,  entries: 353300,   per_batch: 205.3, done: 0}}
+        - {at: 5855,  attrs: {file: libretexts,   entries: 70150,    per_batch: 0.2,   done: 0}}
+        - {at: 8506,  attrs: {file: gutenberg,    entries: 2050,     per_batch: 2572,  done: 0}}
+        - {at: 11740, attrs: {file: ifixit,       entries: 148700,   per_batch: 136.3, done: 0}}
+        - {at: 53798, attrs: {file: wikipedia,    entries: 20576700, per_batch: 171.1, done: 0}}
+  - name: queue
+    type: Merge
+    params: {inputs: [new, again]}
+  - name: slot
+    type: Seize
+    params: {resource: workers}
+  - name: extract                 # libzim and HTML parsing; slows as the store's reads crowd the same disk
+    type: Delay
+    params: {delay: {expr: "0.8 + levels.read_growth * max(0, levels.stored - 800000) / 1e6"}}
+  - name: embed                   # one call and one upsert per section
+    type: Server
+    params:
+      resource: backend
+      service_time: {expr: "item.attrs['per_batch'] * levels.per_section * (1 + levels.growth * max(0, levels.stored - levels.knee) / 1e6)"}
+      add: {stored: {expr: "item.attrs['per_batch']"}}
+      set: {done: {expr: "item.attrs['done'] + 50"}}
+  - name: pace                    # "Embedding is CPU-only: pacing 1000ms", with the worker's slot still held
+    type: Delay
+    params: {delay: 1}
+  - name: free
+    type: Release
+    params: {resource: workers}
+  - name: more
+    type: FanOut
+    params:
+      policy: rules
+      outputs: [again, finished]
+      rules: [{when: "item.attrs['done'] < item.attrs['entries']", to: again}]
+      default: finished
+  - name: indexed
+    type: Sink
+    params: {keep_items: true}
+connections:
+  - {from: files, to: queue.new}
+  - {from: queue, to: slot}
+  - {from: slot, to: extract}
+  - {from: extract, to: embed}
+  - {from: embed, to: pace}
+  - {from: pace, to: free}
+  - {from: free, to: more}
+  - {from: more.again, to: queue.again}
+  - {from: more.finished, to: indexed}

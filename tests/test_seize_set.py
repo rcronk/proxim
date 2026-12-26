@@ -162,3 +162,16 @@ def test_cmp15_mistakes_with_levels_are_named():
         Model.from_dict(filling({"levels": {"a-b": 0}}))
     with pytest.raises(ProximError, match="starting amount must be a number"):
         Model.from_dict(filling({"levels": {"stored": "lots"}}))
+
+
+def test_the_nomad_embedding_model_follows_the_six_days_it_was_measured_on():
+    """examples/nomad_embedding.yaml against the server's log: sections stored after 2, 4 and 5.65 days were
+    1,054,521, 1,655,600 and 2,083,147. The model is within 8% at each."""
+    from pathlib import Path
+    m = Model.load(str(Path(__file__).resolve().parent.parent / "examples" / "nomad_embedding.yaml"))
+    for hours, measured in ((48, 1054521), (96, 1655600), (135.7, 2083147)):
+        r = m.run(duration=hours * 3600)
+        assert r.levels["stored"]["final"] == pytest.approx(measured, rel=0.08)
+    still = m.with_overrides({"levels.growth": 0, "levels.read_growth": 0}).run(duration=135.7 * 3600)
+    assert still.levels["stored"]["final"] > 1.4 * r.levels["stored"]["final"]
+    assert any(p["path"] == "levels.growth" for p in m.parameters())

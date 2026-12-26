@@ -962,6 +962,10 @@ class Model:
                     out.append({"path": f"resources.{name}.{field}", "component": f"resources.{name}", "param": field,
                                 "type": f"resource:{spec['kind']}", "dimension": dim, "kind": "quantity",
                                 "value": spec[field], "default": None, "description": ""})
+        for name, value in self.levels.items():
+            out.append({"path": f"levels.{name}", "component": "levels", "param": name, "type": "level",
+                        "dimension": "dimensionless", "kind": "quantity", "value": value, "default": None,
+                        "description": "the amount this level starts at"})
         return out
 
     def __repr__(self) -> str:

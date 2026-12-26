@@ -1794,3 +1794,54 @@ efficient list, the measured ranges). What it found (`tests/test_agent_round13.p
 Not changed: a blank duration in a csv row is still counted as a record; `--watch =lower` gives the
 unknown-metric message for an empty name; a quiet last block of a replay list cannot be said (the
 list ends at its last item).
+
+### A third-party system: Project NOMAD's knowledge-base indexing on the home server (2026-12-26)
+
+Asked for by the user: an open-source project with many moving parts, running on their own
+server. Read only: the code in `~/src/project-nomad`, and on the server the admin log, the
+cgroup counters and `/proc` (no sudo, nothing changed, nothing started). The log was copied to
+`~/ci-history/nomad/` and stays out of this repository; only timings are kept here.
+
+What was measured (2026-12-21 00:17 to 2026-12-26 21:07 UTC, 135.7 h):
+
+| Fact | Value |
+|---|---|
+| Batches of 50 entries done | 14,929 (110 an hour) |
+| Sections embedded and stored | 2.08 million |
+| Jobs at once | 2 (the queue's concurrency); files take turns, a batch waits 112 s on average for its next turn |
+| Time a job spends per section | 0.30 s until about 650,000 are stored, then 0.26 s more for each further million; 0.67 s at 2.0 million |
+| Time to read a batch from the ZIM | 0.8 s at the start, 10 s and more at 1.4 million stored |
+| The data disk (one spinning disk holding the ZIMs and the vector store) | busy 87% of the time since boot; the system is stalled on I/O about 70% of the time; CPU idle 30 to 45% |
+| Who reads it | the vector store: 340 reads a second in a 30 s sample, the indexer 1; the store keeps 3.1 GB of its 17 GB in memory and has re-read 72 million evicted pages |
+| The 1 s pause between batches | 3.7 h of the 135.7 |
+| Wikipedia | 120,900 of about 19 million entries after 120.8 h |
+
+What the tool lacked, added with tests (`tests/test_seize_set.py`):
+
+| Lacked | Now |
+|---|---|
+| An item could not hold a resource across components (a worker's slot through reading, embedding and a pause) | `Seize` and `Release` (CMP-13) |
+| A job could not go round a counted number of times (a batch job that queues its own continuation) | `set` on Server and Delay (CMP-14), with a FanOut on rules |
+| No amount that builds up, for a service time to depend on (the store slows as it grows) | `levels`, `add`, `levels.<name>` in expressions (CMP-15) |
+| A component could not carry named figures of the modeller's own for its expressions | A level nothing adds to is such a figure: readable everywhere, listed by `parameters()`, overridable as `levels.<name>` |
+
+The model (`examples/nomad_embedding.yaml`) against the log, sections stored: +6.8% at 24 h,
++1.6% at 48 h, +3.8% at 72 h, +6.1% at 96 h, +4.2% at 120 h, +5.7% at the end. Fitted on the
+first 1.4 million sections alone (three days), it predicts the last three days within 3%
+(+2.9%, -1.5%, -1.5%). The two fits disagree on the growth (0.26 and 0.52 s per million), so
+anything far past 2 million is a range, and a line carried 35 times past its data is not a
+forecast: it says only which way things go.
+
+What the model says (`examples/nomad_forecast.py`):
+
+| Case | Everything but Wikipedia | Wikipedia |
+|---|---|---|
+| As it is | 16 to 23 days | not in 3 years (15 to 18 million of about 73 million sections after a year) |
+| The store's slowdown gone (in memory, or on the SSD) | 7 days | 135 days |
+| The same, without the 1 s pause | 7 days | 130 days |
+| The same, sections stored twice as fast | 3 days | 72 days |
+
+Not known, and said so: whether two jobs at once gain anything over one (both slots were always
+busy, and the embedding server takes one request at a time); how much of the 0.15 s per section
+is the embedding and how much the store; what sending 8 sections per call, which the code
+allows and ZIMs do not use, would save. The last two need the real parts timed.
