@@ -497,6 +497,19 @@ def cmd_optimize(a) -> int:
     return 0
 
 
+def cmd_advise(a) -> int:
+    from .advise import advise
+    m = _load_model(a)
+    cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
+    res = advise(m, _val(a.space), cfg, a.benefit, a.better, a.cost, a.per, a.count, a.method, a.trials,
+                 a.replications, a.seed, tolerance=a.tolerance, check_ranges=not a.no_ranges, parallel=not a.no_parallel)
+    if a.format == "json":
+        _emit(res, "json")
+    else:
+        print(res["text"])
+    return 0
+
+
 IMPORTERS = {"csv": import_csv, "github_actions": import_github_actions, "gitlab_ci": import_gitlab_ci, "fio": import_fio,
              "blktrace": import_blktrace, "iperf3": import_iperf3, "ping": import_ping}
 
@@ -1076,6 +1089,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.add_argument("--no-parallel", action="store_true")
     p.set_defaults(fn=cmd_optimize)
+
+    p = sub.add_parser("advise", help="what to change, given what things cost and what they buy")
+    p.add_argument("model")
+    p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
+    run_args(p)
+    p.add_argument("--benefit", required=True, help="the metric that says how well the system does (a latency, a throughput)")
+    p.add_argument("--better", choices=["lower", "higher"], default=None, help="default: lower for a time, higher otherwise")
+    p.add_argument("--space", required=True, help="YAML/JSON: {path: [values]} or {path: {type: float, low: 1, high: 8, steps: 5}}")
+    p.add_argument("--cost", default="cost.spend", help="the metric to pay with (default cost.spend: capacity and use)")
+    p.add_argument("--per", default="30 d", help="the length of time costs are quoted for (default 30 d)")
+    p.add_argument("--count", default=None, help="the metric counting the items the benefit is about, for a price per item")
+    p.add_argument("--method", choices=["grid", "random"], default="grid")
+    p.add_argument("--trials", type=int, default=25, help="settings tried with --method random")
+    p.add_argument("--replications", type=int, default=3)
+    p.add_argument("--tolerance", type=float, default=0.02, help="a setting costs 'no more' within this share of the cost now")
+    p.add_argument("--no-ranges", action="store_true", help="do not rerun at the ends of the ranges the costs state")
+    p.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    p.add_argument("--no-parallel", action="store_true")
+    p.set_defaults(fn=cmd_advise)
 
     p = sub.add_parser("import", help="import measurements", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=(
         "kinds:\n"

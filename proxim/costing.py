@@ -32,6 +32,9 @@ PER_MINUTE = {"per_minute": "per_hour", "per_busy_minute": "per_busy_hour", "hol
 NO_SERVERS = ("Source", "Sink")
 COMPONENT_KEYS = PLACE_KEYS + ("per_left", "per_tick")
 SECTIONS = {"components": COMPONENT_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS}
+SOURCES = ("measured", "list", "assumed")          # where an amount comes from: records, a price list, a guess
+LEDGER_KEYS = ("source", "low", "high", "note")
+CURVE_KEYS = ("full", "until", "zero_at")
 _NEAR = {"hourly": "per_hour", "cost_per_hour": "per_hour", "rate": "per_hour", "cost_per_item": "per_item",
          "per_use": "per_item", "busy": "per_busy_hour", "per_hour_busy": "per_busy_hour", "revenue": "value",
          "price": "value", "holding": "holding_per_hour", "wait_per_hour": "waiting_per_hour",
@@ -44,6 +47,64 @@ def _hint(key: str, known) -> str:
     return f"; did you mean {near!r}?" if near in known else ""
 
 
+def _number(v: Any, where: str) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ModelError(f"{where}: {v!r} is not a number (amounts are plain numbers; "
+                         "name the currency once under costs.currency)")
+    return float(v)
+
+
+def _provenance(d: dict, where: str, scale: float = 1.0) -> dict:
+    """Where an amount comes from and how far off it may be: {source, low, high, note}."""
+    out: dict[str, Any] = {}
+    src = d.get("source")
+    if src is not None:
+        if src not in SOURCES:
+            raise ModelError(f"{where}.source: {src!r} is not one of {', '.join(SOURCES)} (measured: from the "
+                             "system's own records; list: a published price; assumed: a guess, give it low and high)")
+        out["source"] = src
+    for k in ("low", "high"):
+        if d.get(k) is not None:
+            out[k] = _number(d[k], f"{where}.{k}") * scale
+    if "low" in out and "high" in out and out["high"] < out["low"]:
+        raise ModelError(f"{where}: high ({out['high']:g}) is below low ({out['low']:g})")
+    if d.get("note") is not None:
+        out["note"] = str(d["note"])
+    return out
+
+
+def _curve(v: dict, where: str) -> dict:
+    """What an item is worth by how long it took: `full` when done within `until`, falling in a straight line
+    to nothing at `zero_at` (nothing at once after `until` when there is no `zero_at`)."""
+    from .units import UnitError, to_base
+    if "until" not in v:
+        raise ModelError(f"{where}: a value that depends on lateness is {{full: 5, until: 5 min, zero_at: 1 h}}: "
+                         "worth `full` when done within `until`, nothing from `zero_at` on")
+    out: dict[str, Any] = {"full": _number(v["full"], f"{where}.full")}
+    for k in ("until", "zero_at"):
+        if v.get(k) is None:
+            continue
+        try:
+            out[k] = float(to_base(v[k], "time"))
+        except (UnitError, TypeError, ValueError):
+            raise ModelError(f"{where}.{k}: {v[k]!r} is not a time (like 5 min)") from None
+    if out.get("zero_at") is not None and out["zero_at"] < out["until"]:
+        raise ModelError(f"{where}: zero_at is before until")
+    return out
+
+
+def worth(value: Any, latency) -> float:
+    """What the items with these latencies earned under a value (a number, or a curve by lateness)."""
+    import numpy as np
+    lat = np.asarray(latency, dtype=float)
+    if not isinstance(value, dict):
+        return float(value) * lat.size
+    full, until, zero = value["full"], value["until"], value.get("zero_at")
+    if zero is None or zero <= until:
+        return float(full * np.count_nonzero(lat <= until))
+    return float(full * np.clip((zero - lat) / (zero - until), 0.0, 1.0).sum())
+
+
 def read(costs: Any) -> dict | None:
     """Check the shape of a `costs:` section and return a clean copy (None when there is nothing in it)."""
     if costs is None:
@@ -51,10 +112,20 @@ def read(costs: Any) -> dict | None:
     if not isinstance(costs, dict):
         raise ModelError("costs must be a mapping with components, resources, items and currency")
     out: dict[str, Any] = {}
+    ledger: dict[str, dict] = {}
     for key, value in costs.items():
         if key == "currency":
             if value is not None:
                 out["currency"] = str(value)
+            continue
+        if key == "ledger":
+            if value is not None and not isinstance(value, dict):
+                raise ModelError("costs.ledger maps an amount's path to where it comes from, like "
+                                 "{components.machines.per_hour: {source: measured}}")
+            for path, d in (value or {}).items():
+                if not isinstance(d, dict) or set(d) - set(LEDGER_KEYS):
+                    raise ModelError(f"costs.ledger.{path} is {{source, low, high, note}}, not {d!r}")
+                ledger[str(path)] = _provenance(d, f"costs.ledger.{path}")
             continue
         if key not in SECTIONS:
             raise ModelError(f"costs: unknown section {key!r}{_hint(key, [*SECTIONS, 'currency'])} "
@@ -70,11 +141,31 @@ def read(costs: Any) -> dict | None:
                                  f"not {amounts!r}")
             entry = {}
             for k, v in amounts.items():
+                scale = 1.0
                 if k in PER_MINUTE and PER_MINUTE[k] in SECTIONS[key]:
-                    if isinstance(v, (int, float)) and not isinstance(v, bool):
-                        k, v = PER_MINUTE[k], v * 60.0
-                    else:
-                        k = PER_MINUTE[k]
+                    k, scale = PER_MINUTE[k], 60.0
+                where = f"costs.{key}.{name}.{k}"
+                if isinstance(v, dict) and k in SECTIONS[key]:
+                    # an amount with where it comes from: {amount: 0.2, source: measured, low: 0.1, high: 0.3}
+                    prov = _provenance(v, where, scale)
+                    if k == "value" and "full" in v:
+                        extra = set(v) - set(CURVE_KEYS) - set(LEDGER_KEYS)
+                        if extra:
+                            raise ModelError(f"{where}: unknown key {sorted(extra)[0]!r} (a value by lateness has "
+                                             f"{', '.join(CURVE_KEYS)}; and {', '.join(LEDGER_KEYS)})")
+                        if prov:
+                            ledger[f"{key}.{name}.{k}"] = prov
+                        entry[k] = _curve(v, where)
+                        continue
+                    extra = set(v) - {"amount"} - set(LEDGER_KEYS)
+                    if extra or "amount" not in v:
+                        raise ModelError(f"{where}: an amount with its source is {{amount: 10, source: measured}} "
+                                         f"(source is one of {', '.join(SOURCES)}; low and high bound a guess), not {v!r}")
+                    if prov:
+                        ledger[f"{key}.{name}.{k}"] = prov
+                    v = v["amount"]
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    v = v * scale
                 if k not in SECTIONS[key]:
                     raise ModelError(f"costs.{key}.{name}: unknown amount {k!r}{_hint(k, SECTIONS[key])} "
                                      f"(known: {', '.join(SECTIONS[key])})")
@@ -90,7 +181,27 @@ def read(costs: Any) -> dict | None:
                 section[str(name)] = entry
         if section:
             out[key] = section
-    return out if any(k in out for k in SECTIONS) else None
+    if not any(k in out for k in SECTIONS):
+        return None
+    for path, prov in ledger.items():
+        parts = path.split(".")
+        if len(parts) != 3 or parts[2] not in ((out.get(parts[0]) or {}).get(parts[1]) or {}):
+            raise ModelError(f"costs.ledger names {path!r}, which is not an amount in costs "
+                             "(a path is <components|resources|items>.<name>.<amount>)")
+        cur = out[parts[0]][parts[1]][parts[2]]
+        cur = cur["full"] if isinstance(cur, dict) else cur
+        if prov.get("low", cur) > cur or prov.get("high", cur) < cur:
+            raise ModelError(f"costs.{path}: {cur:g} is outside its own range "
+                             f"({prov.get('low', cur):g} to {prov.get('high', cur):g})")
+    if ledger:
+        out["ledger"] = ledger
+    return out
+
+
+def ranges(costs: dict | None) -> dict[str, tuple[float, float]]:
+    """The amounts that carry a range: 'costs.<section>.<name>.<amount>' -> (low, high)."""
+    return {f"costs.{path}": (p["low"], p["high"]) for path, p in ((costs or {}).get("ledger") or {}).items()
+            if "low" in p and "high" in p and p["high"] > p["low"]}
 
 
 def check_names(costs: dict | None, components: dict, resources: dict, shared: dict[str, str]) -> list[str]:
@@ -154,7 +265,21 @@ def set_path(costs: dict | None, parts: list[str], value: Any) -> dict | None:
     if len(parts) != 3 or parts[0] not in SECTIONS:
         raise ModelError("a cost override is costs.<components|resources|items>.<name>.<amount>, like "
                          "costs.components.machines.per_hour")
-    c.setdefault(parts[0], {}).setdefault(parts[1], {})[parts[2]] = value
+    entry = c.setdefault(parts[0], {}).setdefault(parts[1], {})
+    if isinstance(entry.get(parts[2]), dict) and isinstance(value, (int, float)) and not isinstance(value, bool):
+        entry[parts[2]] = {**entry[parts[2]], "full": value}      # a value by lateness keeps its shape
+    else:
+        entry[parts[2]] = value
+    led = c.get("ledger") or {}
+    prov = led.get(".".join(parts))
+    if prov and isinstance(value, (int, float)) and not isinstance(value, bool):
+        # the override may step outside the stated range (that is how a range is explored): widen it to hold
+        if "low" in prov:
+            prov["low"] = min(prov["low"], value)
+        if "high" in prov:
+            prov["high"] = max(prov["high"], value)
+    if value is None:
+        led.pop(".".join(parts), None)
     return read(c)
 
 
@@ -163,7 +288,8 @@ def _servers(stats: dict) -> float:
     return float(cap) if isinstance(cap, (int, float)) and cap else 1.0
 
 
-def compute(costs: dict | None, components: dict, resources: dict, items: dict, wip: dict, measured: float) -> dict | None:
+def compute(costs: dict | None, components: dict, resources: dict, items: dict, wip: dict, measured: float,
+            latencies: dict | None = None) -> dict | None:
     """Price a run from its statistics over the measured time."""
     if not costs:
         return None
@@ -213,15 +339,26 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
         in_system = float((wip.get(kind) or {}).get("mean") or 0.0) * hours   # item-hours in the system
         wait = (items.get(kind) or {}).get("wait") or {}
         waited = float(wait.get("mean") or 0.0) * float(wait.get("count") or 0) / HOUR   # in queues, completed items
-        row = {"completed": done, "revenue": amounts.get("value", 0.0) * done,
+        value = amounts.get("value", 0.0)
+        if isinstance(value, dict):
+            lat = (latencies or {}).get(kind)
+            earned = worth(value, lat if lat is not None else [])
+            in_time = sum(1 for x in (lat if lat is not None else []) if x <= value["until"])
+        else:
+            earned, in_time = value * done, None
+        row = {"completed": done, "revenue": earned,
                "holding": amounts.get("holding_per_hour", 0.0) * in_system
                           + amounts.get("waiting_per_hour", 0.0) * waited,
                "item_hours": in_system, "waiting_hours": waited}
+        if in_time is not None:
+            row["in_time"] = (in_time / done) if done > 0 else None      # share done within the value's `until`
         revenue += row["revenue"]
         holding += row["holding"]
         out["items"][kind] = row
     completed = sum(float(v.get("completed") or 0) for v in items.values())
     total = spend + holding
+    if costs.get("ledger"):
+        out["ledger"] = copy.deepcopy(costs["ledger"])
     out.update({"spend": spend, "holding": holding, "total": total, "revenue": revenue, "net": revenue - total,
                 "per_hour": total / hours if hours > 0 else None,
                 "net_per_hour": (revenue - total) / hours if hours > 0 else None,

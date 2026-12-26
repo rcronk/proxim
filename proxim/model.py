@@ -568,7 +568,8 @@ class Model:
             wip[kind] = {"mean": m.time_weighted_mean(now), "max": m.max, "current": m.current,
                          "series": downsample(m.series())}
         total = sum(ctx.completed.values())
-        cost = costing.compute(self.costs, components, resources, items, wip, measured)
+        cost = costing.compute(self.costs, components, resources, items, wip, measured,
+                               {kind: m.values for kind, m in ctx.latency.items()})
         try:
             model_dict = self.to_dict()
         except ModelError:

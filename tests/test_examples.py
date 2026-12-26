@@ -114,3 +114,17 @@ def test_the_loop_on_a_real_system_finds_what_drifted_and_refits_it():
     s.set_parameter(now, "brain_run.service_time", specs["apply-inbox"]["params"]["service_time"])
     s.set_parameter(now, "droplet_commit.service_time", specs["droplet-commit"]["params"]["service_time"])
     assert check(now)["score"] < 0.15 < before["score"]
+
+
+def test_advice_on_the_home_projects_model_separates_the_free_change_from_the_trade():
+    # EXP-9 on the real system's model: the droplet's sync timer is free, the brain's poll period is not
+    from proxim.advise import advise
+    from proxim.model import Model
+    m = Model.load(ROOT / "examples" / "home_projects.yaml")
+    assert m.costs["ledger"]["items.event.holding_per_hour"]["source"] == "assumed"
+    r = advise(m, {"brain_poll.period": [120, 300], "droplet_sync.period": [60, 300]}, {"duration": "29 d", "warmup": "1 d"},
+               "items.event.latency.p50", replications=2, check_ranges=False)
+    assert r["no_regret"]["changes"] == {"droplet_sync.period": 60} and abs(r["no_regret"]["extra_cost"]) < 1
+    step = r["dearer"][0]
+    assert step["changes"] == {"brain_poll.period": 120} and 3 < step["extra_cost"] < 20
+    assert 0.1 < step["breakeven_per_item_hour"] < 1.5

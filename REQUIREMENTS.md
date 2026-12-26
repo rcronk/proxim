@@ -204,6 +204,11 @@ proposed spec via DST-3.
   (via an existing library). Objectives may be any reported metric or a
   weighted combination with constraints.
 - EXP-5 Must run replications in parallel across processes.
+- EXP-9 Should (added 2026-12-25): say what to change from the model's costs and one metric of
+  benefit, with no objective chosen beforehand: the change that does better and costs no more;
+  the cheapest step to each next level of benefit with its price per item; and, where the
+  benefit is priced, the best net checked at both ends of every amount that states a range,
+  naming the amount and the trade when the answer depends on one.
 - EXP-6 Must persist experiment results (parquet or SQLite) with the full
   model and seeds so any result is reproducible.
 
@@ -990,6 +995,29 @@ time; `5d12h` is not a duration; no "serve the queue out before closing"; `analy
 carries no working-time fields (they are metrics); overtime (`able` above `on_duty`) has no
 figure of its own.
 
+### Costs and benefits decide (2026-12-25)
+
+Stated by the user: "figure out costs of each part of the system and just drive costs down rather
+than arbitrarily picking a metric to minimize"; "cost and benefit and then minimize cost for the
+benefit"; "I want this to be automatic and optimize the right things given all the costs and
+benefits". Decided: one objective, benefit less cost, in money; time becomes money through what is
+waiting. Costs come from records and carry their source; a benefit nobody has priced is not asked
+for as a number: the tool finds what holds across its range and puts what is left as a concrete
+trade.
+
+| Requirement | Where | Checked by |
+|---|---|---|
+| ANA-7b: an amount carries `source` (measured, list, assumed), `low`, `high`, `note`; the report sorts parts by cost with share and source | `proxim/costing.py` (`read`, `ranges`, `costs.ledger`), `analysis.cost_lines` | `tests/test_advise.py` (ledger, per-minute range, six bad entries) |
+| ANA-7c: an item's value by lateness (`full`, `until`, `zero_at`), priced from each item's own latency; share done in time | `costing.worth`, `compute(latencies=)` | `tests/test_advise.py` (cliff, slope, a run, an override keeps the curve) |
+| EXP-9: `advise` (CLI, MCP tool, `proxim/advise.py`): no-regret change, ladders up and down with price per item and the break-even worth of an item's hour, priced best with range check, `recommended` | `proxim/advise.py` | `tests/test_advise.py` (free change found with no price; sure and unsure ranges, each end agreeing with a run of its own; errors; session and command line), `tests/test_examples.py` (the home-projects model) |
+
+On the home-projects model (ledger in `examples/home_projects.yaml`, from the system's token log,
+its price table and the droplet's size; an hour of an event's waiting assumed, 0.05 to 2): the
+droplet's sync period to one minute is free and in every answer; the brain's poll period is the
+trade (figures in the README). Open: the share of apply runs that call the model is taken as
+constant across poll periods; advise takes one benefit metric; a constraint ("no slower than")
+is not yet an input.
+
 ### Cost (2026-12-24, second of the four directions)
 
 ANA-7: `proxim/costing.py`, `tests/test_costing.py`. A model's `costs:` section prices the run
@@ -1440,7 +1468,7 @@ Session, breakage cases) and reported 16 friction points; all are fixed with tes
 | Next test of usefulness | After the loop and CI models, "find a busy system first": a saturated local disk (queue depths 1 to 128) to prove the tool on a system under load. Done; held-out depths predicted within 6% IOPS and 3% latency. |
 | Agent-driven usability rounds | After each batch of features a fresh agent drives the tool (CLI and MCP) on a real model without help; every friction point becomes a fix with a test and a row in section 10. Three rounds so far (13 + 21 items after the first). |
 | Software-in-the-loop | Stated in full on 2026-12-22 and promoted from the ENG-7 "May" to its own group (SIL-1..8); implemented the same day. |
-| Private data | The home-projects repository stays private; only timing summaries and timestamps cross into proxim files, never addresses, names, phone numbers or credentials. |
+| Private data | The home-projects repository stays private; only timing summaries, timestamps and (2026-12-25) cost per run from token totals cross into proxim files, never addresses, names, phone numbers or credentials. |
 | Production systems | proxim reads the real systems (logs, health endpoints) and never changes them; a change to the poller or the droplet goes through a pull request in the home-projects repository, and the user applies it. |
 | Overnight work | When asked to "keep busy overnight", work is committed and pushed as it lands, with a self-contained report in the morning and no check-ins in between. |
 | Diagrams | Stated 2026-12-22: diagrams with bottleneck colouring, callouts, item and distribution icons, and an animation of items flowing, both to teach how a system works and to check the model is set up as intended. Promoted to requirement group VIS (section 5.13); implemented the same day. |

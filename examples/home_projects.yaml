@@ -76,6 +76,24 @@ components:
     params: {resource: run_lock}
   - name: briefing_done
     type: Sink
+# What the parts cost, each amount with where it comes from. The household is on a subscription, so these are not
+# dollars paid: they are the system's use of the subscription's allowance, priced at the API's list prices
+# (the token log of the last two weeks and the price table, both in the system's repository).
+# Try: proxim advise examples/home_projects.yaml --duration "29 d" --warmup "1 d" --benefit items.event.latency.p50 \
+#        --space '{brain_poll.period: [60, 120, 300, 600, 1800], droplet_sync.period: [60, 120, 300]}'
+costs:
+  currency: USD
+  components:
+    brain_run:                        # 64 runs called the model in 14 days, about 0.29 each; the other runs fold in code
+      per_item: {amount: 0.174, source: measured, low: 0.12, high: 0.29,
+                 note: "0.29 a model run times the 60% of runs that call the model; the share may change with the poll period"}
+    briefing_run:                     # 13 briefings in 14 days, 0.49 M tokens written to the cache each
+      per_item: {amount: 2.15, source: measured}
+    droplet_sync:                     # the droplet itself, 6 a month, put on its one timer
+      per_hour: {amount: 0.0082, source: list}
+  items:
+    event:                            # what an hour of an event waiting to reach the phone is worth: nobody has said
+      holding_per_hour: {amount: 0.3, source: assumed, low: 0.05, high: 2}
 connections:
   - {from: phone_capture, to: phone_to_droplet}
   - {from: phone_to_droplet, to: droplet_commit}

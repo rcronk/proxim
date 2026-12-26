@@ -1,0 +1,142 @@
+"""EXP-9: what to change given costs and benefits; the cost ledger (ANA-7b); a value that depends on lateness (ANA-7c)."""
+import pytest
+
+from proxim import costing
+from proxim.advise import AdviseError, advise
+from proxim.errors import ModelError
+from proxim.mcp_server import Session
+from proxim.model import Model
+
+
+def shop(costs, service=8.0, capacity=1):
+    return Model.from_dict({"name": "shop", "components": [
+        {"name": "src", "type": "Source", "params": {"interarrival": {"dist": "exponential", "mean": 10}, "kind": "job"}},
+        {"name": "m", "type": "Server", "params": {"service_time": {"dist": "exponential", "mean": service},
+                                                   "capacity": capacity}},
+        {"name": "out", "type": "Sink"}],
+        "connections": [{"from": "src", "to": "m"}, {"from": "m", "to": "out"}], "costs": costs})
+
+
+def test_ana7b_an_amount_carries_its_source_and_range():
+    m = shop({"components": {"m": {"per_hour": {"amount": 6, "source": "list"},
+                                   "per_minute": 0, "per_item": {"amount": 0.1, "source": "assumed", "low": 0.05, "high": 0.3}}}})
+    assert m.costs["components"]["m"]["per_item"] == 0.1
+    assert m.costs["ledger"]["components.m.per_item"] == {"source": "assumed", "low": 0.05, "high": 0.3}
+    assert costing.ranges(m.costs) == {"costs.components.m.per_item": (0.05, 0.3)}
+    assert Model.from_dict(m.to_dict()).costs == m.costs                       # it survives a round trip
+    r = m.run(duration=3600, seed=1)
+    from proxim.analysis import cost_lines
+    text = "\n".join(cost_lines(r.cost))
+    assert "the price is" in text and "assumed (0.05 to 0.3)" in text and "share of spend" in text
+
+
+def test_ana7b_a_range_by_the_minute_is_kept_by_the_hour():
+    m = shop({"items": {"job": {"holding_per_minute": {"amount": 1, "source": "assumed", "low": 0.5, "high": 2}}}})
+    assert m.costs["items"]["job"]["holding_per_hour"] == 60
+    assert costing.ranges(m.costs) == {"costs.items.job.holding_per_hour": (30, 120)}
+
+
+@pytest.mark.parametrize("bad, says", [
+    ({"components": {"m": {"per_hour": {"amount": 6, "source": "guess"}}}}, "measured, list, assumed"),
+    ({"components": {"m": {"per_hour": {"amount": 6, "low": 7, "high": 9}}}}, "outside its own range"),
+    ({"components": {"m": {"per_hour": {"source": "list"}}}}, "amount: 10"),
+    ({"components": {"m": {"per_hour": 6}}, "ledger": {"components.m.per_item": {"source": "list"}}}, "not an amount"),
+    ({"items": {"job": {"value": {"full": 5}}}}, "until"),
+    ({"items": {"job": {"value": {"full": 5, "until": "1 h", "zero_at": "5 min"}}}}, "zero_at is before until"),
+])
+def test_ana7b_a_bad_ledger_entry_says_what_is_wrong(bad, says):
+    with pytest.raises(ModelError, match=says):
+        shop(bad)
+
+
+def test_ana7c_value_falls_with_lateness():
+    assert costing.worth(5, [1, 2, 3]) == 15
+    cliff = {"full": 5.0, "until": 60.0}
+    assert costing.worth(cliff, [10, 60, 61]) == 10
+    slope = {"full": 4.0, "until": 60.0, "zero_at": 120.0}
+    assert costing.worth(slope, [30, 90, 120, 500]) == pytest.approx(4 + 2 + 0 + 0)
+
+
+def test_ana7c_a_run_earns_by_how_late_its_items_were():
+    flat = shop({"items": {"job": {"value": 1}}}).run(duration=20000, seed=2)
+    late = shop({"items": {"job": {"value": {"full": 1, "until": "20 s", "zero_at": "60 s"}}}}).run(duration=20000, seed=2)
+    done = flat.cost["items"]["job"]["completed"]
+    assert flat.cost["revenue"] == done
+    share = late.cost["items"]["job"]["in_time"]
+    assert 0.3 < share < 0.9
+    assert share * done < late.cost["revenue"] < done                          # the late ones earn part, or nothing
+    # an override of the amount keeps the curve
+    twice = shop({"items": {"job": {"value": {"full": 1, "until": "20 s", "zero_at": "60 s"}}}}) \
+        .with_overrides({"costs.items.job.value": 2}).run(duration=20000, seed=2)
+    assert twice.cost["revenue"] == pytest.approx(2 * late.cost["revenue"])
+
+
+CFG = {"duration": 40000, "warmup": 2000}
+
+
+def test_exp9_a_change_that_costs_nothing_is_found_without_a_price_of_the_benefit():
+    # a faster setting of the same machine at the same hourly price: no regret; a second machine costs more
+    m = shop({"components": {"m": {"per_hour": 10}}}, service=8.0)
+    r = advise(m, {"m.service_time": {"type": "scale", "low": 0.75, "high": 1.0, "steps": 2}, "m.capacity": [1, 2]},
+               CFG, "items.job.latency.mean", per="1 h", replications=3)
+    assert r["better"] == "lower" and r["count"] == "items.job.completed"
+    free = r["no_regret"]
+    assert free["changes"] == {"m.service_time": 0.75} and abs(free["extra_cost"]) < 1e-6 and free["gain"] > 5
+    assert r["recommended"]["changes"] == free["changes"]
+    step = r["dearer"][0]                                                      # the next level: the second machine
+    assert step["changes"] == {"m.capacity": 2} and step["extra_cost"] == pytest.approx(10, rel=0.01)
+    assert step["per_item"] == pytest.approx(10 / 360, rel=0.1)                # 360 jobs an hour
+    # the step pays when a job's hour is worth more than what it costs per job-hour saved
+    assert step["breakeven_per_item_hour"] == pytest.approx(step["extra_cost"] / (360 * step["gain"] / 3600), rel=0.1)
+    assert "priced" not in r and "Worth doing whatever" in r["text"] and "The trade to judge first" in r["text"]
+
+
+def test_exp9_a_priced_benefit_gives_one_answer_and_says_when_it_depends_on_a_guess():
+    def model(holding):
+        return shop({"components": {"m": {"per_hour": 10}}, "items": {"job": {"holding_per_hour": holding}}}, service=8.0)
+    space = {"m.capacity": [1, 2]}
+    # a job's hour is surely worth much more than the machine: the second machine, at either end of the range
+    sure = advise(model({"amount": 400, "source": "assumed", "low": 200, "high": 800}), space, CFG,
+                  "items.job.latency.mean", per="1 h")
+    assert sure["priced"]["holds"] and sure["priced"]["best"]["changes"] == {"m.capacity": 2}
+    assert sure["recommended"]["changes"] == {"m.capacity": 2} and "both ends" in sure["recommended"]["why"]
+    # the range straddles the break-even (30 s saved on 360 jobs an hour against 10 an hour: about 3.3): it depends, and the trade is put as a question
+    unsure = advise(model({"amount": 100, "source": "assumed", "low": 1, "high": 800}), space, CFG,
+                    "items.job.latency.mean", per="1 h")
+    d = unsure["priced"]["depends_on"][0]
+    assert not unsure["priced"]["holds"] and d["amount"] == "costs.items.job.holding_per_hour"
+    assert d["at_low"]["changes"] == {} and d["at_high"]["changes"] == {"m.capacity": 2}
+    assert d["trade"]["extra_cost"] == pytest.approx(10, rel=0.01) and unsure["recommended"] is None
+    assert "Is that worth it?" in unsure["text"]
+    low, high = (advise(model(v), space, CFG, "items.job.latency.mean", per="1 h")["priced"]["best"]["changes"]
+                 for v in (1, 800))
+    assert low == {} and high == {"m.capacity": 2}                             # each end, run on its own, agrees
+
+
+def test_exp9_needs_costs_and_a_duration():
+    with pytest.raises(AdviseError, match="no costs"):
+        advise(shop(None), {"m.capacity": [1, 2]}, CFG, "items.job.latency.mean")
+    with pytest.raises(AdviseError, match="duration"):
+        advise(shop({"components": {"m": {"per_hour": 1}}}), {"m.capacity": [1, 2]}, {}, "items.job.latency.mean")
+    with pytest.raises(AdviseError, match="benefit"):
+        advise(shop({"components": {"m": {"per_hour": 1}}}), {"m.capacity": [1, 2]}, CFG, "items.job.latency.avg")
+
+
+def test_exp9_through_the_session_and_the_command_line(tmp_path, capsys):
+    s = Session()
+    mid = s.create_model("shop")["model_id"]
+    s.add_component(mid, "src", "Source", {"interarrival": {"dist": "exponential", "mean": 10}, "kind": "job"})
+    s.add_component(mid, "m", "Server", {"service_time": {"dist": "exponential", "mean": 8}})
+    s.add_component(mid, "out", "Sink")
+    s.connect(mid, "src", "m"); s.connect(mid, "m", "out")
+    s.set_costs(mid, {"components": {"m": {"per_hour": 10}},
+                      "items": {"job": {"holding_per_hour": {"amount": 400, "source": "assumed", "low": 200, "high": 800}}}})
+    r = s.advise(mid, {"m.capacity": [1, 2]}, "items.job.latency.mean", per="1 h", duration=40000, warmup=2000)
+    assert r["recommended"]["changes"] == {"m.capacity": 2}
+    assert s.describe_model(r["recommended"]["model_id"])["components"]
+    path = tmp_path / "shop.yaml"
+    shop({"components": {"m": {"per_hour": 10}}}).save(path)
+    from proxim.cli import main
+    assert main(["advise", str(path), "--duration", "40000", "--warmup", "2000", "--benefit", "items.job.latency.mean",
+                 "--space", "{m.capacity: [1, 2]}", "--per", "1 h"]) == 0
+    assert "Costs more and does better" in capsys.readouterr().out

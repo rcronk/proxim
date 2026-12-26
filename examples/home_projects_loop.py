@@ -5,7 +5,8 @@
     3. refit what has drifted
     4. put a real part in place of a modelled one and see whether it changes anything
     5. ask which settings matter, and try them in simulation
-    6. say what to change, what it costs, and what should then be measured
+    6. say what to change from what the parts cost: what is worth doing whatever the benefit is worth,
+       and which trade is the owner's to judge
 
     python examples/home_projects_extract.py ~/src/home-projects 2026-12-21 2026-12-26 examples/data/home_projects_week.csv
     uv run python examples/home_projects_loop.py [examples/data/home_projects_week.csv]
@@ -84,12 +85,9 @@ for i, row in enumerate(t[M[0]]):
     print(f"  {row['scenario']:26s} event to phone p50 {g(M[0]) / 60:4.1f} min  p95 {g(M[1]) / 60:5.1f} min   "
           f"looks a day {(g(M[2]) + g(M[3])) / 27:5.0f}")
 
-print("\n== 6. the trade, priced: a look costs 1, an event waiting costs `w` a minute")
-for w in (2, 10, 50):
-    s.set_costs(now, {"components": {"brain_poll": {"per_tick": 1}, "droplet_sync": {"per_tick": 1}},
-                      "items": {"event": {"holding_per_minute": w}}})
-    o = s.optimize(now, {"brain_poll.period": {"type": "float", "low": 30, "high": 600, "log": True},
-                         "droplet_sync.period": {"type": "float", "low": 30, "high": 600, "log": True}},
-                   "cost.total", duration="28 d", warmup="1 d", trials=24, refine=24, replications=3)
-    p = o["best"]["params"]
-    print(f"  w = {w:3d}: best periods brain {p['brain_poll.period']:4.0f} s, droplet {p['droplet_sync.period']:4.0f} s")
+print("\n== 6. what to change, from what the parts cost (the cost ledger is in home_projects.yaml)")
+a = s.advise(now, {"brain_poll.period": [60, 120, 300, 600, 1800], "droplet_sync.period": [60, 120, 300]},
+             "items.event.latency.p50", duration="29 d", warmup="1 d", replications=3)
+print(a["text"])
+if a["recommended"]:
+    print("needs no one's judgement:", a["recommended"]["changes"], "-", a["recommended"]["why"])

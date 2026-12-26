@@ -494,21 +494,47 @@ def cost_lines(cost: dict | None) -> list[str]:
     lost = any("left" in c for c in (cost.get("components") or {}).values())    # someone prices an item that left
     polled = any("ticks" in c for c in (cost.get("components") or {}).values())
     kinds = ("provided", "busy", "items") + (("left",) if lost else ()) + (("ticks",) if polled else ())
+    ledger = cost.get("ledger") or {}
+
+    def source(prefix: str) -> str:
+        """Where a row's amounts come from: 'measured', 'assumed (0.1 to 0.3)', 'not stated'."""
+        found = []
+        for path, p in ledger.items():
+            if path.startswith(prefix + "."):
+                text = p.get("source") or "not stated"
+                if "low" in p and "high" in p:
+                    text += f" ({p['low']:.4g} to {p['high']:.4g})"
+                if text not in found:
+                    found.append(text)
+        return ", ".join(found) or "not stated"
+
+    spend = cost.get("spend") or 0.0
     for where in ("components", "resources"):
-        for name, c in (cost.get(where) or {}).items():
+        for name, c in sorted((cost.get(where) or {}).items(), key=lambda kv: -(kv[1].get("total") or 0)) if ledger \
+                else (cost.get(where) or {}).items():
             rows.append([name if where == "components" else f"resources.{name}", _count(c.get("server_hours")),
                          _count(c.get("busy_hours")), *(money(c.get(k)) if c.get(k) else "-" for k in kinds),
-                         money(c.get("total"))])
+                         money(c.get("total"))]
+                        + ([f"{100 * (c.get('total') or 0) / spend:.0f}%" if spend > 0 else "-",
+                            source(f"{where}.{name}")] if ledger else []))
     if rows:
         lines += [_table(["where", "server-hours provided", "server-hours busy", "for being there", "for being busy",
                           "for items"] + (["for items that left"] if lost else []) + (["for polling"] if polled else [])
-                         + ["total"], rows), ""]
-    rows = [[kind, _f(int(c.get("completed") or 0)), money(c.get("revenue")) if c.get("revenue") else "-",
-             _count(c.get("item_hours")), _count(c.get("waiting_hours")), money(c.get("holding")) if c.get("holding") else "-"]
+                         + ["total"] + (["share of spend", "the price is"] if ledger else []), rows), ""]
+    timed = any("in_time" in c for c in (cost.get("items") or {}).values())
+    rows = [[kind, _f(int(c.get("completed") or 0)), money(c.get("revenue")) if c.get("revenue") else "-"]
+            + ([f"{100 * c['in_time']:.0f}%" if c.get("in_time") is not None else "-"] if timed else [])
+            + [_count(c.get("item_hours")), _count(c.get("waiting_hours")), money(c.get("holding")) if c.get("holding") else "-"]
+            + ([source(f"items.{kind}")] if ledger else [])
             for kind, c in (cost.get("items") or {}).items()]
     if rows:
-        lines += [_table(["kind", "completed", "value", "item-hours in the system", "of which waiting (completed items)",
-                          "holding and waiting cost"], rows), ""]
+        lines += [_table(["kind", "completed", "value"] + (["done in time for full value"] if timed else [])
+                         + ["item-hours in the system", "of which waiting (completed items)",
+                            "holding and waiting cost"] + (["the price is"] if ledger else []), rows), ""]
+    guesses = [f"costs.{path}" for path, p in ledger.items() if p.get("source") == "assumed" and not ("low" in p and "high" in p)]
+    if guesses:
+        lines += ["Assumed with no range (give low and high, so a recommendation can be checked at both ends): "
+                  + ", ".join(guesses) + ".", ""]
     lines += ["Totals grow with the length of the run: compare runs by the per-hour and per-item figures.", ""]
     return lines
 

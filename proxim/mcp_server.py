@@ -25,6 +25,7 @@ from .importers import (MeasurementRun, import_csv, import_github_actions, impor
                         import_ping, propose_specs as _propose, fetch_github_actions)
 from .model import Model, component_from_dict
 from .optimize import optimize as _optimize
+from .advise import advise as _advise
 from .results import Results
 from .specs import Spec, SpecError, default_library
 from .units import to_base, UnitError
@@ -692,6 +693,34 @@ class Session:
         res["optimization_id"] = oid
         return res
 
+    @_guard
+    def advise(self, model_id: str, space: dict, benefit: str, better: str | None = None, cost: str = "cost.spend",
+               per: Any = "30 d", count: str | None = None, duration: Any = None, warmup: Any = 0,
+               method: str = "grid", trials: int = 25, replications: int = 3, tolerance: float = 0.02,
+               check_ranges: bool = True, seed: int = 0, parallel: bool = True) -> dict:
+        """What to change, given what things cost (the model's costs, see set_costs) and what they buy (`benefit`: the
+        metric that says how well the system does; a time is better lower, anything else higher, unless `better`
+        says). Runs the model as it is and at every setting in `space` ({path: [values]} or {path: {type, low, high,
+        steps}}) on the same seeds and returns: `no_regret` (does better and costs no more: needs no price of the
+        benefit), `dearer` and `cheaper` (ladders of steps with what each costs per `per`, per item, and for a time the
+        worth of an item's hour at which the step pays), and, when the costs price the benefit (an item's value or
+        holding cost), `priced`: the best net, checked at both ends of every amount whose range the costs state
+        ({amount, source: assumed, low, high}); it holds, or `depends_on` names the amount and the trade to put to a
+        person. `text` is the whole as a report; `recommended` is the change that needs no one's judgement (or null),
+        with the model_id of a copy that has it."""
+        m = self._model(model_id)
+        self._check_reps(replications)
+        if trials < 1 or trials > self.limits.max_trials:
+            raise ToolError(f"trials must be between 1 and {self.limits.max_trials}")
+        cfg = self._config(duration, warmup, None, model=m)
+        res = _advise(m, space, cfg, benefit, better, cost, per, count, method, trials, replications, seed,
+                      tolerance=tolerance, check_ranges=check_ranges, parallel=parallel)
+        if res.get("recommended"):
+            res["recommended"]["model_id"] = self._register_model(
+                m.with_overrides(res["recommended"]["overrides"]), "advise", derived_from=model_id,
+                name=f"{m.name} (advised)")
+        return res
+
     # -- measurements and validation ---------------------------------------------
     @_guard
     def import_measurements(self, kind: str, source: str, options: dict | None = None) -> dict:
@@ -954,7 +983,7 @@ TOOL_METHODS = [
     "describe_model", "add_component", "remove_component", "add_resource", "set_costs", "connect", "set_parameter", "validate_model",
     "run", "get_results", "get_metric", "list_metrics", "analyze_bottlenecks", "critical_path", "explain", "diagram", "animate",
     "live", "live_status", "stop_live",
-    "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "import_measurements", "replay_items", "propose_specs",
+    "run_experiment", "compare_scenarios", "sweep", "sensitivity", "optimize", "advise", "import_measurements", "replay_items", "propose_specs",
     "validate_against_measurements", "describe_measurements", "calibrate", "calibration_history", "record_prediction", "check_prediction", "list_predictions",
     "save_session", "load_session", "list_units", "status",
 ]

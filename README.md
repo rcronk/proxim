@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 511 tests).
+and each is traced to a test (`uv run pytest`, 526 tests).
 
 ## Install
 
@@ -463,6 +463,56 @@ proxim experiment examples/machine_shop.yaml --duration "8 weeks" --warmup "1 we
     --sweep machines.capacity=2,3,4 --metric cost.net_per_hour --metric items.order.latency.mean
 ```
 
+**Where an amount comes from.** Any amount may be written with its source, and a guess with its
+range:
+
+```yaml
+costs:
+  components:
+    runs:   {per_item: {amount: 0.17, source: measured, low: 0.12, high: 0.29, note: token log, two weeks}}
+    server: {per_hour: {amount: 0.0082, source: list}}
+  items:
+    event:  {holding_per_hour: {amount: 0.3, source: assumed, low: 0.05, high: 2}}
+```
+
+`source` is `measured` (the system's own records), `list` (a published price) or `assumed`. The
+Cost section of the report then sorts the parts by what they cost, with each one's share of the
+spend and where its price comes from, and names the guesses that have no range.
+
+**A value that depends on lateness.** `value: {full: 5, until: 5 min, zero_at: 1 h}` is worth 5
+when the item is done within five minutes and falls in a straight line to nothing at an hour;
+without `zero_at` it is worth nothing at once after `until`. The report shows the share done in
+time.
+
+### What to change, given the costs
+
+`advise` takes the settings that could change and the metric that says how well the system does,
+and works from the model's costs. Nobody has to choose an objective or say what a minute is worth
+before it is useful:
+
+```bash
+proxim advise examples/home_projects.yaml --duration "29 d" --warmup "1 d" \
+    --benefit items.event.latency.p50 \
+    --space '{brain_poll.period: [60, 120, 300, 600, 1800], droplet_sync.period: [60, 120, 300]}'
+```
+
+It runs the model as it is and at every setting on the same seeds, and sorts what it finds:
+
+- **Worth doing whatever the benefit is worth:** the setting that does best among those that cost
+  no more than now (within `--tolerance`, 2%).
+- **Costs more and does better:** a ladder of steps, each the cheapest way to the next level, with
+  what the step costs per month (`--per`), per item, and, when the benefit is a time, what an hour
+  of one item's waiting must be worth for the step to pay. The first step is put as a question.
+- **Costs less and does worse:** the same ladder downwards.
+- **With the benefit priced:** when the costs give the item a `value` or a holding cost, the
+  setting with the best net, run again at both ends of every amount that states a range. It either
+  holds at every end, or the report names the amount it depends on, the trade between the two
+  answers, and what every answer has in common.
+
+`recommended` (in the JSON and from the MCP tool, with a model that has the change) is the part
+that needs no one's judgement: the best net when it holds, else what every answer has in common,
+else the change that costs no more.
+
 ### Model YAML
 
 ```yaml
@@ -576,11 +626,11 @@ uv run proxim-mcp            # stdio; or: uv run proxim mcp -- --max-duration 1e
 
 Claude Code: `claude mcp add proxim -- uv --directory /path/to/proxim run proxim-mcp`.
 
-Tools (45): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
+Tools (46): `list_component_types`, `list_specs`, `get_spec`, `create_spec`, `create_model`,
 `import_model`, `import_model_file`, `clone_model`, `swap_component`, `compare_swap`, `export_model`, `describe_model`, `add_component`, `remove_component`,
 `add_resource`, `set_costs`, `connect`, `set_parameter`, `validate_model`, `run`, `get_results`,
 `get_metric`, `list_metrics`, `analyze_bottlenecks`, `critical_path`, `explain`, `diagram`, `animate`,
-`run_experiment`, `compare_scenarios`, `sweep`, `sensitivity`, `optimize`,
+`run_experiment`, `compare_scenarios`, `sweep`, `sensitivity`, `optimize`, `advise`,
 `import_measurements`, `replay_items`, `propose_specs`, `validate_against_measurements`, `describe_measurements`,
 `calibrate`, `calibration_history`, `record_prediction`, `check_prediction`, `list_predictions`,
 `save_session`, `load_session`, `list_units`, `status`. Every call is bounded (simulated duration, events, replications, trials, wall time)
@@ -932,14 +982,27 @@ uv run python examples/home_projects_loop.py week.csv
    | 2 min, 2 min | 3.2 min | 4.4 min | 1,440 |
    | 1 min, 1 min | 2.5 min | 3.6 min | 2,880 |
 
-6. **Price the trade.** With a look costing 1 (`per_tick`) and an event's waiting costing `w` a
-   minute, `optimize` on `cost.total` puts both periods near 7 minutes for `w` = 2, 3 to 4 minutes
-   for 10 and a minute and a half for 50. What a look and a minute are worth is the owner's to say.
+6. **Say what to change, from what the parts cost.** The model carries a cost ledger: a model
+   run about 0.29 USD at list prices (the system's token log), a briefing 2.15, the droplet 6 a
+   month, and an hour of an event's waiting assumed at 0.30 with a range of 0.05 to 2. Per 30
+   days the system costs about 119: briefings 65, apply runs 48, the droplet 6. `advise` then says:
+
+   - **Whatever the waiting is worth:** the droplet's sync period from 5 minutes to 1. It costs
+     nothing and takes the median from 6.5 to 4.6 minutes. It is in the best setting at both ends
+     of every range in the ledger.
+   - **The owner's to judge:** the brain's poll period. Polling faster batches fewer events into a
+     run, so there are more model runs: 2 minutes instead of 5 costs 6.46 more a month and gets
+     each of about 730 events there 1.7 minutes sooner (0.9 cents an event; it pays when an hour of
+     an event's waiting is worth more than 0.32). 10 minutes instead of 5 saves 6.03 and costs 2.6
+     minutes.
+   - **Not touched by any timer:** the briefing, the largest cost.
 
 What this run changed in proxim: the measurements can be extracted again by a script that is in
 the repository; a calibration closes in on its best value after the search (`refine`) and says
 when a factor ended at the edge of its range with its targets still off; a Poller's looks have a
-price (`per_tick`); and a real part can have a budget of real calls.
+price (`per_tick`); a real part can have a budget of real calls; and the costs carry their sources
+and ranges, from which `advise` separates what is worth doing in any case from the trade that is
+someone's to judge.
 
 ## A public project's CI, from its own history
 
