@@ -1621,3 +1621,16 @@ and jobs of the repository through GET requests; nothing written to it.
 | What to run is a choice between structures, and `advise` searches parameters | Each kind of trigger passes a switch (a Server with `failure` 0 or 1), so an option is a set of overrides and all options run the same months. |
 | `advise` with one benefit calls dropping a whole workflow free when the benefit is the other workflow's count | Not changed: `watch` shows the other counts, but only the benefit and the cost decide. The CI question is answered by the table of options; a benefit that is several things at once stays open. |
 | The work of December is not January's | Not settled: the months are drawn from 20 days of December, a month of heavy development. A quieter January will use less. |
+
+### Several benefits at once in `advise` (2026-12-26)
+
+Left open by the CI loop above: with one benefit, dropping a whole workflow was called free.
+
+| Finding | Change |
+|---|---|
+| Only the benefit and the cost decided, whatever else was watched | EXP-9: a watched metric given as `{metric, better}` (`--watch METRIC=higher`) counts. `no_regret` leaves every counted metric no worse; `efficient` lists every setting that no other beats on cost, the benefit and all counted metrics, sorted by cost, each with `worse` and `better` against now; the report has the table. The ladders stay on the one benefit. |
+| With a few replications a setting could beat another by chance in a metric it does not touch | One setting beats another only where the paired difference is beyond a thousandth and, with several replications, beyond its 95% interval. |
+| The model as it is now is in the grid too (its own values, or a scale of 1) and was listed twice | It is listed once, as now. |
+
+On the CI model: nothing is free, and the eight combinations of the three switches are listed with
+what each gives up (`examples/home_projects_ci_minutes.py`).

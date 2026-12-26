@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 556 tests).
+and each is traced to a test (`uv run pytest`, 558 tests).
 
 ## Install
 
@@ -517,8 +517,12 @@ sorts what it finds:
 - **Costs less and does worse:** the same ladder downwards.
 - **Other things to keep an eye on:** `--watch METRIC` (repeatable; `watch` in Python and the MCP
   tool) reports other metrics beside the benefit in the line about now, the no-regret change and
-  every step: another kind of item's wait, a percentile. They take no part in the sorting; a
-  limit on one goes in `--constraints`.
+  every step: another kind of item's wait, a percentile. A name alone is only reported.
+  `--watch METRIC=higher` (or `=lower`; `{metric, better}` in Python and the MCP tool) makes it
+  count: nothing is then called worth doing unless it leaves every counted metric no worse, and
+  the report lists every setting that no other beats on cost, the benefit and all of them at
+  once, each with what it gives up against now. Better means beyond a thousandth and beyond what
+  chance between the paired runs explains. A limit on one goes in `--constraints`.
 - **With the benefit priced:** when the costs give the item a `value` or a holding cost, the
   setting with the best net, run again at both ends of every amount that states a range. It either
   holds at every end, or the report names the amount it depends on, the trade between the two
@@ -1040,7 +1044,9 @@ stop where the run lists give 2,635.
 So the change the system's developers made halves `invariants` but leaves one month in four
 over the allowance, at December's pace of work; running `tests` once for each change instead of
 twice is what makes it safe. Which run to keep is theirs to judge (the push run is the one that
-publishes a release). No real part was put in this loop: nothing in a CI run can be exercised
+publishes a release). Put to `advise` with the `tests` runs, the `invariants` runs and the
+deploys all counted, nothing is free, and the eight combinations come out as a list of what each
+saving gives up. No real part was put in this loop: nothing in a CI run can be exercised
 without spending the minutes the question is about.
 
 What this run changed in proxim: the measurements can be extracted again by a script that is in

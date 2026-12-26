@@ -32,3 +32,11 @@ for label, ov in OPTIONS:
           f"{r.metric('components.tests.billed_units').mean():6.0f} {r.metric('components.invariants.billed_units').mean():10.0f} "
           f"{r.metric('components.deployed.in_count').mean():8.0f}")
 
+# The same question put to advise: the cost is billed minutes, and three things count at once (the tests runs, the
+# invariants runs and the deploys), so nothing that drops a workflow is called free; it lists what each saving gives up.
+from proxim.advise import advise
+
+a = advise(model, {"gate_tests_pr.failure": [0, 1], "gate_tests_push.failure": [0, 1], "gate_inv_push.failure": [0, 1]},
+           CFG, "components.tests.jobs_completed", better="higher", replications=12,
+           watch=[{"metric": "components.invariants.jobs_completed"}, {"metric": "components.deployed.in_count"}])
+print("\n" + a["text"].split("## Costs less")[0])

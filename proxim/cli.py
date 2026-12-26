@@ -503,7 +503,9 @@ def cmd_advise(a) -> int:
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     res = advise(m, _val(a.space), cfg, a.benefit, a.better, a.cost, a.per, a.count, a.method, a.trials,
                  a.replications, a.seed, tolerance=a.tolerance, check_ranges=not a.no_ranges, parallel=not a.no_parallel,
-                 constraints=_val(a.constraints) if a.constraints else None, watch=a.watch)
+                 constraints=_val(a.constraints) if a.constraints else None,
+                 watch=[({"metric": w.rsplit("=", 1)[0], "better": w.rsplit("=", 1)[1]} if "=" in w else w)
+                        for w in a.watch or []] or None)
     if a.format == "json":
         _emit(res, "json")
     else:
@@ -1110,7 +1112,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--replications", type=int, default=3)
     p.add_argument("--tolerance", type=float, default=0.02, help="a setting costs 'no more' within this share of the cost now")
     p.add_argument("--constraints", default=None, help="YAML/JSON list [{metric, min, max}]: settings that do not keep to it are left out")
-    p.add_argument("--watch", action="append", metavar="METRIC", help="another metric to report beside the benefit (repeatable)")
+    p.add_argument("--watch", action="append", metavar="METRIC", help="another metric to report beside the benefit (repeatable); METRIC=higher or METRIC=lower makes it count")
     p.add_argument("--no-ranges", action="store_true", help="do not rerun at the ends of the ranges the costs state")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.add_argument("--no-parallel", action="store_true")

@@ -47,7 +47,10 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
 
     benefit: the metric that says how well the system does (a latency, a throughput, a share).
     watch: other metrics to report beside the benefit at every setting and step (another kind of item's wait, a
-        percentile): they take no part in the sorting; a limit on one goes in `constraints`.
+        percentile). A name alone is only reported. {metric, better: lower|higher} (better may be left out: lower for
+        a time, higher otherwise) makes it count: a change is then worth doing whatever the benefit is worth only if
+        it makes none of them worse, and `efficient` lists every setting that no other beats on cost, the benefit and
+        all of them at once, with what each gives up against now. A limit on one goes in `constraints`.
     better: "lower" or "higher"; a time is better lower, anything else better higher, unless said.
     cost: the metric to pay with, scaled to `per` (cost.spend: capacity and use, without what items' waiting costs).
     count: the metric that counts the items the benefit is about, for a price per item
@@ -81,6 +84,19 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
     if better not in ("lower", "higher"):
         raise AdviseError(f"better is 'lower' or 'higher', not {better!r}")
     sign = -1.0 if better == "lower" else 1.0
+    counted: dict[str, float] = {}                              # the watched metrics that count, each with its sign
+    names = []
+    for w in watch or []:
+        if isinstance(w, dict):
+            metric = str(w.get("metric"))
+            way = w.get("better") or ("lower" if metric_dimension(metric) == "time" else "higher")
+            if "metric" not in w or way not in ("lower", "higher") or set(w) - {"metric", "better"}:
+                raise AdviseError(f"a watched metric that counts is {{metric: PATH, better: lower|higher}}, not {w!r}")
+            counted[metric] = -1.0 if way == "lower" else 1.0
+        else:
+            metric = str(w)
+        names.append(metric)
+    watch = names
     if count is None:
         parts = benefit.split(".")
         if parts[0] == "items" and len(parts) > 2:
@@ -126,15 +142,16 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
             if np.all(np.isnan(reps.metric(str(x.get("metric"))))):
                 from .errors import unknown_metric
                 raise AdviseError("constraint " + unknown_metric(str(x.get("metric")), reps.flat[0]))
-        seen = {}
+        seen, seen_reps = {}, {}
         for w in watch or []:
             if np.all(np.isnan(reps.metric(w))):
                 from .errors import unknown_metric
                 raise AdviseError("watch " + unknown_metric(w, reps.flat[0]))
             seen[w] = float(np.nanmean(reps.metric(w)))
+            seen_reps[w] = reps.metric(w)
         ok, details = _check_constraints(constraints, {x["metric"]: float(np.nanmean(reps.metric(x["metric"])))
                                                        for x in (constraints or [])})
-        return {"allowed": ok, "limits": details, "watch": seen, "cost_reps": c * scale, "benefit_reps": b, "net_reps": reps.metric("cost.net") * scale,
+        return {"allowed": ok, "limits": details, "watch": seen, "watch_reps": seen_reps, "cost_reps": c * scale, "benefit_reps": b, "net_reps": reps.metric("cost.net") * scale,
                 "cost": float(np.nanmean(c)) * scale, "benefit": float(np.nanmean(b)),
                 "count": float(np.nanmean(n)) * scale if count and not np.all(np.isnan(n)) else None,
                 "net": float(np.nanmean(reps.metric("cost.net"))) * scale,
@@ -159,6 +176,15 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
     def g(p: dict) -> float:                                    # goodness: more is better
         return sign * p["benefit"]
 
+    def against(p: dict, base: dict) -> dict[str, int]:
+        """Each counted metric of a setting against now: 1 better, -1 worse, 0 the same (within a thousandth)."""
+        out = {}
+        for k, way in counted.items():
+            d = float(np.nanmean(way * (p["watch_reps"][k] - base["watch_reps"][k])))
+            same = 1e-3 * abs(base["watch"][k])
+            out[k] = 1 if d > same else -1 if d < -same else 0
+        return out
+
     def pick(base: dict, pts: list[dict]) -> tuple[dict | None, dict]:
         """The no-regret setting (None when there is none) and the setting with the best net."""
         slack = tolerance * abs(base["cost"])
@@ -173,8 +199,8 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
                 continue
             better_ = gain["mean"] > same and not (gain["n"] > 1 and gain["ci_low"] <= 0)
             cheaper_ = dearer < -slack and dearer < 0 and gain["mean"] >= -same     # saves, and does no worse
-            if not (better_ or cheaper_):
-                continue
+            if not (better_ or cheaper_) or -1 in against(p, base).values():
+                continue                                        # no gain, or it makes something that counts worse
             p["_gain"] = gain["mean"] if better_ else 0.0
             if free is None or (p["_gain"], -p["cost"]) > (free["_gain"], -free["cost"]):
                 free = p
@@ -246,6 +272,43 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
                     and p["cost"] < (free or base)["cost"] - slack), key=lambda p: p["cost"], default=None)
     if free is not None and cheapest is not None:
         result["no_regret"]["also"] = brief(cheapest)      # better than now too, and cheaper than the pick
+    if counted:
+        # every setting that no other beats on cost, the benefit and all that counts at once
+        def score(p: dict) -> list[np.ndarray]:                 # more is better in each, replication by replication
+            return [-p["cost_reps"], sign * p["benefit_reps"]] + [way * p["watch_reps"][k] for k, way in counted.items()]
+
+        def beats(q: dict, p: dict) -> bool:
+            """q is no worse than p in anything and better in something; better means beyond a thousandth and, with
+            several replications, beyond what chance between the paired runs explains."""
+            better_somewhere = False
+            for x, y in zip(score(q), score(p)):
+                d = _ci(x - y)
+                if d["mean"] is None:
+                    return False
+                tol = 1e-3 * max(abs(float(np.nanmean(x))), abs(float(np.nanmean(y))))
+                if d["mean"] < -tol and not (d["n"] > 1 and d["ci_high"] >= 0):
+                    return False
+                if d["mean"] > tol and not (d["n"] > 1 and d["ci_low"] <= 0):
+                    better_somewhere = True
+            return better_somewhere
+
+        # now itself is usually in the grid (its own values, or a scale of 1): it is listed once
+        everything = [base] + [p for p in pts if _changes(base["params"], p["params"])
+                               and not all(np.array_equal(x, y) for x, y in zip(score(p), score(base)))]
+        front = sorted((p for p in everything if not any(beats(q, p) for q in everything if q is not p)),
+                       key=lambda p: p["cost"])
+        result["counted"] = {k: ("lower" if way < 0 else "higher") for k, way in counted.items()}
+        result["efficient"] = []
+        for p in front:
+            row = brief(p)
+            if p is base:
+                row["now"], row["changes"] = True, {}
+            how = against(p, base)
+            d = g(p) - g(base)
+            how_benefit = 1 if d > 1e-3 * abs(base["benefit"]) else -1 if d < -1e-3 * abs(base["benefit"]) else 0
+            row["worse"] = ([benefit] if how_benefit < 0 else []) + [k for k, v in how.items() if v < 0]
+            row["better"] = ([benefit] if how_benefit > 0 else []) + [k for k, v in how.items() if v > 0]
+            result["efficient"].append(row)
     if constraints:
         result["constraints"] = {"now": base["limits"], "now_allowed": base["allowed"],
                                  "refused": [{"params": p["params"], "limits": [x for x in p["limits"] if not x["satisfied"]]}
@@ -404,6 +467,18 @@ def report(r: dict) -> str:
                              + ([("pays" if dearer else "loses") + " when an item's hour is worth more than"]
                                 if timed else []), rows), ""])
 
+    if r.get("efficient"):
+        also = list(r["counted"])
+        lines += ["## Every setting that no other beats on cost, the benefit and what else counts", "",
+                  "Counted beside the benefit: " + ", ".join(f"{k} ({v} is better)" for k, v in r["counted"].items())
+                  + ". A setting left out is beaten by one of these on everything at once.", ""]
+        rows = []
+        for x in r["efficient"]:
+            rows.append(["as now" if x.get("now") else what(x["changes"]), m(x["cost"]), b(x["benefit"])]
+                        + [w(k, x["watch"].get(k)) for k in also]
+                        + ["-" if x.get("now") else ("worse: " + ", ".join(x["worse"]) if x["worse"] else "nothing worse")
+                           + ("; better: " + ", ".join(x["better"]) if x["better"] else "")])
+        lines += [_table(["setting", f"cost per {per}", r["benefit"]] + also + ["against now"], rows), ""]
     if r.get("replications", 1) > 1 and (r["dearer"] or r["cheaper"]):
         lines += [f"± is the 95% interval over {r['replications']} paired replications: a step whose cost or gain is "
                   "smaller than its ± is not settled; run more replications.", ""]

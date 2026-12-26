@@ -172,3 +172,42 @@ def test_exp9_watched_metrics_ride_along_at_every_setting_and_step():
     assert "items.job.latency.p90" in header and "components.m.utilization" in header
     with pytest.raises(AdviseError, match="watch"):
         advise(m, {"m.capacity": [1, 2]}, CFG, "items.job.latency.mean", per="1 h", replications=2, watch=["items.job.nothing"])
+
+
+def two_lines(costs):
+    """Two kinds of job, each with its own machine: a change to one machine does nothing for the other's jobs."""
+    return Model.from_dict({"name": "two", "components": [
+        {"name": "sa", "type": "Source", "params": {"interarrival": {"dist": "exponential", "mean": 10}, "kind": "a"}},
+        {"name": "sb", "type": "Source", "params": {"interarrival": {"dist": "exponential", "mean": 10}, "kind": "b"}},
+        {"name": "ma", "type": "Server", "params": {"service_time": {"dist": "exponential", "mean": 6}, "capacity": 2}},
+        {"name": "mb", "type": "Server", "params": {"service_time": {"dist": "exponential", "mean": 6}, "capacity": 2}},
+        {"name": "out", "type": "Sink"}],
+        "connections": [{"from": "sa", "to": "ma"}, {"from": "sb", "to": "mb"}, {"from": "ma", "to": "out"}, {"from": "mb", "to": "out"}],
+        "costs": costs})
+
+
+def test_exp9_a_watched_metric_that_counts_stops_a_saving_that_hurts_it_from_being_free():
+    m = two_lines({"components": {"ma": {"per_hour": 10}, "mb": {"per_hour": 10}}})
+    space = {"ma.capacity": [1, 2], "mb.capacity": [1, 2]}
+    # with only kind a's wait as the benefit, a machine less for kind b saves money and costs "nothing"
+    alone = advise(m, space, CFG, "items.a.latency.mean", per="1 h", replications=3)
+    assert alone["no_regret"]["changes"] == {"mb.capacity": 1} and "efficient" not in alone
+    # with kind b's wait counted too, nothing is free, and every setting is one no other beats
+    both = advise(m, space, CFG, "items.a.latency.mean", per="1 h", replications=3, watch=[{"metric": "items.b.latency.mean"}])
+    assert both["no_regret"] is None and both["counted"] == {"items.b.latency.mean": "lower"}
+    rows = {tuple(sorted(x["changes"].items())): x for x in both["efficient"]}
+    assert len(rows) == 4 and rows[()]["now"] is True
+    assert rows[(("mb.capacity", 1),)]["worse"] == ["items.b.latency.mean"]
+    assert set(rows[(("ma.capacity", 1), ("mb.capacity", 1))]["worse"]) == {"items.a.latency.mean", "items.b.latency.mean"}
+    assert [x["cost"] for x in both["efficient"]] == sorted(x["cost"] for x in both["efficient"])
+    assert "no other beats" in both["text"] and "worse: items.b.latency.mean" in both["text"]
+    with pytest.raises(AdviseError, match="lower\\|higher"):
+        advise(m, space, CFG, "items.a.latency.mean", per="1 h", watch=[{"metric": "items.b.latency.mean", "better": "up"}])
+
+
+def test_exp9_a_setting_beaten_on_everything_is_left_out_of_the_efficient_ones():
+    # a slower machine at the same price is beaten by now on both waits and saves nothing
+    m = two_lines({"components": {"ma": {"per_hour": 10}, "mb": {"per_hour": 10}}})
+    r = advise(m, {"ma.service_time": {"type": "scale", "low": 1.0, "high": 1.3, "steps": 2}}, CFG, "items.a.latency.mean",
+               per="1 h", replications=3, watch=[{"metric": "items.b.latency.mean", "better": "lower"}])
+    assert [bool(x.get("now")) for x in r["efficient"]] == [True]
