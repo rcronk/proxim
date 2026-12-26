@@ -19,7 +19,7 @@ def shop(costs, service=8.0, capacity=1):
 
 def test_ana7b_an_amount_carries_its_source_and_range():
     m = shop({"components": {"m": {"per_hour": {"amount": 6, "source": "list"},
-                                   "per_minute": 0, "per_item": {"amount": 0.1, "source": "assumed", "low": 0.05, "high": 0.3}}}})
+                                   "per_item": {"amount": 0.1, "source": "assumed", "low": 0.05, "high": 0.3}}}})
     assert m.costs["components"]["m"]["per_item"] == 0.1
     assert m.costs["ledger"]["components.m.per_item"] == {"source": "assumed", "low": 0.05, "high": 0.3}
     assert costing.ranges(m.costs) == {"costs.components.m.per_item": (0.05, 0.3)}
@@ -27,7 +27,7 @@ def test_ana7b_an_amount_carries_its_source_and_range():
     r = m.run(duration=3600, seed=1)
     from proxim.analysis import cost_lines
     text = "\n".join(cost_lines(r.cost))
-    assert "the price is" in text and "assumed (0.05 to 0.3)" in text and "share of spend" in text
+    assert "the price is" in text and "assumed (per_item 0.05 to 0.3)" in text and "share of spend" in text
 
 
 def test_ana7b_a_range_by_the_minute_is_kept_by_the_hour():

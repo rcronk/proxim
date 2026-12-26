@@ -257,7 +257,7 @@ def metric_dimension(path: str) -> str | None:
     if parts[0] == "cost":
         if last in ("server_hours", "busy_hours", "item_hours", "waiting_hours"):
             return "hours"
-        return None if last == "completed" else "money"
+        return None if last in ("completed", "in_time") else "money"
     if last in _STAT_KEYS and len(parts) >= 2 and parts[-2] in _TIME_BLOCKS:
         return "time"
     if len(parts) >= 3 and parts[-3] == "latency_by_kind" and last in _STAT_KEYS:
@@ -502,8 +502,8 @@ def cost_lines(cost: dict | None) -> list[str]:
         for path, p in ledger.items():
             if path.startswith(prefix + "."):
                 text = p.get("source") or "not stated"
-                if "low" in p and "high" in p:
-                    text += f" ({p['low']:.4g} to {p['high']:.4g})"
+                if "low" in p and "high" in p:      # the amounts are kept by the hour: say which one the range is of
+                    text += f" ({path.split('.')[-1]} {p['low']:.4g} to {p['high']:.4g})"
                 if text not in found:
                     found.append(text)
         return ", ".join(found) or "not stated"
@@ -531,6 +531,9 @@ def cost_lines(cost: dict | None) -> list[str]:
         lines += [_table(["kind", "completed", "value"] + (["done in time for full value"] if timed else [])
                          + ["item-hours in the system", "of which waiting (completed items)",
                             "holding and waiting cost"] + (["the price is"] if ledger else []), rows), ""]
+    notes = [f"- costs.{path}: {p['note']}" for path, p in ledger.items() if p.get("note")]
+    if notes:
+        lines += ["Notes on the prices:", *notes, ""]
     guesses = [f"costs.{path}" for path, p in ledger.items() if p.get("source") == "assumed" and not ("low" in p and "high" in p)]
     if guesses:
         lines += ["Assumed with no range (give low and high, so a recommendation can be checked at both ends): "

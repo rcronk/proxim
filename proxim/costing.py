@@ -66,6 +66,8 @@ def _provenance(d: dict, where: str, scale: float = 1.0) -> dict:
     for k in ("low", "high"):
         if d.get(k) is not None:
             out[k] = _number(d[k], f"{where}.{k}") * scale
+    if ("low" in out) != ("high" in out):
+        raise ModelError(f"{where}: a range has both ends: give low and high")
     if "low" in out and "high" in out and out["high"] < out["low"]:
         raise ModelError(f"{where}: high ({out['high']:g}) is below low ({out['low']:g})")
     if d.get("note") is not None:
@@ -145,6 +147,8 @@ def read(costs: Any) -> dict | None:
                 if k in PER_MINUTE and PER_MINUTE[k] in SECTIONS[key]:
                     k, scale = PER_MINUTE[k], 60.0
                 where = f"costs.{key}.{name}.{k}"
+                if k in entry:
+                    raise ModelError(f"{where} is given twice (once by the hour and once by the minute): keep one")
                 if isinstance(v, dict) and k in SECTIONS[key]:
                     # an amount with where it comes from: {amount: 0.2, source: measured, low: 0.1, high: 0.3}
                     prov = _provenance(v, where, scale)
@@ -167,8 +171,9 @@ def read(costs: Any) -> dict | None:
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
                     v = v * scale
                 if k not in SECTIONS[key]:
+                    by_minute = [m for m, h in PER_MINUTE.items() if h in SECTIONS[key]]
                     raise ModelError(f"costs.{key}.{name}: unknown amount {k!r}{_hint(k, SECTIONS[key])} "
-                                     f"(known: {', '.join(SECTIONS[key])})")
+                                     f"(known: {', '.join(SECTIONS[key])}; by the minute: {', '.join(by_minute)})")
                 if v is None:
                     continue
                 if isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -310,7 +315,8 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
         own = not st.get("resource") and st.get("type") not in NO_SERVERS
         row = {"provided": amounts.get("per_hour", 0.0) * provided,
                "busy": amounts.get("per_busy_hour", 0.0) * worked,
-               "items": amounts.get("per_item", 0.0) * float(st.get("out_count") or 0),
+               # a Sink sends nothing on: what it is paid for is what it received
+               "items": amounts.get("per_item", 0.0) * float(st.get("in_count" if st.get("type") == "Sink" else "out_count") or 0),
                "server_hours": provided if own else None, "busy_hours": worked if own else None}
         row["total"] = row["provided"] + row["busy"] + row["items"]
         if "per_left" in amounts:

@@ -62,7 +62,15 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
     measured = cfg.duration - (cfg.warmup or 0.0)
     if measured <= 0:
         raise AdviseError("the warmup is as long as the run: nothing is measured")
-    period = float(to_base(per, "time"))
+    try:
+        period = float(to_base(per, "time"))
+    except Exception:
+        raise AdviseError(f"per: {per!r} is not a length of time (like 30 d, 1 week, 12 h; a month is 30 d, "
+                          "a year 365 d)") from None
+    if period <= 0:
+        raise AdviseError(f"per: costs are quoted for a length of time, and {per!r} is none")
+    if not 0 <= tolerance < 1:
+        raise AdviseError(f"tolerance is a share of what the model costs now, from 0 up to 1 (0.02 is 2%), not {tolerance}")
     scale = period / measured
     dim = metric_dimension(benefit)
     if better is None:
@@ -108,6 +116,9 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
             from .errors import unknown_metric
             raise AdviseError("benefit " + unknown_metric(benefit, reps.flat[0]))
         n = reps.metric(count) if count else np.full(len(c), np.nan)
+        if count and np.all(np.isnan(n)):
+            from .errors import unknown_metric
+            raise AdviseError("count " + unknown_metric(count, reps.flat[0]))
         for x in constraints or []:
             if np.all(np.isnan(reps.metric(str(x.get("metric"))))):
                 from .errors import unknown_metric
@@ -118,8 +129,11 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
                 "cost": float(np.nanmean(c)) * scale, "benefit": float(np.nanmean(b)),
                 "count": float(np.nanmean(n)) * scale if count and not np.all(np.isnan(n)) else None,
                 "net": float(np.nanmean(reps.metric("cost.net"))) * scale,
-                "priced": bool(np.nanmax(np.abs(reps.metric("cost.holding"))) > 0
-                               or np.nanmax(np.abs(reps.metric("cost.revenue"))) > 0)}
+                "priced": is_priced}
+
+    # the benefit is priced when the costs give some item a value or a price for its time
+    is_priced = any(k in amounts for amounts in ((model.costs or {}).get("items") or {}).values()
+                    for k in ("value", "holding_per_hour", "waiting_per_hour"))
 
     def survey(extra: dict | None = None) -> tuple[dict, list[dict]]:
         base = {"params": dict(now_params), "overrides": {}, "now": True, **measure({}, extra)}
@@ -139,14 +153,21 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
     def pick(base: dict, pts: list[dict]) -> tuple[dict | None, dict]:
         """The no-regret setting (None when there is none) and the setting with the best net."""
         slack = tolerance * abs(base["cost"])
+        same = 1e-3 * abs(base["benefit"])                      # a benefit this close to now's is the same
         free = None
         for p in pts:
-            if float(np.nanmean(p["cost_reps"] - base["cost_reps"])) > slack:
+            dearer = float(np.nanmean(p["cost_reps"] - base["cost_reps"]))
+            if dearer > slack:
                 continue
             gain = _ci(sign * (p["benefit_reps"] - base["benefit_reps"]))
-            if gain["mean"] is None or gain["mean"] <= 0 or (gain["n"] > 1 and gain["ci_low"] <= 0):
+            if gain["mean"] is None:
                 continue
-            if free is None or (g(p), -p["cost"]) > (g(free), -free["cost"]):
+            better_ = gain["mean"] > same and not (gain["n"] > 1 and gain["ci_low"] <= 0)
+            cheaper_ = dearer < -slack and dearer < 0 and gain["mean"] >= -same     # saves, and does no worse
+            if not (better_ or cheaper_):
+                continue
+            p["_gain"] = gain["mean"] if better_ else 0.0
+            if free is None or (p["_gain"], -p["cost"]) > (free["_gain"], -free["cost"]):
                 free = p
         best = max([base] + pts, key=lambda p: p["net"])
         return free, best
@@ -166,6 +187,9 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
              "items": n, "per_item": (extra / n) if n else None,
              "per_unit": (extra / gain) if gain else None,
              "per_item_per_unit": (extra / n / gain) if n and gain else None}
+        if replications > 1:        # how sure the step's cost and gain are: 95% half-widths over the paired runs
+            r["extra_cost_pm"] = _ci(p["cost_reps"] - prev["cost_reps"])["half_width"]
+            r["gain_pm"] = _ci(sign * (p["benefit_reps"] - prev["benefit_reps"]))["half_width"]
         if dim == "time" and r["per_item_per_unit"] is not None:
             # the step pays for itself when an hour of one item's waiting is worth this much (exact for a mean)
             r["breakeven_per_item_hour"] = r["per_item_per_unit"] * 3600.0
@@ -203,7 +227,12 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
         "benefit": benefit, "better": better, "dimension": dim, "cost": cost, "per": per, "count": count,
         "currency": (model.costs or {}).get("currency"), "config": cfg.to_dict(), "replications": replications,
         "space": ps.to_dict(), "now": brief(base), "no_regret": brief(free), "dearer": up, "cheaper": down,
-        "candidates": [brief(p) for p in pts]}
+        "candidates": [brief(p) for p in pts], "tried": len(pts) + len(refused), "method": method,
+        "of": len(ps.grid()) if method == "random" else None, "ranges_checked": bool(check_ranges)}
+    cheapest = min((p for p in pts if p.get("_gain") is not None and p is not free
+                    and p["cost"] < (free or base)["cost"] - slack), key=lambda p: p["cost"], default=None)
+    if free is not None and cheapest is not None:
+        result["no_regret"]["also"] = brief(cheapest)      # better than now too, and cheaper than the pick
     if constraints:
         result["constraints"] = {"now": base["limits"], "now_allowed": base["allowed"],
                                  "refused": [{"params": p["params"], "limits": [x for x in p["limits"] if not x["satisfied"]]}
@@ -275,6 +304,12 @@ def report(r: dict) -> str:
     def m(v):
         return money(v, cur)
 
+    def unit(v) -> str:                 # a small amount of money, to four figures
+        return f"{abs(v):.4g}" + (f" {cur}" if cur else "")
+
+    def pm(h, fmt) -> str:              # the 95% half-width over the paired replications, when there are any
+        return f" (± {fmt(h)})" if h is not None and h > 0 else ""
+
     def what(changes: dict) -> str:
         now = r["now"]["params"]
         return ", ".join(f"{k} {_fmt(now[k]) + ' -> ' if now.get(k) is not None else '= '}{_fmt(v)}"
@@ -286,7 +321,9 @@ def report(r: dict) -> str:
 
     word = "lower" if r["better"] == "lower" else "higher"
     lines = [f"# Advice: {r['benefit']} ({word} is better) against {r['cost']} per {per}", "",
-             f"Now: {m(r['now']['cost'])} per {per}, {r['benefit']} {b(r['now']['benefit'])}.", ""]
+             f"Now: {r['cost']} {m(r['now']['cost'])} per {per}, {r['benefit']} {b(r['now']['benefit'])}. "
+             + (f"{r['tried']} settings tried" + (f", drawn at random from a space of {r['of']} grid points: a setting "
+                                                   "not drawn is not in what follows" if r.get("of") else "") + "."), ""]
     lim = r.get("constraints")
     if lim:
         def bound(x):
@@ -303,10 +340,16 @@ def report(r: dict) -> str:
     lines += ["## Worth doing whatever the benefit is worth", ""]
     if free:
         delta = free["extra_cost"]
+        gained = abs(free["gain"]) > 1e-3 * abs(r["now"]["benefit"])
         costs = "costs the same" if abs(delta) < 0.005 else (f"saves {m(-delta)} per {per}" if delta < 0 else
                                                              f"costs {m(delta)} more per {per} (within the tolerance)")
-        lines += [f"- {what(free['changes'])}: {costs}, and {r['benefit']} goes from {b(r['now']['benefit'])} "
-                  f"to {b(free['benefit'])}."]
+        lines += [f"- {what(free['changes'])}: {costs}, and {r['benefit']} "
+                  + (f"goes from {b(r['now']['benefit'])} to {b(free['benefit'])}." if gained else
+                     f"stays at {b(free['benefit'])}.")]
+        if free.get("also"):
+            a = free["also"]
+            lines += [f"- Or, cheaper still and also no worse than now: {what(a['changes'])} "
+                      f"({m(-a['extra_cost'])} less per {per} than now, {r['benefit']} {b(a['benefit'])})."]
         if free.get("checked"):
             lines += [("  It holds at both ends of every stated range (" + ", ".join(free["checked"]) + ").")
                       if free.get("holds") else
@@ -325,11 +368,11 @@ def report(r: dict) -> str:
         lines.extend([f"## {title}", ""])
         rows, prev = [], start
         for x in rungs:
-            per_item = "-" if x["per_item"] is None else f"{abs(x['per_item']):.4g}"
+            per_item = "-" if x["per_item"] is None else unit(x["per_item"])
             rows.append([step(x["changes"], prev["params"]), m(x["cost"]), b(x["benefit"]),
-                         ("+" if dearer else "-") + m(abs(x["extra_cost"])),
-                         b(abs(x["gain"])) + (" better" if dearer else " worse"), per_item]
-                        + ([f"{abs(x['breakeven_per_item_hour']):.4g}" if x.get("breakeven_per_item_hour") is not None
+                         ("+" if dearer else "") + m(abs(x["extra_cost"])) + pm(x.get("extra_cost_pm"), money),
+                         b(abs(x["gain"])) + pm(x.get("gain_pm"), b) + (" better" if dearer else " worse"), per_item]
+                        + ([unit(x["breakeven_per_item_hour"]) if x.get("breakeven_per_item_hour") is not None
                             else "-"] if timed else []))
             prev = x
         lines.extend([_table(["step (from the row above)", f"cost per {per}", r["benefit"],
@@ -338,6 +381,9 @@ def report(r: dict) -> str:
                              + ([("pays" if dearer else "loses") + " when an item's hour is worth more than"]
                                 if timed else []), rows), ""])
 
+    if r.get("replications", 1) > 1 and (r["dearer"] or r["cheaper"]):
+        lines += [f"± is the 95% interval over {r['replications']} paired replications: a step whose cost or gain is "
+                  "smaller than its ± is not settled; run more replications.", ""]
     ladder("Costs more and does better: each step is the cheapest way to the next level", r["dearer"], True)
     ladder("Costs less and does worse: each step saves the most for what it gives up", r["cheaper"], False)
     if r["dearer"]:
@@ -345,14 +391,14 @@ def report(r: dict) -> str:
         q = (f"Is it worth {m(x['extra_cost'])} more per {per} for {step(x['changes'], start['params'])}, "
              f"which makes {r['benefit']} {b(abs(x['gain']))} better")
         if x["per_item"] is not None:
-            q += f" for each of about {x['items']:.0f} items ({abs(x['per_item']):.4g} per item)"
+            q += f" for each of about {x['items']:.0f} items per {per} ({unit(x['per_item'])} per item)"
         lines += ["The trade to judge first: " + q + "?", ""]
     priced = r.get("priced")
     if priced:
         best = priced["best"]
         lines += ["## With the benefit priced as the model prices it", "",
-                  f"- Best net: {what(best['changes'])} ({m(best['net'])} net per {per}; "
-                  f"now {m(r['now']['net'])})."]
+                  f"- Best net (what completed items are worth, less everything spent and what waiting costs): "
+                  f"{what(best['changes'])} ({m(best['net'])} net per {per}; now {m(r['now']['net'])} net)."]
         if priced["checked"]:
             if priced["holds"]:
                 lines += ["- It is the best at both ends of every stated range (" + ", ".join(priced["checked"]) + ")."]
@@ -362,16 +408,18 @@ def report(r: dict) -> str:
                      f"at {d['high']:.4g} it is {what(d['at_high']['changes'])}. The trade between them: "
                      f"{m(abs(t['extra_cost']))} more per {per} makes {r['benefit']} {b(abs(t['gain']))} better")
                 if t["per_item"] is not None:
-                    q += f" for each of about {t['items']:.0f} items ({abs(t['per_item']):.4g} per item)"
+                    q += f" for each of about {t['items']:.0f} items per {per} ({unit(t['per_item'])} per item)"
                 lines += [q + ". Is that worth it?"]
             if priced["depends_on"] and priced.get("common"):
                 lines += [f"- Whichever way those go: {what(priced['common'])} is in every one of these answers."]
+        elif not r.get("ranges_checked", True):
+            lines += ["- Not checked at the ends of the ranges the costs state (it was asked not to)."]
         else:
             lines += ["- No amount in the cost ledger carries a range (low and high), so this was not checked "
                       "against other prices."]
         lines += [""]
     else:
-        lines += ["Nothing in the model prices the benefit (an item's `value` or `holding_per_hour`), so the steps "
-                  "above are for someone to judge. Give the price a range in the costs and advise will say whether "
-                  "the answer depends on it.", ""]
+        lines += ["Nothing in the model prices the benefit (an item's `value` or `holding_per_hour`)"
+                  + (", so the steps above are for someone to judge" if r["dearer"] or r["cheaper"] else "")
+                  + ". Give it a price with a range in the costs and advise will say whether the answer depends on it.", ""]
     return "\n".join(lines)

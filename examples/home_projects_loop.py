@@ -87,7 +87,7 @@ for i, row in enumerate(t[M[0]]):
 
 print("\n== 6. what to change, from what the parts cost (the cost ledger is in home_projects.yaml)")
 a = s.advise(now, {"brain_poll.period": [60, 120, 300, 600, 1800], "droplet_sync.period": [60, 120, 300]},
-             "items.event.latency.p50", duration="29 d", warmup="1 d", replications=3)
+             "items.event.latency.p50", duration="57 d", warmup="1 d", replications=8)
 print(a["text"])
 if a["recommended"]:
     print("needs no one's judgement:", a["recommended"]["changes"], "-", a["recommended"]["why"])

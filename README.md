@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 527 tests).
+and each is traced to a test (`uv run pytest`, 541 tests).
 
 ## Install
 
@@ -482,7 +482,7 @@ spend and where its price comes from, and names the guesses that have no range.
 **A value that depends on lateness.** `value: {full: 5, until: 5 min, zero_at: 1 h}` is worth 5
 when the item is done within five minutes and falls in a straight line to nothing at an hour;
 without `zero_at` it is worth nothing at once after `until`. The report shows the share done in
-time.
+time (the metric `cost.items.<kind>.in_time`).
 
 ### What to change, given the costs
 
@@ -496,13 +496,16 @@ proxim advise examples/home_projects.yaml --duration "29 d" --warmup "1 d" \
     --space '{brain_poll.period: [60, 120, 300, 600, 1800], droplet_sync.period: [60, 120, 300]}'
 ```
 
-It runs the model as it is and at every setting on the same seeds, and sorts what it finds:
+It runs the model as it is (with any `--override`) and at every setting on the same seeds, and
+sorts what it finds:
 
 - **Worth doing whatever the benefit is worth:** the setting that does best among those that cost
-  no more than now (within `--tolerance`, 2%).
+  no more than now (within `--tolerance`, 2%), or one that costs less and does no worse.
 - **Costs more and does better:** a ladder of steps, each the cheapest way to the next level, with
   what the step costs per month (`--per`), per item, and, when the benefit is a time, what an hour
-  of one item's waiting must be worth for the step to pay. The first step is put as a question.
+  of one item's waiting must be worth for the step to pay. A step's cost and gain carry a ± (the
+  95% interval over the paired replications): three replications of a month put the first step
+  here anywhere from 7 to 10.6, eight of two months at 8.27 ± 1.01. The first step is put as a question.
 - **Costs less and does worse:** the same ladder downwards.
 - **With the benefit priced:** when the costs give the item a `value` or a holding cost, the
   setting with the best net, run again at both ends of every amount that states a range. It either
@@ -989,16 +992,16 @@ uv run python examples/home_projects_loop.py week.csv
    run 0.32 USD at list prices and 60% of apply runs calling the model (the system's token log:
    the share is the same for runs of one event and of several), a briefing 2.15, the droplet 6 a
    month, and an hour of an event's waiting assumed at 0.30 with a range of 0.05 to 2. Per 30
-   days the system costs about 124: briefings 65, apply runs 53, the droplet 6. `advise` then says:
+   days the system costs about 121: briefings 65, apply runs 50, the droplet 6. `advise` then says:
 
    - **Whatever the waiting is worth:** the droplet's sync period from 5 minutes to 1. It costs
-     nothing and takes the median from 6.5 to 4.6 minutes. It is in the best setting at both ends
+     nothing and takes the median from 6.5 to 4.4 minutes. It is in the best setting at both ends
      of every range in the ledger.
    - **The owner's to judge:** the brain's poll period. Polling faster batches fewer events into a
-     run, so there are more model runs: 2 minutes instead of 5 costs 7.06 more a month and gets
-     each of about 730 events there 1.7 minutes sooner (1 cent an event; it pays when an hour of
-     an event's waiting is worth more than 0.35). 10 minutes instead of 5 saves 6.58 and costs 2.6
-     minutes. The answer depends on that one worth and on no other amount in the ledger.
+     run, so there are more model runs: 2 minutes instead of 5 costs 8.27 more a month (± 1.01
+     over eight paired replications) and gets each of about 740 events there 1.5 minutes sooner
+     (1.1 cents an event; it pays when an hour of an event's waiting is worth more than 0.43). 10
+     minutes instead of 5 saves 5.83 (± 0.64) and costs 2.7 minutes. The answer depends on that one worth and on no other amount in the ledger.
    - **Not touched by any timer:** the briefing, the largest cost.
 
 What this run changed in proxim: the measurements can be extracted again by a script that is in

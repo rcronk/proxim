@@ -1024,6 +1024,37 @@ a day: 7.3 measured against 109 busy five-minute windows in 14 days (7.8); the d
 briefing folding in what waits at 07:07, which the model leaves out. A limit ("no slower than") is an input (`constraints`, as in optimize). Open: advise takes
 one benefit metric.
 
+### Changes from the cold-drive agent round on the ledger, value by lateness and advise (2026-12-25)
+
+Round 12: a fresh agent with the README and the command line only. Every hand figure matched
+where a feature applied (ledger amounts exact; cliff and slope exact on known latencies and
+within 0.1% on M/M/1; advise's extra cost, gain, per-item price and break-even within 0.3% on
+M/M/c). What it found (`tests/test_agent_round_advise.py`):
+
+| Found | Changed |
+|---|---|
+| A value by lateness was not taken as pricing the benefit when no item was in time now (the test was "is there revenue now") | priced is read from the costs: an item with a value or a price for its time |
+| A setting that costs less and does the same was never reported | it is worth doing whatever the benefit is worth; the report says "stays at" |
+| A Sink's `per_item` came to nothing | a Sink is paid for what it receives |
+| The same benefit at the same cost was called better (a difference in the seventh figure) | a benefit within a thousandth of now's is the same |
+| `--per "0 s"`, `--per "1 y"` (a traceback), `--tolerance 50` and `-1`, a misspelt `--count` | each refused, saying what is expected |
+| `per_minute` beside `per_hour` silently kept one; `low` without `high` was dropped; the unknown-amount error did not list the by-the-minute names | refused: given twice; a range has both ends; the names are listed |
+| `--no-ranges` said no amount carries a range | says it was asked not to check |
+| A random draw of 2 from a space of 4 missed the free change without saying so | the report says how many settings were tried, and that a setting not drawn is not in it |
+| Per-item prices and break-evens carried no currency; "the step saves -21,600"; "Now: 21,600" unlabelled beside a net; "steps above are for someone to judge" with no steps | currency on each; no sign on a saving; the cost metric and "net" are named; the sentence follows the steps |
+| A setting both cheaper and better than now showed only as a step down from the pick | "Or, cheaper still and also no worse than now" under the pick |
+| A range given by the minute shows by the hour; `note` only in the JSON; `in_time` had the unit money | the range names its amount (`holding_per_hour 30 to 120`); notes are listed under the table; `in_time` is a share |
+| `advise` had no `--override` | added |
+
+Found by rerunning the home-projects advice on the model before and after its refit: the first step
+cost 7.06 on one and 10.59 on the other, from three replications each. A step now carries the 95%
+interval of its cost and of its gain over the paired replications, and the report says a step
+smaller than its ± is not settled.
+
+Not changed: a misspelt item kind in `costs` is a validation warning, not an error (a kind may be
+made only in some runs); `--override costs...per_hour.amount=70` is refused (the amount is
+overridden at `...per_hour`); the item count in a step is the dearer setting's.
+
 ### Cost (2026-12-24, second of the four directions)
 
 ANA-7: `proxim/costing.py`, `tests/test_costing.py`. A model's `costs:` section prices the run
