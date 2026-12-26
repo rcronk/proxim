@@ -84,9 +84,10 @@ components:
 costs:
   currency: USD
   components:
-    brain_run:                        # 64 runs called the model in 14 days, about 0.29 each; the other runs fold in code
-      per_item: {amount: 0.174, source: measured, low: 0.12, high: 0.29,
-                 note: "0.29 a model run times the 60% of runs that call the model; the share may change with the poll period"}
+    brain_run:                        # 61 of 102 runs called the model in 12-25 December, 0.32 each at list prices
+      per_item: {amount: 0.19, source: measured, low: 0.16, high: 0.22,
+                 note: "0.32 a model run times the 60% of runs that call the model (plus or minus 10 points). The share
+                        does not depend on how many events a run takes: 26 of 43 runs of one event, 35 of 59 of more"}
     briefing_run:                     # 13 briefings in 14 days, 0.49 M tokens written to the cache each
       per_item: {amount: 2.15, source: measured}
     droplet_sync:                     # the droplet itself, 6 a month, put on its one timer

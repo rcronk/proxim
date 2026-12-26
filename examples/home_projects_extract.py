@@ -12,11 +12,15 @@ Only instants and durations leave the repository: no event text, no names. The r
     brain-pickup    the oldest event waiting -> the start of the run that took it (kind `wait`)
     apply-failed    a run that did not end `done` (its duration, when it has one)
 
+With a fifth argument, a second file gets one row per apply run: its start, its end, how it ended and how
+many events it took (for asking how the number of model runs depends on how events are batched).
+
 Nothing is written to the repository and nothing is fetched: it reads the history that is already there.
 """
 import csv, datetime as dt, json, re, subprocess, sys
 
 repo, since, until, out = sys.argv[1:5]
+runs_out = sys.argv[5] if len(sys.argv) > 5 else None      # optional: one row per apply run (start, end, events)
 
 
 def git(*args):
@@ -60,6 +64,7 @@ for at, events in commits:
     for e in events:
         rows.append(("droplet-commit", "service", max(0.0, at - e), "", ""))
 prev = float("-inf")
+taken = []
 for start, end, state, kind in runs:
     if kind != "on-demand":                     # a scheduled briefing: it holds the same lock
         if end is not None and end >= start and state == "done":
@@ -69,9 +74,16 @@ for start, end, state, kind in runs:
     if end is not None and end >= start:
         rows.append(("apply-inbox" if state == "done" else "apply-failed", "service", end - start, "", ""))
     waiting = [at for at, _ in commits if prev < at <= start]      # committed since the run before, not yet taken
+    taken.append((start, end if end is not None else "", state,
+                  sum(len(e) for at, e in commits if prev < at <= start)))
     if waiting:
         rows.append(("brain-pickup", "wait", start - min(waiting), "", ""))
         prev = start
+if runs_out:
+    with open(runs_out, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["start", "end", "state", "events"])
+        w.writerows(taken)
 
 with open(out, "w", newline="") as f:
     w = csv.writer(f)

@@ -469,7 +469,7 @@ range:
 ```yaml
 costs:
   components:
-    runs:   {per_item: {amount: 0.17, source: measured, low: 0.12, high: 0.29, note: token log, two weeks}}
+    runs:   {per_item: {amount: 0.19, source: measured, low: 0.16, high: 0.22, note: token log, two weeks}}
     server: {per_hour: {amount: 0.0082, source: list}}
   items:
     event:  {holding_per_hour: {amount: 0.3, source: assumed, low: 0.05, high: 2}}
@@ -983,18 +983,19 @@ uv run python examples/home_projects_loop.py week.csv
    | 1 min, 1 min | 2.5 min | 3.6 min | 2,880 |
 
 6. **Say what to change, from what the parts cost.** The model carries a cost ledger: a model
-   run about 0.29 USD at list prices (the system's token log), a briefing 2.15, the droplet 6 a
+   run 0.32 USD at list prices and 60% of apply runs calling the model (the system's token log:
+   the share is the same for runs of one event and of several), a briefing 2.15, the droplet 6 a
    month, and an hour of an event's waiting assumed at 0.30 with a range of 0.05 to 2. Per 30
-   days the system costs about 119: briefings 65, apply runs 48, the droplet 6. `advise` then says:
+   days the system costs about 124: briefings 65, apply runs 53, the droplet 6. `advise` then says:
 
    - **Whatever the waiting is worth:** the droplet's sync period from 5 minutes to 1. It costs
      nothing and takes the median from 6.5 to 4.6 minutes. It is in the best setting at both ends
      of every range in the ledger.
    - **The owner's to judge:** the brain's poll period. Polling faster batches fewer events into a
-     run, so there are more model runs: 2 minutes instead of 5 costs 6.46 more a month and gets
-     each of about 730 events there 1.7 minutes sooner (0.9 cents an event; it pays when an hour of
-     an event's waiting is worth more than 0.32). 10 minutes instead of 5 saves 6.03 and costs 2.6
-     minutes.
+     run, so there are more model runs: 2 minutes instead of 5 costs 7.06 more a month and gets
+     each of about 730 events there 1.7 minutes sooner (1 cent an event; it pays when an hour of
+     an event's waiting is worth more than 0.35). 10 minutes instead of 5 saves 6.58 and costs 2.6
+     minutes. The answer depends on that one worth and on no other amount in the ledger.
    - **Not touched by any timer:** the briefing, the largest cost.
 
 What this run changed in proxim: the measurements can be extracted again by a script that is in

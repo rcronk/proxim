@@ -1014,8 +1014,14 @@ trade.
 On the home-projects model (ledger in `examples/home_projects.yaml`, from the system's token log,
 its price table and the droplet's size; an hour of an event's waiting assumed, 0.05 to 2): the
 droplet's sync period to one minute is free and in every answer; the brain's poll period is the
-trade (figures in the README). Open: the share of apply runs that call the model is taken as
-constant across poll periods; advise takes one benefit metric; a constraint ("no slower than")
+trade (figures in the README). The share of apply runs that call the model was first taken as
+constant across poll periods with a wide range (0.12 to 0.29 a run), and the best poll period
+depended on it. Checked the same day against the token log joined to the runs
+(`home_projects_extract.py` takes a fifth argument: one row per run with the events it took): 26
+of 43 runs of one event called the model and 35 of 59 runs of several, so the share does not
+depend on the batch; the range became 0.16 to 0.22 and the answer no longer depends on it. Runs
+a day: 7.3 measured against 109 busy five-minute windows in 14 days (7.8); the difference is the
+briefing folding in what waits at 07:07, which the model leaves out. Open: advise takes one benefit metric; a constraint ("no slower than")
 is not yet an input.
 
 ### Cost (2026-12-24, second of the four directions)
