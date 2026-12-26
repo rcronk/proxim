@@ -1595,8 +1595,8 @@ week's own commit times with and without the hold and compare the runs made with
 
 Before, from the 57 sync-log lines of 15 to 22 December that session saved (timestamps and commit
 ids only; `examples/home_projects_sync_delay.py`): 178 commits pulled in 56 pulls, the wait from
-push to pull a median of 172 s and a 90th percentile of 269 s, with 7 waits over 310 s (the timer
-not running). The model's five-minute timer gives a median of about 150 s. Prediction for the week
+push to pull a median of 172 s and a 90th percentile of 269 s, with 7 waits over 310 s (cause not
+looked into). The model's five-minute timer gives a median of about 150 s. Prediction for the week
 after: a median near 30 s and a 90th percentile under 60 s; apply runs and pickup waits as the
 hold predicts, untouched by this. The timer did not run from 22 December 14:49 EST to 26 December
 11:27 EST (it was pulling only when the app was used), so the week of 21 to 26 December says
