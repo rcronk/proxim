@@ -628,6 +628,10 @@ def summarize_samples(obj):
             return {"dist": "empirical", "samples": f"<{len(xs)} values, min {xs[0]:.4g}, median {xs[len(xs) // 2]:.4g}, "
                                                     f"max {xs[-1]:.4g}>"}
         return {k: summarize_samples(v) for k, v in obj.items()}
+    if isinstance(obj, list) and len(obj) > 8 and all(isinstance(r, dict) and "dist" not in r for r in obj) \
+            and any("at" in r for r in obj):                # a long replay list: say how many and over how long
+        ats = [r["at"] for r in obj if isinstance(r.get("at"), (int, float))]
+        return f"<{len(obj)} items" + (f", at {min(ats):.4g} to {max(ats):.4g} s>" if ats else ">")
     if isinstance(obj, list):
         return [summarize_samples(v) for v in obj]
     return obj

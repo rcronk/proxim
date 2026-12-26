@@ -698,7 +698,7 @@ class Session:
                per: Any = "30 d", count: str | None = None, duration: Any = None, warmup: Any = 0,
                method: str = "grid", trials: int = 25, replications: int = 3, tolerance: float = 0.02,
                check_ranges: bool = True, seed: int = 0, parallel: bool = True,
-               constraints: list[dict] | None = None) -> dict:
+               constraints: list[dict] | None = None, watch: list[str] | None = None) -> dict:
         """What to change, given what things cost (the model's costs, see set_costs) and what they buy (`benefit`: the
         metric that says how well the system does; a time is better lower, anything else higher, unless `better`
         says). Runs the model as it is and at every setting in `space` ({path: [values]} or {path: {type, low, high,
@@ -708,6 +708,7 @@ class Session:
         holding cost), `priced`: the best net, checked at both ends of every amount whose range the costs state
         ({amount, source: assumed, low, high}); it holds, or `depends_on` names the amount and the trade to put to a
         person. `constraints` [{metric, min, max}] leave out the settings that do not keep to them ("no slower than").
+        `watch` [metric, ...] reports other metrics beside the benefit at every setting and step.
         `text` is the whole as a report; `recommended` is the change that needs no one's judgement (or null),
         with the model_id of a copy that has it."""
         m = self._model(model_id)
@@ -716,7 +717,7 @@ class Session:
             raise ToolError(f"trials must be between 1 and {self.limits.max_trials}")
         cfg = self._config(duration, warmup, None, model=m)
         res = _advise(m, space, cfg, benefit, better, cost, per, count, method, trials, replications, seed,
-                      tolerance=tolerance, check_ranges=check_ranges, parallel=parallel, constraints=constraints)
+                      tolerance=tolerance, check_ranges=check_ranges, parallel=parallel, constraints=constraints, watch=watch)
         if res.get("recommended"):
             res["recommended"]["model_id"] = self._register_model(
                 m.with_overrides(res["recommended"]["overrides"]), "advise", derived_from=model_id,

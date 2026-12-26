@@ -55,6 +55,8 @@ class Source(Component):
                                                   "<anything else>: an item attribute}]. `at` is the time from `start`; "
                                                   "an item without it comes with the one before (the first: at `start`). "
                                                   "The Source's own work, size, priority, kind and attrs are the defaults"),
+        "replay_blocks": Param("time", description="with replay: cut the list into blocks of this length (1 d) and "
+                                                   "play a block drawn at random in each such period, for as long as the run lasts"),
     }
     _REPLAY_FIELDS = {"at": "time", "work": "time", "size": "data", "priority": "dimensionless"}
 
@@ -139,11 +141,30 @@ class Source(Component):
             out.append(item)
         return out
 
+    def _rows(self):
+        """The replay list as it stands, or (replay_blocks) one block of it drawn at random for each period, without end:
+        what happened within a block (bursts, quiet spells, the shape of a day) stays as it was measured."""
+        length = self.param("replay_blocks")
+        if length is None:
+            yield from self._replay
+            return
+        if length <= 0:
+            raise ModelError(f"{self.full_name}: replay_blocks must be a length of time above zero, such as 1 d")
+        blocks = [[] for _ in range(int(self._replay[-1]["at"] // length) + 1)]
+        for row in self._replay:
+            blocks[int(row["at"] // length)].append(row)
+        period = 0
+        while True:
+            k = int(self.rng.integers(len(blocks)))
+            for row in blocks[k]:
+                yield {**row, "at": row["at"] + (period - k) * length}
+            period += 1
+
     def _replayed(self):
         self._handed_out = 0
         start = self.param("start") or 0.0
         limit = self.param("count")
-        for row in self._replay:
+        for row in self._rows():
             if limit is not None and self.generated >= limit:
                 return
             wait = start + row["at"] - self.now
@@ -1025,15 +1046,19 @@ class Batch(Component):
 
 @registry.register
 class Unbatch(Component):
-    """Releases the children of a batch item."""
+    """Releases the children of a batch item. With `carrier` connected, the item that carried them goes on by that
+    output once they have left (a run that took others' items along and has its own way to go)."""
     type_name = "Unbatch"
     inputs = ["in"]
-    outputs = ["out"]
+    outputs = ["out", "carrier"]
+    optional_outputs = ("carrier",)
 
     def process(self):
         while True:
             b = yield self.receive("in")
-            self.ctx.item_absorbed(b)
+            carries_on = self.out_ports["carrier"].target is not None
+            if not carries_on:
+                self.ctx.item_absorbed(b)
             # Carry the stages the batch passed through into each child (closed entries only),
             # so a latency breakdown attributes the batch's service to the children.
             carried = [h for h in b.history if h[2] is not None]
@@ -1042,6 +1067,9 @@ class Unbatch(Component):
                 child.history.extend([list(h) for h in carried if not (h[0] == last and h[1] == h[2])])
                 child.enter(self.full_name, self.now)
                 yield self.send("out", child)
+            if carries_on:
+                b.children = []
+                yield self.send("carrier", b)
 
 
 @registry.register
@@ -1053,10 +1081,15 @@ class Poller(Component):
     tick time, either individually or as one batch item (one run handles them all).
     `uptime`/`downtime` make the poller intermittently unavailable (a PC that is off);
     ticks that fall in a down period are skipped and the items keep waiting.
+    An item that arrives at `flush` (another job that deals with whatever is pending, such as a scheduled run)
+    takes everything waiting with it, as its children, and leaves by `flushed`; an Unbatch with `carrier`
+    connected separates them again.
     """
     type_name = "Poller"
-    inputs = ["in"]
-    outputs = ["out"]
+    inputs = ["in", "flush"]
+    optional_inputs = ("flush",)
+    outputs = ["out", "flushed"]
+    optional_outputs = ("flushed",)
     params = {
         "period": Param("time", required=True, description="time between ticks (may be a distribution)"),
         "offset": Param("time", default=0.0, description="time of the first tick"),
@@ -1066,6 +1099,7 @@ class Poller(Component):
         "kind": Param(kind="string", default="batch", description="item kind for batch mode"),
         "uptime": Param("time", description="time up before going down (enables availability modelling)"),
         "downtime": Param("time", description="time down before coming back up"),
+        "take_late": Param(kind="bool", default=False, description="items that arrive during the overhead go with the tick"),
         "min_age": Param("time", description="a tick releases only once the oldest waiting item is this old"),
         "urgent_kinds": Param(kind="list", description="kinds a faster check looks for; finding one releases all waiting"),
         "urgent_period": Param("time", description="time between the faster checks"),
@@ -1077,6 +1111,8 @@ class Poller(Component):
                              f"looks for, and how often it looks)")
         self.urgent_ticks = 0
         self.urgent_ticks_with_items = 0
+        self.flushes = self.flushed = 0
+        self._taking = False            # a tick or a flush is taking the waiting items: the other leaves them alone
         self.ticks = 0
         self.ticks_with_items = 0
         self.ticks_skipped_down = 0
@@ -1091,6 +1127,7 @@ class Poller(Component):
     def reset_extra(self, now):
         self.ticks = self.ticks_with_items = self.ticks_skipped_down = 0
         self.urgent_ticks = self.urgent_ticks_with_items = 0
+        self.flushes = self.flushed = 0
         self.released = self.batches = 0
         self.up_monitor.reset(now)  # keeps the current level
         self.batch_size.reset()
@@ -1099,6 +1136,11 @@ class Poller(Component):
     def process(self):
         if self.values.get("uptime") is not None and self.values.get("downtime") is not None:
             self.engine.process(self._availability())
+        if self.in_ports["flush"].queue is not None:
+            if self.out_ports["flushed"].target is None:
+                raise ModelError(f"{self.full_name}: flush is connected, so flushed must be too (where the item that "
+                                 f"took the waiting items goes)")
+            self.engine.process(self._flush())
         offset = self.param("offset") or 0.0
         if offset > 0:
             yield self.timeout(offset)
@@ -1123,7 +1165,8 @@ class Poller(Component):
                     hold = self.param("min_age") if regular else None
                     if not regular or (hold and self.now - min(e[-2] for e in q._items) < hold):
                         n = 0           # a check found nothing urgent, or the oldest item is still too young
-                if n:
+                if n and not self._taking:
+                    self._taking = True
                     if regular:
                         self.ticks_with_items += 1
                     else:
@@ -1132,6 +1175,8 @@ class Poller(Component):
                     overhead = self.sample("overhead") or 0.0
                     if overhead > 0:
                         yield self.timeout(overhead)
+                        if self.param("take_late"):
+                            n = len(q)      # what came in during the overhead goes with this tick
                     items = []
                     for _ in range(n):
                         items.append((yield self.receive("in")))
@@ -1141,12 +1186,30 @@ class Poller(Component):
                         for it in items:
                             self.released += 1
                             yield self.send("out", it)
+                    self._taking = False
             # Ticks stay on the schedule (cron-like); a long busy tick does not shift the next one.
             if regular:
                 tick_at += max(0.0, float(self.sample("period")))
             else:
                 check_at += max(0.0, float(self.sample("urgent_period")))
             yield self.timeout(max(0.0, min(tick_at, check_at) - self.now))
+
+    def _flush(self):
+        while True:
+            carrier = yield self.receive("flush")
+            self.flushes += 1
+            q = self.in_ports["in"].queue
+            n = len(q) if q is not None and self.up and not self._taking else 0
+            if n:
+                self._taking = True
+                for _ in range(n):
+                    it = yield self.receive("in")
+                    it.exit(self.now)
+                    it.parent = carrier
+                    carrier.children.append(it)
+                self.flushed += n
+                self._taking = False
+            yield self.send("flushed", carrier)
 
     def _release_batch(self, items):
         b = self.ctx.new_item(kind=self.param("kind"), created=self.now, priority=min(i.priority for i in items),
@@ -1179,7 +1242,8 @@ class Poller(Component):
     def extra_stats(self, now):
         return {"ticks": self.ticks, "ticks_with_items": self.ticks_with_items,
                 "ticks_skipped_down": self.ticks_skipped_down, "urgent_ticks": self.urgent_ticks,
-                "urgent_ticks_with_items": self.urgent_ticks_with_items, "released": self.released, "batches": self.batches,
+                "urgent_ticks_with_items": self.urgent_ticks_with_items, "flushes": self.flushes,
+                "flushed": self.flushed, "released": self.released, "batches": self.batches,
                 "batch_size": self.batch_size.summary(), "batch_age": self.batch_age.summary(),
                 "availability": min(1.0, self.up_monitor.time_weighted_mean(now))}
 

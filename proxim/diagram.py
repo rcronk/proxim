@@ -309,6 +309,8 @@ def _param_lines(comp: Component) -> list[tuple[str, str | None]]:
                 lines.append((f"24 h profile, peak at {peak:02d}:00", None))
         except (TypeError, ValueError):
             lines.append(("24 h arrival profile", None))
+    if comp.type_name == "Source" and comp.raw_values.get("replay_blocks") is not None:
+        lines.append((_clip(f"in random blocks of {comp.raw_values['replay_blocks']}"), None))
     return lines[:6]
 
 

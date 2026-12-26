@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 545 tests).
+and each is traced to a test (`uv run pytest`, 552 tests).
 
 ## Install
 
@@ -152,6 +152,11 @@ printers.capacity=1,2,3 --metric last_completion` compares pools. A queue that c
 column of the jobs' own classes (`kind`: rush, normal) becomes the items' kinds, and CSV times
 may carry units (`45 min`).
 
+`replay_blocks: 1 d` cuts the list into blocks of that length and plays a block drawn at random
+in each such period for as long as the run lasts: measured days replayed whole, in random order,
+keep what a day looks like (a session of several arrivals, then hours of quiet), which gaps drawn
+one by one lose. On the home-projects loop the gaps made 13% fewer runs than the days do.
+
 A model file can name the measurements instead of holding the list: `replay: {csv:
 data/tests.csv, columns: {component: [file, test]}, where: {run: 1}, by: component}` or
 `replay: {run: tests.json}`, read relative to the model file.
@@ -236,7 +241,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
 | Batch / Unbatch | in, out | Collect N items (or a timeout) into one batch item and release them again. |
-| Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off; reports `batch_size` and `batch_age` (how long the oldest item waited for its run). `min_age`: a tick releases only once the oldest waiting item is that old (hold events to batch them). `urgent_kinds` with `urgent_period`: a faster check between ticks that looks only for those kinds and, when one is waiting, releases everything waiting (a button that should not wait for a slow poll); an urgent kind does not wait for `min_age` either. |
+| Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off; reports `batch_size` and `batch_age` (how long the oldest item waited for its run). `take_late`: what arrives during the overhead goes with the tick. `min_age`: a tick releases only once the oldest waiting item is that old (hold events to batch them). `urgent_kinds` with `urgent_period`: a faster check between ticks that looks only for those kinds and, when one is waiting, releases everything waiting (a button that should not wait for a slow poll); an urgent kind does not wait for `min_age` either. An item arriving at the `flush` input (a scheduled job that deals with whatever is pending) takes everything waiting with it as its children and leaves by `flushed`; an Unbatch with `carrier` connected sends that item its own way once the children have left. |
 | FanOut | in, N outs | round_robin, random, weighted, least_loaded, broadcast, by_attr, rules (expressions). |
 | Merge | N ins, out | Forwards several inputs to one output. |
 | Split / Join | in, out | Fork an item into children and reassemble when all return. |
@@ -505,8 +510,12 @@ sorts what it finds:
   what the step costs per month (`--per`), per item, and, when the benefit is a time, what an hour
   of one item's waiting must be worth for the step to pay. A step's cost and gain carry a ± (the
   95% interval over the paired replications): three replications of a month put the first step
-  here anywhere from 7 to 10.6, eight of two months at 8.27 ± 1.01. The first step is put as a question.
+  here anywhere from 7 to 10.6, eight of two months within ± 1. The first step is put as a question.
 - **Costs less and does worse:** the same ladder downwards.
+- **Other things to keep an eye on:** `--watch METRIC` (repeatable; `watch` in Python and the MCP
+  tool) reports other metrics beside the benefit in the line about now, the no-regret change and
+  every step: another kind of item's wait, a percentile. They take no part in the sorting; a
+  limit on one goes in `--constraints`.
 - **With the benefit priced:** when the costs give the item a `value` or a holding cost, the
   setting with the best net, run again at both ends of every amount that states a range. It either
   holds at every end, or the report names the amount it depends on, the trade between the two
@@ -728,7 +737,10 @@ common), the spec carries the measured samples as an empirical distribution.
 ## Validation loop
 
 From the command line, `proxim compare MODEL RUN.json` reports each matched metric's
-predicted and measured value with its relative error, and `proxim calibrate MODEL RUN.json
+predicted and measured value with its relative error and the measured figure's own 95% range
+(from resampling the samples it rests on: `measured_low`, `measured_high` and `within_measured`
+in the result). A week of a real system is a few dozen samples, and a prediction inside that
+range is not shown wrong by them. `proxim calibrate MODEL RUN.json
 --space path=low:high` searches those bounds for the values that reproduce the
 measurements. Metrics are matched by component name (a measured component `s` with
 durations maps onto `components.s.service.*`, with waits onto `components.s.wait.*`); when
@@ -969,10 +981,10 @@ uv run python examples/home_projects_loop.py week.csv
 2. **Test the model.** The model was built on 20 November to 20 December. Against the week after:
    the poller's wait still holds (median 205 s modelled, 188 measured), apply runs had slowed
    from 25 s to 36 s, and the droplet's occasional slow commit (a 90th percentile of 47 s) was
-   gone (3 s). Mean error 255%.
+   gone (3 s). Mean error 254%.
 3. **Refit what drifted.** A factor cannot turn one of those shapes into the other, so the two
    components are proposed again from the week's measurements and set in a copy of the model:
-   mean error 5%.
+   mean error 4%.
 4. **Put a real part in.** With `PROXIM_PROBE_URL` set, the modelled HTTPS hop is replaced by
    real GET requests to the droplet's health endpoint (`examples/real_https_probe.py`: a budget of
    real calls, after which the measured times are handed out again). The real hop took 0.22 s at
@@ -983,25 +995,26 @@ uv run python examples/home_projects_loop.py week.csv
 
    | brain poll, droplet sync | event to phone, median | 95th percentile | looks a day |
    |---|---|---|---|
-   | 5 min, 5 min (now) | 6.5 min | 10.4 min | 574 |
-   | 2 min, 5 min | 5.0 min | 7.8 min | 1,006 |
-   | 2 min, 2 min | 3.2 min | 4.4 min | 1,440 |
-   | 1 min, 1 min | 2.5 min | 3.6 min | 2,880 |
+   | 5 min, 5 min (now) | 6.0 min | 10.4 min | 574 |
+   | 2 min, 5 min | 4.7 min | 8.2 min | 1,006 |
+   | 2 min, 2 min | 2.9 min | 4.7 min | 1,440 |
+   | 1 min, 1 min | 2.3 min | 7.0 min | 2,880 |
 
 6. **Say what to change, from what the parts cost.** The model carries a cost ledger: a model
    run 0.32 USD at list prices and 60% of apply runs calling the model (the system's token log:
    the share is the same for runs of one event and of several), a briefing 2.15, the droplet 6 a
    month, and an hour of an event's waiting assumed at 0.30 with a range of 0.05 to 2. Per 30
-   days the system costs about 121: briefings 65, apply runs 50, the droplet 6. `advise` then says:
+   days the system costs about 128: briefings 65, apply runs 57, the droplet 6. `advise` then says:
 
    - **Whatever the waiting is worth:** the droplet's sync period from 5 minutes to 1. It costs
-     nothing and takes the median from 6.5 to 4.4 minutes. It is in the best setting at both ends
+     nothing and takes the median from 6.1 to 4.0 minutes. It is in the best setting at both ends
      of every range in the ledger.
    - **The owner's to judge:** the brain's poll period. Polling faster batches fewer events into a
-     run, so there are more model runs: 2 minutes instead of 5 costs 8.27 more a month (± 1.01
-     over eight paired replications) and gets each of about 740 events there 1.5 minutes sooner
-     (1.1 cents an event; it pays when an hour of an event's waiting is worth more than 0.43). 10
-     minutes instead of 5 saves 5.83 (± 0.64) and costs 2.7 minutes. The answer depends on that one worth and on no other amount in the ledger.
+     run, so there are more model runs: 2 minutes instead of 5 costs 10.95 more a month (± 0.98
+     over eight paired replications) and gets each of about 750 events there 1.3 minutes sooner
+     (1.5 cents an event; it pays when an hour of an event's waiting is worth more than 0.66). 10
+     minutes instead of 5 saves 10.01 (± 1.48) and costs 2.8 minutes. The answer depends on that
+     worth and, between 5 and 10 minutes, on what an apply run costs (0.16 to 0.22).
    - **Not touched by any timer:** the briefing, the largest cost.
 
 What this run changed in proxim: the measurements can be extracted again by a script that is in

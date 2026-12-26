@@ -95,6 +95,20 @@ def _measured_value(summary: dict, comp: str, field: str, stat: str):
     return block.get(stat), block.get("count", 0)
 
 
+def _measured_interval(run: MeasurementRun, comp: str, field: str, stat: str, resamples: int = 2000):
+    """The 95% range of a measured mean or percentile, by resampling the samples it was taken from (the same draw
+    every time). None for a figure that is not a statistic of samples, or rests on fewer than five."""
+    if field not in ("duration", "wait") or stat not in ("mean", "p50", "p90", "p95", "p99") or comp == "*":
+        return None
+    v = np.asarray(list(run.durations(comp) if field == "duration" else run.waits(comp)), dtype=float)
+    if len(v) < 5:
+        return None
+    draws = v[np.random.default_rng(0).integers(len(v), size=(resamples, len(v)))]
+    stats = draws.mean(axis=1) if stat == "mean" else np.percentile(draws, float(stat[1:]), axis=1)
+    low, high = np.percentile(stats, [2.5, 97.5])
+    return float(low), float(high)
+
+
 def _names(names, limit: int = 12) -> str:
     """Names for a message: all of a few, the first of many."""
     names = sorted(names)
@@ -195,6 +209,13 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
         n_sim = _simulated_count(r, path)
         entry: dict[str, Any] = {"predicted": predicted, "measured": measured, "n_measured": n, "n_simulated": n_sim,
                                  "source": [comp, field, stat]}
+        interval = _measured_interval(run, comp, field, stat)
+        if interval is not None:
+            # how far the measured figure itself could be off, from the samples it rests on: a prediction inside
+            # this range is not shown to be wrong by these measurements
+            entry["measured_low"], entry["measured_high"] = interval
+            if predicted is not None:
+                entry["within_measured"] = bool(interval[0] <= predicted <= interval[1])
         if predicted is not None and measured is not None:
             entry["error"] = predicted - measured
             entry["relative_error"] = (predicted - measured) / measured if measured else None

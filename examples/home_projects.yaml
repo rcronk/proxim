@@ -22,8 +22,9 @@
 # home_projects_compare.py). Three runs in 29 days waited hours because the PC was off;
 # the poller's uptime/downtime reproduce that tail.
 #
-# Events follow the measured hourly profile (none at night, peaks at 08:00 and 12:00-13:00
-# local). A failed apply run (1 of 221 measured) is not retried by the system; its events
+# Events are the measured days themselves, replayed whole in random order (none at night, peaks
+# at 08:00 and 12:00-13:00 local). The 07:07 briefing also applies what is pending; that is left out, because
+# it is under one event a week (a Poller's `flush` input models it). A failed apply run (1 of 221 measured) is not retried by the system; its events
 # wait for the next new event to trigger another run, modelled as a wait of one event gap.
 # Try: proxim run examples/home_projects.yaml --duration "14 d" --warmup "1 d"
 name: home-projects-loop
@@ -32,8 +33,8 @@ library: [./library]
 resources:
   run_lock: {kind: exclusive}          # briefing.sh and apply-inbox.sh share one lock on the brain
 components:
-  - name: phone_capture               # measured: gaps between the droplet's event commits (~25 a day)
-    spec: home-projects/events
+  - name: phone_capture               # measured: the event commits of 28 whole days (~25 a day), a day at a time in random order
+    spec: home-projects/events-days   # (home-projects/events draws gaps one by one: it loses the shape of a day and makes 13% fewer runs)
     params: {kind: event}
   - name: phone_to_droplet            # measured: HTTPS request to the droplet (from the brain's network, standing in for the phone)
     spec: home-projects/droplet-https

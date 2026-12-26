@@ -41,10 +41,13 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
            better: str | None = None, cost: str = "cost.spend", per: Any = "30 d", count: str | None = None,
            method: str = "grid", trials: int = 25, replications: int = 3, seed: int = 0, base_seed: int = 0,
            tolerance: float = 0.02, check_ranges: bool = True, parallel: bool = True,
-           workers: int | None = None, constraints: list[dict] | None = None) -> dict[str, Any]:
+           workers: int | None = None, constraints: list[dict] | None = None,
+           watch: list[str] | None = None) -> dict[str, Any]:
     """Sort the settings in `space` by what they cost and what they buy (see the module's text).
 
     benefit: the metric that says how well the system does (a latency, a throughput, a share).
+    watch: other metrics to report beside the benefit at every setting and step (another kind of item's wait, a
+        percentile): they take no part in the sorting; a limit on one goes in `constraints`.
     better: "lower" or "higher"; a time is better lower, anything else better higher, unless said.
     cost: the metric to pay with, scaled to `per` (cost.spend: capacity and use, without what items' waiting costs).
     count: the metric that counts the items the benefit is about, for a price per item
@@ -123,9 +126,15 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
             if np.all(np.isnan(reps.metric(str(x.get("metric"))))):
                 from .errors import unknown_metric
                 raise AdviseError("constraint " + unknown_metric(str(x.get("metric")), reps.flat[0]))
+        seen = {}
+        for w in watch or []:
+            if np.all(np.isnan(reps.metric(w))):
+                from .errors import unknown_metric
+                raise AdviseError("watch " + unknown_metric(w, reps.flat[0]))
+            seen[w] = float(np.nanmean(reps.metric(w)))
         ok, details = _check_constraints(constraints, {x["metric"]: float(np.nanmean(reps.metric(x["metric"])))
                                                        for x in (constraints or [])})
-        return {"allowed": ok, "limits": details, "cost_reps": c * scale, "benefit_reps": b, "net_reps": reps.metric("cost.net") * scale,
+        return {"allowed": ok, "limits": details, "watch": seen, "cost_reps": c * scale, "benefit_reps": b, "net_reps": reps.metric("cost.net") * scale,
                 "cost": float(np.nanmean(c)) * scale, "benefit": float(np.nanmean(b)),
                 "count": float(np.nanmean(n)) * scale if count and not np.all(np.isnan(n)) else None,
                 "net": float(np.nanmean(reps.metric("cost.net"))) * scale,
@@ -187,6 +196,8 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
              "items": n, "per_item": (extra / n) if n else None,
              "per_unit": (extra / gain) if gain else None,
              "per_item_per_unit": (extra / n / gain) if n and gain else None}
+        if watch:
+            r["watch"] = p.get("watch") or {}
         if replications > 1:        # how sure the step's cost and gain are: 95% half-widths over the paired runs
             r["extra_cost_pm"] = _ci(p["cost_reps"] - prev["cost_reps"])["half_width"]
             r["gain_pm"] = _ci(sign * (p["benefit_reps"] - prev["benefit_reps"]))["half_width"]
@@ -219,13 +230,15 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
         out["changes"] = _changes(base["params"], p["params"]) if not p.get("now") else {}
         out["extra_cost"] = p["cost"] - base["cost"]
         out["gain"] = sign * (p["benefit"] - base["benefit"])
+        if watch:
+            out["watch"] = p.get("watch") or {}
         if p.get("now"):
             out["now"] = True
         return out
 
     result: dict[str, Any] = {
         "benefit": benefit, "better": better, "dimension": dim, "cost": cost, "per": per, "count": count,
-        "currency": (model.costs or {}).get("currency"), "config": cfg.to_dict(), "replications": replications,
+        "watch": list(watch or []), "currency": (model.costs or {}).get("currency"), "config": cfg.to_dict(), "replications": replications,
         "space": ps.to_dict(), "now": brief(base), "no_regret": brief(free), "dearer": up, "cheaper": down,
         "candidates": [brief(p) for p in pts], "tried": len(pts) + len(refused), "method": method,
         "of": len(ps.grid()) if method == "random" else None, "ranges_checked": bool(check_ranges)}
@@ -310,6 +323,15 @@ def report(r: dict) -> str:
     def pm(h, fmt) -> str:              # the 95% half-width over the paired replications, when there are any
         return f" (± {fmt(h)})" if h is not None and h > 0 else ""
 
+    watched = r.get("watch") or []
+
+    def w(metric: str, v) -> str:
+        d = metric_dimension(metric)
+        return _f(float(v), d if d in ("time", "data") else None) if v is not None else "-"
+
+    def seen(p: dict) -> str:           # the watched metrics of one setting, for a sentence
+        return "".join(f", {k} {w(k, (p.get('watch') or {}).get(k))}" for k in watched)
+
     def what(changes: dict) -> str:
         now = r["now"]["params"]
         return ", ".join(f"{k} {_fmt(now[k]) + ' -> ' if now.get(k) is not None else '= '}{_fmt(v)}"
@@ -321,7 +343,7 @@ def report(r: dict) -> str:
 
     word = "lower" if r["better"] == "lower" else "higher"
     lines = [f"# Advice: {r['benefit']} ({word} is better) against {r['cost']} per {per}", "",
-             f"Now: {r['cost']} {m(r['now']['cost'])} per {per}, {r['benefit']} {b(r['now']['benefit'])}. "
+             f"Now: {r['cost']} {m(r['now']['cost'])} per {per}, {r['benefit']} {b(r['now']['benefit'])}{seen(r['now'])}. "
              + (f"{r['tried']} settings tried" + (f", drawn at random from a space of {r['of']} grid points: a setting "
                                                    "not drawn is not in what follows" if r.get("of") else "") + "."), ""]
     lim = r.get("constraints")
@@ -344,8 +366,8 @@ def report(r: dict) -> str:
         costs = "costs the same" if abs(delta) < 0.005 else (f"saves {m(-delta)} per {per}" if delta < 0 else
                                                              f"costs {m(delta)} more per {per} (within the tolerance)")
         lines += [f"- {what(free['changes'])}: {costs}, and {r['benefit']} "
-                  + (f"goes from {b(r['now']['benefit'])} to {b(free['benefit'])}." if gained else
-                     f"stays at {b(free['benefit'])}.")]
+                  + (f"goes from {b(r['now']['benefit'])} to {b(free['benefit'])}" if gained else
+                     f"stays at {b(free['benefit'])}") + seen(free) + "."]
         if free.get("also"):
             a = free["also"]
             lines += [f"- Or, cheaper still and also no worse than now: {what(a['changes'])} "
@@ -372,12 +394,13 @@ def report(r: dict) -> str:
             rows.append([step(x["changes"], prev["params"]), m(x["cost"]), b(x["benefit"]),
                          ("+" if dearer else "") + m(abs(x["extra_cost"])) + pm(x.get("extra_cost_pm"), money),
                          b(abs(x["gain"])) + pm(x.get("gain_pm"), b) + (" better" if dearer else " worse"), per_item]
+                        + [w(k, (x.get("watch") or {}).get(k)) for k in watched]
                         + ([unit(x["breakeven_per_item_hour"]) if x.get("breakeven_per_item_hour") is not None
                             else "-"] if timed else []))
             prev = x
         lines.extend([_table(["step (from the row above)", f"cost per {per}", r["benefit"],
                               "the step costs" if dearer else "the step saves", "and makes it",
-                              "per item" if r.get("count") else "per item (no count)"]
+                              "per item" if r.get("count") else "per item (no count)"] + watched
                              + ([("pays" if dearer else "loses") + " when an item's hour is worth more than"]
                                 if timed else []), rows), ""])
 

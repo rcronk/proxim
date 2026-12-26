@@ -106,9 +106,13 @@ def test_vis3_static_notes_show_specs_profiles_and_distribution_shapes(loop):
     m, _ = loop
     svg = render_svg(m)
     assert "spec home-projects/" in svg
-    assert "24 h profile, peak at" in svg
+    assert "replay: 692 items" in svg and "in random blocks of 1 d" in svg
+    gaps = m.to_dict()                                  # the arrivals drawn gap by gap carry an hourly profile
+    next(c for c in gaps["components"] if c["name"] == "phone_capture")["spec"] = "home-projects/events"
+    from proxim.model import Model
+    gap_svg = render_svg(Model.from_dict(gaps))
+    assert "24 h profile, peak at" in gap_svg and "interarrival: empirical n=" in gap_svg
     assert "goes down: up" in svg
-    assert "interarrival: empirical n=" in svg
     assert "service_time: lognormal 3.083 min" in svg and "period: 5 min" in svg
     assert "share resource run_lock" in svg and 'data-resource="run_lock"' in svg
     g = build_graph(m)

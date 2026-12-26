@@ -404,7 +404,7 @@ class Model:
                 if (full, o) not in out_connected and o not in getattr(comp, "optional_outputs", ()):
                     problems.append(Problem("error", full, f"output port {o!r} is not connected; items would be lost"))
             for i in comp.input_names:
-                if (full, i) not in in_connected:
+                if (full, i) not in in_connected and i not in getattr(comp, "optional_inputs", ()):
                     problems.append(Problem("warning", full, f"input port {i!r} is not connected"))
             for text in (comp.check() if hasattr(comp, "check") else []):
                 problems.append(Problem("warning", full, text))
@@ -442,7 +442,7 @@ class Model:
         except ModelError:
             return False
         sources = [c for c in flat.values() if c.type_name == "Source"]
-        if not sources or any(c.values.get("count") is None and c.values.get("replay") is None for c in sources):
+        if not sources or any(c.values.get("count") is None and (c.values.get("replay") is None or c.values.get("replay_blocks") is not None) for c in sources):
             return False
         nxt: dict[str, set[str]] = {}
         for s, _, d, dp, _ in conns:
@@ -484,7 +484,7 @@ class Model:
         to_the_end = unasked and self.is_finite()            # a limit on real time may still cut it short
         if unasked and wall_time is None and not to_the_end:
             endless = [n for n, c in self.components.items() if c.type_name == "Source"
-                       and c.values.get("count") is None and c.values.get("replay") is None]
+                       and c.values.get("count") is None and (c.values.get("replay") is None or c.values.get("replay_blocks") is not None)]
             why = (f" ({', '.join(endless)} {'has' if len(endless) == 1 else 'have'} neither)" if endless else "")
             raise ModelError("this model never runs out of work, so the run needs an end: a duration (--duration), a "
                              "number of completed items (--items) or a limit on real time (--max-wall). Only a model "

@@ -1563,3 +1563,41 @@ because the first event always waits the full half hour.
 The check is due after 2027-01-02, when the home-projects session sends a week of run times, event
 counts, model runs per day and the mornings to leave out. The hold stays as deployed (reported by
 that session on 2026-12-26 as the user's choice over a plain 30-minute schedule).
+
+### Where the run count comes from, and three things asked for (2026-12-26)
+
+The user asked for the three open items to be done: the briefing taking waiting events along, more
+than one benefit in `advise`, and a range on measured figures. The first was meant to close a gap
+(8.9 apply runs a day in the model, 7.3 in the last two weeks' records) and turned out not to be
+its cause. What the records say, from replaying the real commit times of 4 to 24 December
+(533 commits, 198 runs recorded) through the model:
+
+| Finding | Change |
+|---|---|
+| The briefing takes along under one event a week (0.4 in those three weeks): it is not the gap | CMP-7: a Poller has a `flush` input and a `flushed` output (an item arriving there takes everything waiting as its children), and Unbatch a `carrier` output for the item that carried them. Tested; left out of the home-projects model, with a comment saying why. |
+| A run takes every event committed up to its start (waits from commit to run start go down to 0 s), not only what was there at the tick: the model made 221 runs on those commits, the records 198 | CMP-7: `take_late`, what arrives during the overhead goes with the tick. With it and the real tick phase the model makes 207 (plus or minus 6), and one PC outage on 19 December merged five windows into one run. Set in `home-projects/brain-poll`. |
+| The rest of the 8.9 against 7.3 was the fortnight, not the model: 21.7 commits a day then, 24.7 over the month, and runs follow five-minute windows with a commit (88, 60 and 49 runs against 88, 61 and 55 such windows in three weeks) | No scaling by 0.8 from now on: a check replays the week's own commit times through the model (the three-week replay above is the method) instead of comparing long-run averages. |
+| Gaps drawn one by one lose the shape of a day: 9.2 runs a day where the same month's days replayed whole make 10.6 and the records have 10.1 to 10.4 windows a day | ENG: Source `replay_blocks` (a replay list cut into blocks, a block drawn at random for each period, without end). `home-projects/events-days` is 692 commit times over 28 whole days (`examples/home_projects_events.py` writes it); the model uses it. `describe_model` and the diagram summarize a long replay list. |
+| `advise` reported one benefit; event wait, button wait and a percentile were put together by hand | EXP-9: `watch`, metrics reported beside the benefit for now, the no-regret change, every candidate and every step (`--watch` on the command line). They take no part in the sorting. |
+| A week of real data is a few dozen samples and the comparison gave the measured figure as if exact | VAL-1: each compared statistic of samples (mean, p50, p90, p95, p99 of durations or waits, five samples or more) carries `measured_low`, `measured_high` (95%, by resampling, the same draw each time) and `within_measured`; `proxim compare` prints the range (`tests/test_measured_interval.py`). |
+
+### The prediction for the 30-minute hold, revised before any data (2026-12-26)
+
+The figures recorded above came from the model with gaps drawn one by one and without `take_late`.
+With both corrected (`examples/home_projects_slower_poll.py`, 8 paired replications of 56 days):
+apply runs fall to 0.53 of what they were (plus or minus 0.02; it was 0.61), events a run go from
+2.5 to 4.7, the median event-to-phone time is 33.7 min (p90 38.7) with the droplet sync at five
+minutes and 32.1 (p90 36.1) at one, and Process now is unchanged. Runs that call the model: 4.5 a
+day measured before, about 2.4 after if the share stays at 60%. The check itself will replay the
+week's own commit times with and without the hold and compare the runs made with the runs recorded.
+
+### The droplet sync at one minute (went live 2026-12-26 11:31 EST, reported by the home-projects session)
+
+Before, from the 57 sync-log lines of 15 to 22 December that session saved (timestamps and commit
+ids only; `examples/home_projects_sync_delay.py`): 178 commits pulled in 56 pulls, the wait from
+push to pull a median of 172 s and a 90th percentile of 269 s, with 7 waits over 310 s (the timer
+not running). The model's five-minute timer gives a median of about 150 s. Prediction for the week
+after: a median near 30 s and a 90th percentile under 60 s; apply runs and pickup waits as the
+hold predicts, untouched by this. The timer did not run from 22 December 14:49 EST to 26 December
+11:27 EST (it was pulling only when the app was used), so the week of 21 to 26 December says
+nothing about it.

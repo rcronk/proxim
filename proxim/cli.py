@@ -503,7 +503,7 @@ def cmd_advise(a) -> int:
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     res = advise(m, _val(a.space), cfg, a.benefit, a.better, a.cost, a.per, a.count, a.method, a.trials,
                  a.replications, a.seed, tolerance=a.tolerance, check_ranges=not a.no_ranges, parallel=not a.no_parallel,
-                 constraints=_val(a.constraints) if a.constraints else None)
+                 constraints=_val(a.constraints) if a.constraints else None, watch=a.watch)
     if a.format == "json":
         _emit(res, "json")
     else:
@@ -677,11 +677,14 @@ def cmd_compare(a) -> int:
         p_, mv = row.get("predicted"), row.get("measured")
         rel = row.get("relative_error")
         dim = analysis.metric_dimension(path)
-        rows.append([path, _f(p_, dim), _f(mv, dim), ("negligible" if row.get("negligible") else f"{rel + 0.0 if abs(rel) >= 0.0005 else 0.0:+.1%}") if rel is not None else "-",
+        lo, hi = row.get("measured_low"), row.get("measured_high")
+        rng = f"{_f(lo, dim)} to {_f(hi, dim)}" + ("" if row.get("within_measured") is None else
+                                                    " (prediction inside)" if row["within_measured"] else " (outside)") if lo is not None else "-"
+        rows.append([path, _f(p_, dim), _f(mv, dim), rng, ("negligible" if row.get("negligible") else f"{rel + 0.0 if abs(rel) >= 0.0005 else 0.0:+.1%}") if rel is not None else "-",
                      str(row.get("n_measured", "")),
                      str(row.get("n_simulated") if row.get("n_simulated") is not None else "-")])
     print(f"# Compare: {m.name} vs measurement {run.id}\n")
-    print(analysis._table(["metric", "predicted", "measured", "rel error", "n measured", "n simulated"], rows))
+    print(analysis._table(["metric", "predicted", "measured", "measured 95% range", "rel error", "n measured", "n simulated"], rows))
     print(f"\nscore (mean abs relative error): {cmp['score']:.3f}" if cmp.get("score") is not None else "")
     _print_warnings(cmp)
     return 0
@@ -1107,6 +1110,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--replications", type=int, default=3)
     p.add_argument("--tolerance", type=float, default=0.02, help="a setting costs 'no more' within this share of the cost now")
     p.add_argument("--constraints", default=None, help="YAML/JSON list [{metric, min, max}]: settings that do not keep to it are left out")
+    p.add_argument("--watch", action="append", metavar="METRIC", help="another metric to report beside the benefit (repeatable)")
     p.add_argument("--no-ranges", action="store_true", help="do not rerun at the ends of the ranges the costs state")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.add_argument("--no-parallel", action="store_true")

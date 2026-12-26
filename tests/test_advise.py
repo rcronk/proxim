@@ -156,3 +156,19 @@ def test_exp9_a_limit_leaves_out_the_settings_that_do_not_keep_to_it():
     assert "1 of 3 settings do not keep to it" in kept["text"]
     with pytest.raises(AdviseError, match="constraint"):
         advise(m, space, CFG, "items.job.latency.mean", constraints=[{"metric": "items.job.latency.avg", "max": 1}])
+
+
+def test_exp9_watched_metrics_ride_along_at_every_setting_and_step():
+    m = shop({"components": {"m": {"per_hour": 10}}}, service=8.0)
+    watch = ["items.job.latency.p90", "components.m.utilization"]
+    r = advise(m, {"m.capacity": [1, 2]}, CFG, "items.job.latency.mean", per="1 h", replications=2, watch=watch)
+    assert r["watch"] == watch
+    now, step = r["now"]["watch"], r["dearer"][0]["watch"]
+    assert step["items.job.latency.p90"] < now["items.job.latency.p90"]        # the second machine shortens the tail too
+    assert step["components.m.utilization"] == pytest.approx(now["components.m.utilization"] / 2, rel=0.1)
+    assert all(set(c["watch"]) == set(watch) for c in r["candidates"])
+    assert "items.job.latency.p90" in r["text"].split("Now:")[1].split("\n")[0]       # in the line about now
+    header = next(line for line in r["text"].splitlines() if line.startswith("| step"))
+    assert "items.job.latency.p90" in header and "components.m.utilization" in header
+    with pytest.raises(AdviseError, match="watch"):
+        advise(m, {"m.capacity": [1, 2]}, CFG, "items.job.latency.mean", per="1 h", replications=2, watch=["items.job.nothing"])

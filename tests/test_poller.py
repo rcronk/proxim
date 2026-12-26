@@ -120,3 +120,58 @@ def test_poller_min_age_holds_a_tick_until_the_oldest_item_is_old_enough():
     # an urgent kind does not wait for the age: the request at 4.5 goes at the tick at 10 with the events
     r = urgent_model(min_age=100.0, urgent_kinds=["request"], urgent_period=10.0).run(duration=30, seed=0)
     assert completions(r) == [10, 10, 10]
+
+
+def test_a_flush_takes_what_is_waiting_along_and_unbatch_sends_the_carrier_its_own_way():
+    # events at 1 and 2 wait for the tick at 10; a scheduled job at 3 takes them along, works for 2, and they leave at 5
+    m = Model("f")
+    m.add(Source("ev", interarrival=1.0, count=2, kind="event"))
+    m.add(Source("job", interarrival=3.0, count=1, kind="job"))
+    m.add(Poller("p", period=10.0))
+    m.add(Server("work", service_time=2.0))
+    m.add(Unbatch("u"))
+    m.add(Sink("z", keep_items=True)), m.add(Sink("jobs", keep_items=True))
+    for a, b in (("ev", "p"), ("job", "p.flush"), ("p.flushed", "work"), ("work", "u"), ("u", "z"), ("u.carrier", "jobs"),
+                 ("p", "z")):
+        m.connect(a, b)
+    assert m.validate() == []
+    r = m.run(duration=30, seed=0)
+    assert completions(r) == [5, 5]
+    assert [i["completed_at"] for i in r.components["jobs"]["items"]] == [5]
+    p = r.components["p"]
+    assert p["flushes"] == 1 and p["flushed"] == 2 and p["ticks_with_items"] == 0
+    assert r.items["event"]["completed"] == 2 and r.items["job"]["completed"] == 1
+
+
+def test_flush_without_flushed_is_an_error():
+    from proxim.errors import ModelError
+    m = Model("f")
+    m.add(Source("ev", interarrival=1.0, count=2, kind="event")), m.add(Source("job", interarrival=3.0, count=1, kind="job"))
+    m.add(Poller("p", period=10.0)), m.add(Sink("z"))
+    m.connect("ev", "p"), m.connect("job", "p.flush"), m.connect("p", "z")
+    with pytest.raises(ModelError, match="flushed must be too"):
+        m.run(duration=5, seed=0)
+
+
+def test_take_late_lets_items_that_arrive_during_the_overhead_go_with_the_tick():
+    # ticks at 0, 5, 10 with 1.5 of overhead; items at 4 and 6: the tick at 5 is busy until 6.5 and the item at 6 goes with it
+    def model(**kw):
+        return chain(Source("a", interarrival=2.0, start=2.0, count=2, kind="x"), Poller("p", period=5.0, overhead=1.5, **kw))
+    assert completions(model(take_late=True).run(duration=30, seed=0)) == [6.5, 6.5]
+    assert completions(model().run(duration=30, seed=0)) == [6.5, 11.5]
+
+
+def test_replay_blocks_plays_measured_blocks_at_random_without_end():
+    # two measured blocks of 10: one with items at 1 and 2, one with a single item at 15 (5 into its block)
+    m = Model("b")
+    m.add(Source("a", kind="x", replay=[{"at": 1}, {"at": 2}, {"at": 15}], replay_blocks=10.0))
+    m.add(Sink("z", keep_items=True))
+    m.connect("a", "z")
+    r = m.run(duration=1000, seed=3)
+    times = completions(r)
+    by_period = {}
+    for t in times:
+        by_period.setdefault(int(t // 10), []).append(round(t % 10, 6))
+    assert set(map(tuple, by_period.values())) == {(1.0, 2.0), (5.0,)}          # each period is one whole measured block
+    assert len(by_period) == 100 and 30 < sum(1 for v in by_period.values() if len(v) == 2) < 70
+    assert m.run(duration=1000, seed=3).items["x"]["completed"] == len(times)   # the same seed, the same draw
