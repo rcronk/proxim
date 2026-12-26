@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 526 tests).
+and each is traced to a test (`uv run pytest`, 527 tests).
 
 ## Install
 
@@ -508,6 +508,9 @@ It runs the model as it is and at every setting on the same seeds, and sorts wha
   setting with the best net, run again at both ends of every amount that states a range. It either
   holds at every end, or the report names the amount it depends on, the trade between the two
   answers, and what every answer has in common.
+
+`--constraints '[{metric: items.event.latency.p95, max: 10 min}]'` leaves out every setting that
+does not keep to a limit, for the cases where "no slower than" is known and a price is not.
 
 `recommended` (in the JSON and from the MCP tool, with a model that has the change) is the part
 that needs no one's judgement: the best net when it holds, else what every answer has in common,

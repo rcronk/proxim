@@ -1021,8 +1021,8 @@ depended on it. Checked the same day against the token log joined to the runs
 of 43 runs of one event called the model and 35 of 59 runs of several, so the share does not
 depend on the batch; the range became 0.16 to 0.22 and the answer no longer depends on it. Runs
 a day: 7.3 measured against 109 busy five-minute windows in 14 days (7.8); the difference is the
-briefing folding in what waits at 07:07, which the model leaves out. Open: advise takes one benefit metric; a constraint ("no slower than")
-is not yet an input.
+briefing folding in what waits at 07:07, which the model leaves out. A limit ("no slower than") is an input (`constraints`, as in optimize). Open: advise takes
+one benefit metric.
 
 ### Cost (2026-12-24, second of the four directions)
 

@@ -140,3 +140,19 @@ def test_exp9_through_the_session_and_the_command_line(tmp_path, capsys):
     assert main(["advise", str(path), "--duration", "40000", "--warmup", "2000", "--benefit", "items.job.latency.mean",
                  "--space", "{m.capacity: [1, 2]}", "--per", "1 h"]) == 0
     assert "Costs more and does better" in capsys.readouterr().out
+
+
+def test_exp9_a_limit_leaves_out_the_settings_that_do_not_keep_to_it():
+    # slowing the machine saves nothing here, but a cheaper, slower machine does: the limit rules it out
+    m = shop({"components": {"m": {"per_busy_hour": 10}}}, service=6.0)
+    space = {"m.service_time": {"type": "scale", "low": 0.5, "high": 1.5, "steps": 3}}
+    free = advise(m, space, CFG, "items.job.latency.mean", per="1 h")
+    assert [x["changes"] for x in free["dearer"]] == [] and free["no_regret"]["changes"] == {"m.service_time": 0.5}
+    kept = advise(m, space, CFG, "components.m.utilization", better="higher", per="1 h",
+                  constraints=[{"metric": "items.job.latency.mean", "max": "30 s"}])
+    refused = kept["constraints"]["refused"]
+    assert [p["params"] for p in refused] == [{"m.service_time": 1.5}]            # 9 s of work every 10 s: far over
+    assert all(c["params"] != {"m.service_time": 1.5} for c in kept["candidates"])
+    assert "1 of 3 settings do not keep to it" in kept["text"]
+    with pytest.raises(AdviseError, match="constraint"):
+        advise(m, space, CFG, "items.job.latency.mean", constraints=[{"metric": "items.job.latency.avg", "max": 1}])

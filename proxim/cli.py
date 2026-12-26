@@ -502,7 +502,8 @@ def cmd_advise(a) -> int:
     m = _load_model(a)
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     res = advise(m, _val(a.space), cfg, a.benefit, a.better, a.cost, a.per, a.count, a.method, a.trials,
-                 a.replications, a.seed, tolerance=a.tolerance, check_ranges=not a.no_ranges, parallel=not a.no_parallel)
+                 a.replications, a.seed, tolerance=a.tolerance, check_ranges=not a.no_ranges, parallel=not a.no_parallel,
+                 constraints=_val(a.constraints) if a.constraints else None)
     if a.format == "json":
         _emit(res, "json")
     else:
@@ -1104,6 +1105,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--trials", type=int, default=25, help="settings tried with --method random")
     p.add_argument("--replications", type=int, default=3)
     p.add_argument("--tolerance", type=float, default=0.02, help="a setting costs 'no more' within this share of the cost now")
+    p.add_argument("--constraints", default=None, help="YAML/JSON list [{metric, min, max}]: settings that do not keep to it are left out")
     p.add_argument("--no-ranges", action="store_true", help="do not rerun at the ends of the ranges the costs state")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.add_argument("--no-parallel", action="store_true")

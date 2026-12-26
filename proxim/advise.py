@@ -21,7 +21,7 @@ from . import costing
 from .errors import ProximError
 from .experiments import RunConfig, _ci, run_replications
 from .model import Model
-from .optimize import ParameterSpace
+from .optimize import ParameterSpace, _check_constraints
 from .units import to_base
 
 
@@ -41,7 +41,7 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
            better: str | None = None, cost: str = "cost.spend", per: Any = "30 d", count: str | None = None,
            method: str = "grid", trials: int = 25, replications: int = 3, seed: int = 0, base_seed: int = 0,
            tolerance: float = 0.02, check_ranges: bool = True, parallel: bool = True,
-           workers: int | None = None) -> dict[str, Any]:
+           workers: int | None = None, constraints: list[dict] | None = None) -> dict[str, Any]:
     """Sort the settings in `space` by what they cost and what they buy (see the module's text).
 
     benefit: the metric that says how well the system does (a latency, a throughput, a share).
@@ -49,7 +49,8 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
     cost: the metric to pay with, scaled to `per` (cost.spend: capacity and use, without what items' waiting costs).
     count: the metric that counts the items the benefit is about, for a price per item
            (items.<kind>.completed when the benefit is items.<kind>.<something>).
-    tolerance: a setting costs "no more" when it is within this share of what the model costs now."""
+    tolerance: a setting costs "no more" when it is within this share of what the model costs now.
+    constraints: [{metric, min, max}], what a setting must keep to be considered at all ("no slower than")"""
     from .analysis import metric_dimension
     if not model.costs:
         raise AdviseError("the model has no costs: say what its parts cost (a `costs:` section, or set_costs), "
@@ -107,7 +108,13 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
             from .errors import unknown_metric
             raise AdviseError("benefit " + unknown_metric(benefit, reps.flat[0]))
         n = reps.metric(count) if count else np.full(len(c), np.nan)
-        return {"cost_reps": c * scale, "benefit_reps": b, "net_reps": reps.metric("cost.net") * scale,
+        for x in constraints or []:
+            if np.all(np.isnan(reps.metric(str(x.get("metric"))))):
+                from .errors import unknown_metric
+                raise AdviseError("constraint " + unknown_metric(str(x.get("metric")), reps.flat[0]))
+        ok, details = _check_constraints(constraints, {x["metric"]: float(np.nanmean(reps.metric(x["metric"])))
+                                                       for x in (constraints or [])})
+        return {"allowed": ok, "limits": details, "cost_reps": c * scale, "benefit_reps": b, "net_reps": reps.metric("cost.net") * scale,
                 "cost": float(np.nanmean(c)) * scale, "benefit": float(np.nanmean(b)),
                 "count": float(np.nanmean(n)) * scale if count and not np.all(np.isnan(n)) else None,
                 "net": float(np.nanmean(reps.metric("cost.net"))) * scale,
@@ -119,7 +126,11 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
         pts = []
         for v in values:
             ov = ps.to_overrides(v)
-            pts.append({"params": v, "overrides": ov, **measure(ov, extra)})
+            p = {"params": v, "overrides": ov, **measure(ov, extra)}
+            if p["allowed"]:
+                pts.append(p)
+            elif extra is None:
+                refused.append(p)
         return base, pts
 
     def g(p: dict) -> float:                                    # goodness: more is better
@@ -140,6 +151,7 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
         best = max([base] + pts, key=lambda p: p["net"])
         return free, best
 
+    refused: list[dict] = []
     base, pts = survey()
     free, best = pick(base, pts)
     start = free or base
@@ -192,6 +204,10 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
         "currency": (model.costs or {}).get("currency"), "config": cfg.to_dict(), "replications": replications,
         "space": ps.to_dict(), "now": brief(base), "no_regret": brief(free), "dearer": up, "cheaper": down,
         "candidates": [brief(p) for p in pts]}
+    if constraints:
+        result["constraints"] = {"now": base["limits"], "now_allowed": base["allowed"],
+                                 "refused": [{"params": p["params"], "limits": [x for x in p["limits"] if not x["satisfied"]]}
+                                             for p in refused]}
 
     spans = costing.ranges(model.costs)
     if base["priced"]:
@@ -249,7 +265,7 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
 
 def report(r: dict) -> str:
     """The advice as text: what to do whatever the benefit is worth, and the trades someone has to judge."""
-    from .analysis import _f, _table, money
+    from .analysis import _f, _table, metric_dimension, money
     cur, dim, per = r.get("currency"), r.get("dimension"), r["per"]
     dim = dim if dim in ("time", "data") else None
 
@@ -271,6 +287,18 @@ def report(r: dict) -> str:
     word = "lower" if r["better"] == "lower" else "higher"
     lines = [f"# Advice: {r['benefit']} ({word} is better) against {r['cost']} per {per}", "",
              f"Now: {m(r['now']['cost'])} per {per}, {r['benefit']} {b(r['now']['benefit'])}.", ""]
+    lim = r.get("constraints")
+    if lim:
+        def bound(x):
+            d = metric_dimension(str(x["metric"]))
+            d = d if d in ("time", "data") else None
+            return (f"{x['metric']} " + " and ".join(
+                ([f"at least {_f(float(x['min']), d)}"] if x.get("min") is not None else [])
+                + ([f"at most {_f(float(x['max']), d)}"] if x.get("max") is not None else []))
+                + f" (now {_f(float(x['value']), d)})")
+        lines += ["Kept to: " + "; ".join(bound(x) for x in lim["now"]) + f". {len(lim['refused'])} of "
+                  f"{len(lim['refused']) + len(r['candidates'])} settings do not keep to it and are left out."
+                  + ("" if lim["now_allowed"] else " The model as it is now does not keep to it either."), ""]
     free = r.get("no_regret")
     lines += ["## Worth doing whatever the benefit is worth", ""]
     if free:
