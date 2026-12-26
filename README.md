@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 586 tests).
+and each is traced to a test (`uv run pytest`, 594 tests).
 
 ## Install
 
@@ -241,6 +241,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | ProcessorSharingServer | in, out | A bus, link or shared CPU: `rate` divided among items in service, work from `item.work` or `item.size`. |
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
+| Seize / Release | in, out | An item takes a unit of a shared resource at the Seize and keeps it through the components that follow until a Release of that resource (a Sink gives back what is still held): a worker slot held while the job uses other things in turn. The Seize reports the wait for the unit. |
 | Batch / Unbatch | in, out | Collect N items (or a timeout) into one batch item and release them again. |
 | Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off; in batch mode reports `batch_size` and `batch_age` (how long the oldest item waited for its run). `take_late`: what arrives during the overhead goes with the tick. `min_age`: a tick releases only once the oldest waiting item is that old (hold events to batch them). `urgent_kinds` with `urgent_period`: a faster check between ticks that looks only for those kinds and, when one is waiting, releases everything waiting (a button that should not wait for a slow poll; a check pays the overhead when it finds one, and `urgent_ticks` counts the checks that did not fall on a tick); an urgent kind does not wait for `min_age` either. An item arriving at the `flush` input (a scheduled job that deals with whatever is pending) takes everything waiting with it as its children and leaves by `flushed`; an Unbatch with `carrier` connected sends that item its own way once the children have left (connect it: without it the carrier ends at the Unbatch and its kind never completes). A flush takes what is waiting even while a tick is in its overhead, and with nothing waiting the item still leaves by `flushed`, with no children. The Poller's `wait` and counts include the items that came by `flush`. |
 | FanOut | in, N outs | round_robin, random, weighted, least_loaded, broadcast, by_attr, rules (expressions). |
@@ -583,6 +584,13 @@ components:
     connections:
       - {from: a, to: b}
 ```
+
+### A job that goes round
+
+A Server or Delay can write item attributes when it is done: `set: {done: {expr: "item.attrs['done'] + 1"}}`
+(constants and distributions too). With a FanOut on `rules` after it, a job counts its rounds and
+goes back to the queue until they are done, as a worker job does that handles one batch and puts
+its continuation at the back. A model with such a loop needs a duration, even when the loop ends.
 
 ### Distributions and expressions in YAML
 

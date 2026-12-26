@@ -757,6 +757,19 @@ class Component:
             r = rngs[name] = self.engine.rng(f"{self.full_name}.{name}")
         return r
 
+    def apply_set(self, item: Item) -> None:
+        """Write the `set` parameter's attributes onto the item (a component that has one calls this)."""
+        raw = self.values.get("set")
+        if not raw:
+            return
+        rules = self.__dict__.get("_set_rules")
+        if rules is None:
+            if not isinstance(raw, dict):
+                raise ModelError(f"{self.full_name}: set must be a mapping of attribute names to values, got {raw!r}")
+            rules = self._set_rules = [(str(k), resolve_attr(v)) for k, v in raw.items()]
+        for k, v in rules:
+            item.attrs[k] = self.evaluate(v, item, rng=self.rng_for("set"))
+
     def sample(self, name: str, item: Item | None = None) -> Any:
         v = self.values.get(name)
         if v is None:                       # most parameters of most items: absent, or a plain number

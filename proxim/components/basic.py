@@ -299,6 +299,7 @@ class Sink(Component):
     def setup(self):
         self.completed = 0
         self.unserved = 0
+        self.released_held = 0
         self.by_kind: dict[str, int] = {}
         self.latency = SampleMonitor()
         self.latency_by_kind: dict[str, SampleMonitor] = {}
@@ -317,6 +318,8 @@ class Sink(Component):
 
     def _complete(self, item: Item, keep: bool, cap: int, count: bool = True) -> None:
         item.exit(self.now)
+        if item.meta.get("_held"):
+            self.released_held += release_all(item)   # nothing leaves the model holding a unit of a resource
         item.completed_at = self.now
         if item.meta.get("unserved"):
             self.unserved += 1                  # it arrived here without having been served: received, not completed
@@ -379,6 +382,8 @@ class Sink(Component):
                                   "stages": {n: dict(st) for n, st in v["stages"].items()}} for k, v in self.stage_totals.items()}}
         if self.unserved:
             d["unserved"] = self.unserved
+        if self.released_held:
+            d["released_held"] = self.released_held
         if self.param("keep_items"):
             d["items"] = list(self.items)
         return d
@@ -403,6 +408,8 @@ class Server(Component):
         "failure": Param("dimensionless", default=0.0, description="probability (or expression) that service fails; "
                                                                    "failed items leave by `failed`, or by `out` if it is unconnected"),
         "capacity": Param("count", default=1, description="parallel servers (ignored when `resource` is set)"),
+        "set": Param(kind="dict", description="item attributes written when service ends, before `failure` is "
+                                              "drawn: {name: value, distribution or {expr: ...}}"),
         "service_time": Param("time", description="service time; defaults to item.work / speed"),
         "load_factor": Param("dimensionless", default=1.0,
                              description="multiplies each service time; an expression may read state.queue, state.busy "
@@ -851,6 +858,7 @@ class Server(Component):
             return
         self.service.add(served)
         item.meta["service_time"] = item.meta.get("service_time", 0.0) + served
+        self.apply_set(item)
         p_fail = self.sample("failure", item) or 0.0
         if p_fail > 0 and self.rng_for("failure").random() < p_fail:
             self.failed += 1
@@ -933,7 +941,9 @@ class Delay(Component):
     type_name = "Delay"
     inputs = ["in"]
     outputs = ["out"]
-    params = {"delay": Param("time", required=True, description="delay per item")}
+    params = {"delay": Param("time", required=True, description="delay per item"),
+              "set": Param(kind="dict", description="item attributes written when the delay ends: "
+                                                    "{name: value, distribution or {expr: ...}}")}
 
     def setup(self):
         self.in_flight = LevelMonitor(self.now)
@@ -950,10 +960,117 @@ class Delay(Component):
         self.in_flight.increment(self.now)
         yield self.timeout(max(0.0, self.sample("delay", item)))
         self.in_flight.decrement(self.now)
+        self.apply_set(item)
         yield self.send("out", item)
 
     def extra_stats(self, now):
         return {"in_flight": self.in_flight.summary(now)}
+
+
+def held_by(item: Item) -> dict:
+    """The shared resources an item holds from a Seize: {resource name: [resource, grant]}."""
+    return item.meta.setdefault("_held", {})
+
+
+def release_all(item: Item) -> int:
+    """Give back everything the item holds; how many units that was."""
+    held = item.meta.pop("_held", None) or {}
+    for res, grants in held.values():
+        for g in grants:
+            res.release(g)
+    return sum(len(g) for _r, g in held.values())
+
+
+@registry.register
+class Seize(Component):
+    """An item waits here for a unit of a shared resource and leaves holding it, through whatever components
+    follow, until a Release of that resource (or a Sink)."""
+    type_name = "Seize"
+    inputs = ["in"]
+    outputs = ["out"]
+    params = {"resource": Param(kind="name", required=True, description="shared resource (exclusive or counted) a "
+                                                                         "unit of which the item takes and keeps")}
+
+    def setup(self):
+        name = self.param("resource")
+        if name not in self.ctx.resources:
+            raise ModelError(f"{self.full_name}: unknown resource {name!r}")
+        self._res = self.ctx.resources[name]
+        if not hasattr(self._res, "request"):
+            raise ModelError(f"{self.full_name}: resource {name!r} is shared by rate (processor sharing); a Seize "
+                             f"takes a unit of an exclusive or counted resource")
+        self.waiting = LevelMonitor(self.now)
+        self.wait = SampleMonitor()
+        self.seized = 0
+
+    def reset_extra(self, now):
+        self.waiting.reset(now)
+        self.wait.reset()
+        self.seized = 0
+
+    def process(self):
+        while True:
+            item = yield self.receive("in")
+            self.engine.process(self._take(item))
+
+    def _take(self, item):
+        asked = self.now
+        self.waiting.increment(asked)
+        grant = self._res.request(priority=item.priority).event
+        yield grant
+        self.waiting.decrement(self.now)
+        self.wait.add(self.now - asked)
+        self.seized += 1
+        held_by(item).setdefault(self._res.name, [self._res, []])[1].append(grant)
+        yield self.send("out", item)
+
+    def extra_stats(self, now):
+        return {"resource": self.param("resource"), "seized": self.seized, "wait": self.wait.summary(),
+                "waiting": self.waiting.summary(now)}
+
+
+@registry.register
+class Release(Component):
+    """Gives back the unit of a shared resource an item took at a Seize."""
+    type_name = "Release"
+    inputs = ["in"]
+    outputs = ["out"]
+    params = {"resource": Param(kind="name", required=True, description="the resource to give back"),
+              "if_not_held": Param(kind="string", default="error", choices=["error", "pass"],
+                                   description="an item that holds no unit of it stops the run, or passes")}
+
+    def setup(self):
+        name = self.param("resource")
+        if name not in self.ctx.resources:
+            raise ModelError(f"{self.full_name}: unknown resource {name!r}")
+        self.released = 0
+        self.not_held = 0
+
+    def reset_extra(self, now):
+        self.released = self.not_held = 0
+
+    def process(self):
+        name = self.param("resource")
+        strict = self.param("if_not_held") == "error"
+        while True:
+            item = yield self.receive("in")
+            held = item.meta.get("_held") or {}
+            if held.get(name) and held[name][1]:
+                res, grants = held[name]
+                res.release(grants.pop(0))
+                if not grants:
+                    del held[name]
+                self.released += 1
+            elif strict:
+                raise ModelError(f"{self.full_name}: item {item.id} ({item.kind}) holds no unit of {name!r}; it came "
+                                 f"by {' > '.join(h[0] for h in item.history[-6:])}. Put a Seize of {name!r} on "
+                                 f"every way here, or set if_not_held: pass")
+            else:
+                self.not_held += 1
+            yield self.send("out", item)
+
+    def extra_stats(self, now):
+        return {"resource": self.param("resource"), "released": self.released, "not_held": self.not_held}
 
 
 @registry.register

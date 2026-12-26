@@ -129,6 +129,12 @@ else v2; "May" is later.
   server goes off duty (`at_closing: clear`); they leave by `left`.
 - CMP-11 Should (added 2026-12-24): a Server's own servers keep a weekly calendar of shifts,
   with a number on duty per shift; the job in hand at the end of a shift is finished or paused.
+- CMP-13 Should (added 2026-12-26): an item takes a unit of a shared resource at one component and
+  keeps it through those that follow until it gives it back (`Seize`, `Release`): a worker slot
+  held while the job uses other resources in turn. A Sink gives back what an item still holds.
+- CMP-14 Should (added 2026-12-26): a Server or Delay writes item attributes when it is done
+  (`set`: constants, distributions or expressions over the item), so a job can count its rounds
+  and a rule can send it round again or out.
 - CMP-9 Must validate a model before running: unconnected required ports,
   unit mismatches, unknown parameters, cycles where disallowed.
 
@@ -419,7 +425,7 @@ Open now:
   slept towards the next. The server now sends the paced position (`LiveServer._now`, with a
   test); measured again, the clock stays within 20 ms and its largest step is 1.04 of an
   even one. Token motion closed a quarter of the distance per frame, so it was twice as fast
-  on a 120 Hz screen; it now goes by elapsed time. Still not seen by a person: the live page.
+  on a 120 Hz screen; it now goes by elapsed time. The live page was watched by the user on 2026-12-26 and seemed fine.
   The replay page was measured the same way (CI pipeline over 8 h, 6785 events, the whole span
   in 13 s and in 3 s): 60 frames a second, no gap over 19 ms, the clock within 0.5% of the
   speed the slider shows. Nothing to change there.
@@ -443,7 +449,7 @@ with one change: also fit a slowdown that levels off):
   left-out depth within 6.4% on average and the levelling form within 12.1%, so the line stays.
 ## 10. Implementation status
 
-Where it stands (2026-12-26, audited by requirement): of the 82 functional requirements 81 are
+Where it stands (2026-12-26, audited by requirement): of the 84 functional requirements 83 are
 done and one is not started by choice (SIL-8, hardware-in-the-loop, a May). Of the seven
 non-functional ones six are met and one is partly met (NFR-4). The NeXosim backend and a GUI
 are "Later" and not started. The table below names, for each requirement, tests that show it;
@@ -465,7 +471,6 @@ What the audit found and did:
 
 Open and known, none of them a requirement of sections 5 and 6:
 
-- The live page has not been watched by a person.
 - Diagrams do not show a job replaced by a newer one (`supersede_by`) or a step's `chance`.
 - A measured figure carries a range only for sample statistics (mean and percentiles).
 - From round 13: a blank csv duration still counts as a record; `--watch =lower` gives the
@@ -501,6 +506,8 @@ CPython and uv.
 | CMP-6 | Must | Done | `tests/test_pipeline.py::test_pipeline_runs_dag_with_parallelism`; `tests/test_pipeline.py::test_pipeline_records_step_timings_and_critical_path` |  |
 | CMP-7 | Must | Done | `tests/test_components.py::test_mm1_matches_queueing_theory`; `tests/test_components.py::test_queue_component_buffers`; `tests/test_components.py::test_batch_and_unbatch`; `tests/test_components.py::test_delay_has_unlimited_concurrency`; `tests/test_poller.py::test_poller_releases_everything_at_the_next_tick` |  |
 | CMP-8 | Must | Done | `tests/test_model.py::test_yaml_roundtrip_is_lossless`; `tests/test_pipeline.py::test_pipeline_yaml_roundtrip` |  |
+| CMP-13 | Should | Done | `tests/test_seize_set.py::test_cmp13_a_slot_is_held_from_seize_to_release`; `tests/test_seize_set.py::test_cmp13_two_slots_share_the_resource_behind_them`; `tests/test_seize_set.py::test_cmp13_a_sink_gives_back_what_an_item_still_holds` | Asked for by the NOMAD embedding queue: a queue worker's slot held across extraction, embedding and a pause. |
+| CMP-14 | Should | Done | `tests/test_seize_set.py::test_cmp14_a_job_goes_round_a_counted_number_of_times`; `tests/test_seize_set.py::test_cmp14_jobs_that_rejoin_the_back_take_turns` | Asked for by the same: a job that does one batch and puts its continuation at the back of the queue. |
 | CMP-9 | Must | Done | `tests/test_model.py::test_validate_reports_problems`; `tests/test_components.py::test_unknown_param_and_unit_mismatch_rejected`; `tests/test_pipeline.py::test_pipeline_rejects_cyclic_or_unknown_deps` | Cycles are refused among a Pipeline's steps; a loop between components is allowed (retries, closed loops). |
 | CMP-10 | Should | Done | `tests/test_availability.py::test_cmp10_a_server_breaks_down_and_is_repaired`; `tests/test_availability.py::test_cmp10_the_job_in_service_resumes_or_restarts`; `tests/test_availability.py::test_cmp10_servers_break_each_on_their_own_or_all_together` |  |
 | CMP-11 | Should | Done | `tests/test_availability.py::test_cmp11_a_day_shift_spreads_a_batch_over_the_week`; `tests/test_availability.py::test_cmp11_the_job_in_hand_is_finished_or_paused_at_the_end_of_a_shift`; `tests/test_availability.py::test_cmp11_a_shift_may_staff_fewer_servers` |  |
@@ -564,7 +571,7 @@ CPython and uv.
 | VIS-4 | Must | Done | `tests/test_diagram.py::test_vis4_item_kinds_have_icons_and_a_legend` |  |
 | VIS-5 | Should | Done | `tests/test_diagram.py::test_vis5_animation_embeds_diagram_and_events`; `tests/test_diagram.py::test_vis5_animation_script_is_valid_javascript` |  |
 | VIS-6 | Must | Done | `tests/test_diagram.py::test_vis6_cli_diagram_formats`; `tests/test_diagram.py::test_vis6_mcp_diagram_and_animate` |  |
-| VIS-7 | May | Done | `tests/test_live.py::test_vis7_run_waits_for_the_first_viewer_and_is_paced`; `tests/test_live.py::test_vis7_cli_live`; `tests/test_live.py::test_vis7_mcp_live_tools`; `tests/test_requirements_audit.py::test_vis7_png_through_cairosvg`; `tests/test_requirements_audit.py::test_vis7_a_long_chain_wraps_onto_rows` | PNG and the wrapped layout had no test until this audit. The live page has been measured in headless Chrome and not watched by a person. |
+| VIS-7 | May | Done | `tests/test_live.py::test_vis7_run_waits_for_the_first_viewer_and_is_paced`; `tests/test_live.py::test_vis7_cli_live`; `tests/test_live.py::test_vis7_mcp_live_tools`; `tests/test_requirements_audit.py::test_vis7_png_through_cairosvg`; `tests/test_requirements_audit.py::test_vis7_a_long_chain_wraps_onto_rows` | PNG and the wrapped layout had no test until this audit. The live page was watched by the user on 2026-12-26: it looked like the replay and seemed fine. |
 | VIS-8 | Should | Done | `tests/test_diagram.py::test_vis8_mermaid_carries_nodes_edges_colours_and_notes`; `tests/test_diagram.py::test_vis8_d2_has_containers_edges_and_styles`; `tests/test_diagram.py::test_vis8_excalidraw_scene_is_valid_and_bound`; `tests/test_diagram.py::test_vis8_drawio_xml_is_valid_with_vertices_and_edges`; `tests/test_diagram.py::test_vis8_animated_svg_is_smil_without_script`; `tests/test_diagram.py::test_vis8_render_d2_uses_an_engine_on_path` |  |
 | NFR-1 | Must | Done | `tests/test_requirements_audit.py::test_nfr1_python_and_a_light_core` | The MCP SDK, the optimizer, charts and PNG are extras. |
 | NFR-2 | Must | Done | `tests/test_requirements_audit.py::test_nfr2_every_requirement_has_an_audit_row_naming_a_test_that_exists` | Until this audit a mention of the id, or of a range holding it, in any test file was enough. |
@@ -1441,7 +1448,7 @@ negative `value` is allowed (documented).
 | `compare` could not set a batch's finishing time against a measured total | `--map last_completion=18.8s` (metric_map `{path: number}`): a number measured by hand is the measured side. The suite by test: 18.57 s against 18.8 s, -1.2%. |
 | `import csv` printed a block per component | The readable form shows the first 12 components and says how many more; `--format json` and `proxim measurements` have them all. Messages that list measured components name 12 and count the rest (one was 30,000 characters). |
 
-Still open: the live page has not been watched by a person; a plain queue costs about 21 us an item.
+Still open: a plain queue costs about 21 us an item.
 
 ### Changes from the cold-drive agent round on replay, progress and `--max-wall` (2026-12-23)
 
