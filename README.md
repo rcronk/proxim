@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 558 tests).
+and each is traced to a test (`uv run pytest`, 580 tests).
 
 ## Install
 
@@ -155,7 +155,8 @@ may carry units (`45 min`).
 `replay_blocks: 1 d` cuts the list into blocks of that length and plays a block drawn at random
 in each such period for as long as the run lasts: measured days replayed whole, in random order,
 keep what a day looks like (a session of several arrivals, then hours of quiet), which gaps drawn
-one by one lose. On the home-projects loop the gaps made 13% fewer runs than the days do.
+one by one lose. Blocks are counted from `start` up to the block that holds the last `at`, empty
+ones between included; such a Source never runs out, so the run needs a `--duration`. On the home-projects loop the gaps made 13% fewer runs than the days do.
 
 A model file can name the measurements instead of holding the list: `replay: {csv:
 data/tests.csv, columns: {component: [file, test]}, where: {run: 1}, by: component}` or
@@ -241,7 +242,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
 | Batch / Unbatch | in, out | Collect N items (or a timeout) into one batch item and release them again. |
-| Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off; reports `batch_size` and `batch_age` (how long the oldest item waited for its run). `take_late`: what arrives during the overhead goes with the tick. `min_age`: a tick releases only once the oldest waiting item is that old (hold events to batch them). `urgent_kinds` with `urgent_period`: a faster check between ticks that looks only for those kinds and, when one is waiting, releases everything waiting (a button that should not wait for a slow poll); an urgent kind does not wait for `min_age` either. An item arriving at the `flush` input (a scheduled job that deals with whatever is pending) takes everything waiting with it as its children and leaves by `flushed`; an Unbatch with `carrier` connected sends that item its own way once the children have left. |
+| Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off; in batch mode reports `batch_size` and `batch_age` (how long the oldest item waited for its run). `take_late`: what arrives during the overhead goes with the tick. `min_age`: a tick releases only once the oldest waiting item is that old (hold events to batch them). `urgent_kinds` with `urgent_period`: a faster check between ticks that looks only for those kinds and, when one is waiting, releases everything waiting (a button that should not wait for a slow poll; a check pays the overhead when it finds one, and `urgent_ticks` counts the checks that did not fall on a tick); an urgent kind does not wait for `min_age` either. An item arriving at the `flush` input (a scheduled job that deals with whatever is pending) takes everything waiting with it as its children and leaves by `flushed`; an Unbatch with `carrier` connected sends that item its own way once the children have left (connect it: without it the carrier ends at the Unbatch and its kind never completes). A flush takes what is waiting even while a tick is in its overhead, and with nothing waiting the item still leaves by `flushed`, with no children. The Poller's `wait` and counts include the items that came by `flush`. |
 | FanOut | in, N outs | round_robin, random, weighted, least_loaded, broadcast, by_attr, rules (expressions). |
 | Merge | N ins, out | Forwards several inputs to one output. |
 | Split / Join | in, out | Fork an item into children and reassemble when all return. |
@@ -443,7 +444,9 @@ costs:
   an item's `holding_per_hour`, that is what polling more often buys and costs.
 - `per_billed_unit` (a Pipeline with `bill_by: 1 min`) is paid for each unit of each job's running
   time rounded up to whole units, as hosted CI runners are billed: a 10 s job costs a minute, a
-  5 min 20 s job six. The Pipeline reports `billed_units` and the unrounded `billed_time`.
+  5 min 20 s job six. The Pipeline reports `billed_units` and the unrounded `billed_time`. A failed
+  job is billed for what ran, and so is one replaced by a newer job (`supersede_by`), up to the
+  moment it was replaced.
 - An item kind's `value` is earned when one completes; `holding_per_hour` is paid for each item for
   each hour it is in the system, waiting or in service (counted from the work in progress, so
   items that never finish cost too).
@@ -747,7 +750,8 @@ From the command line, `proxim compare MODEL RUN.json` reports each matched metr
 predicted and measured value with its relative error and the measured figure's own 95% range
 (from resampling the samples it rests on: `measured_low`, `measured_high` and `within_measured`
 in the result). A week of a real system is a few dozen samples, and a prediction inside that
-range is not shown wrong by them. `proxim calibrate MODEL RUN.json
+range is not shown wrong by them. Fewer than five samples give no range, and a percentile of
+samples that take only a couple of values can have a range of no width. `proxim calibrate MODEL RUN.json
 --space path=low:high` searches those bounds for the values that reproduce the
 measurements. Metrics are matched by component name (a measured component `s` with
 durations maps onto `components.s.service.*`, with waits onto `components.s.wait.*`); when

@@ -84,6 +84,22 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
     if better not in ("lower", "higher"):
         raise AdviseError(f"better is 'lower' or 'higher', not {better!r}")
     sign = -1.0 if better == "lower" else 1.0
+    if constraints is not None:
+        shape = "constraints is a list such as [{metric: items.x.latency.p90, max: 5 min}]: each entry has a metric and a min, a max or both"
+        if not isinstance(constraints, (list, tuple)) or not all(isinstance(x, dict) for x in constraints):
+            raise AdviseError(f"{shape}; got {constraints!r}")
+        for x in constraints:
+            extra = set(x) - {"metric", "min", "max"}
+            if "metric" not in x or extra or (x.get("min") is None and x.get("max") is None):
+                raise AdviseError(f"{shape}; {x!r} " + (f"has {sorted(extra)}, which is neither" if extra else
+                                                         "has no metric" if "metric" not in x else "has neither"))
+            try:
+                lo, hi = (None if x.get(k) is None else float(to_base(x[k], None)) if isinstance(x[k], str) else float(x[k])
+                          for k in ("min", "max"))
+            except Exception:
+                raise AdviseError(f"{shape}; the limits of {x!r} are not numbers or quantities") from None
+            if lo is not None and hi is not None and lo > hi:
+                raise AdviseError(f"constraint on {x['metric']}: min {x['min']} is above max {x['max']}, so nothing can keep to it")
     counted: dict[str, float] = {}                              # the watched metrics that count, each with its sign
     names = []
     for w in watch or []:
@@ -95,7 +111,10 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
             counted[metric] = -1.0 if way == "lower" else 1.0
         else:
             metric = str(w)
-        names.append(metric)
+        if metric != benefit and metric not in names:           # the benefit itself, or a name given twice, is shown once
+            names.append(metric)
+        elif metric in counted and metric == benefit:
+            del counted[metric]
     watch = names
     if count is None:
         parts = benefit.split(".")
@@ -477,6 +496,8 @@ def report(r: dict) -> str:
             rows.append(["as now" if x.get("now") else what(x["changes"]), m(x["cost"]), b(x["benefit"])]
                         + [w(k, x["watch"].get(k)) for k in also]
                         + ["-" if x.get("now") else ("worse: " + ", ".join(x["worse"]) if x["worse"] else "nothing worse")
+                           + ("" if abs(x["extra_cost"]) < 0.005 else f"; costs {m(abs(x['extra_cost']))} "
+                              + ("more" if x["extra_cost"] > 0 else "less"))
                            + ("; better: " + ", ".join(x["better"]) if x["better"] else "")])
         lines += [_table(["setting", f"cost per {per}", r["benefit"]] + also + ["against now"], rows), ""]
     if r.get("replications", 1) > 1 and (r["dearer"] or r["cheaper"]):

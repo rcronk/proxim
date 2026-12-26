@@ -257,13 +257,13 @@ def metric_dimension(path: str) -> str | None:
     if parts[0] == "cost":
         if last in ("server_hours", "busy_hours", "item_hours", "waiting_hours"):
             return "hours"
-        return None if last in ("completed", "in_time") else "money"
+        return None if last in ("completed", "in_time", "billed_units") else "money"
     if last in _STAT_KEYS and len(parts) >= 2 and parts[-2] in _TIME_BLOCKS:
         return "time"
     if len(parts) >= 3 and parts[-3] == "latency_by_kind" and last in _STAT_KEYS:
         return "time"
     if last in ("mean_latency", "mean_wait", "mean_in", "mean_duration", "measured_time", "wall_seconds", "end_time",
-                "last_completion", "lost_work", "withdrawn_work"):
+                "last_completion", "lost_work", "withdrawn_work", "billed_time"):
         return "time"
     if last == "throughput":
         return "rate"
@@ -466,7 +466,8 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
 def money(v: Any, currency: str | None = None) -> str:
     if v is None:
         return "-"
-    text = f"{float(v):,.2f}"
+    v = float(v)
+    text = f"{v:,.2f}" if v == 0 or abs(v) >= 1 else f"{v:.3g}"         # a price of 0.024 a minute is not 0.02
     return f"{text} {currency}" if currency else text
 
 

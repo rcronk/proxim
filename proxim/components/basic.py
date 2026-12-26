@@ -62,6 +62,8 @@ class Source(Component):
 
     def __init__(self, name, **values):
         replay = values.get("replay")
+        if values.get("replay_blocks") is not None and replay is None:
+            raise ModelError(f"{name}: replay_blocks cuts a `replay` list into blocks; this Source has no replay list")
         if replay is not None:
             for other in ("interarrival", "schedule", "profile", "burst"):
                 if values.get(other) is not None and not (other == "interarrival" and values[other] == 0.0):
@@ -74,6 +76,7 @@ class Source(Component):
             values["interarrival"] = 0.0      # a fixed population (a closed loop's stock): all of it at the start
             values.setdefault("first_at_start", True)
         super().__init__(name, **values)
+        self.fixed("replay_blocks", above=0, what=" (the length of a block, such as 1 d)")
         self._attr_values = {k: resolve_attr(v) for k, v in (self.values.get("attrs") or {}).items()}
         self._hours = None
         if self.values.get("hours") is not None:
@@ -148,8 +151,6 @@ class Source(Component):
         if length is None:
             yield from self._replay
             return
-        if length <= 0:
-            raise ModelError(f"{self.full_name}: replay_blocks must be a length of time above zero, such as 1 d")
         blocks = [[] for _ in range(int(self._replay[-1]["at"] // length) + 1)]
         for row in self._replay:
             blocks[int(row["at"] // length)].append(row)
@@ -1105,10 +1106,24 @@ class Poller(Component):
         "urgent_period": Param("time", description="time between the faster checks"),
     }
 
-    def setup(self):
+    def __init__(self, name, **values):
+        super().__init__(name, **values)
         if bool(self.values.get("urgent_kinds")) != (self.values.get("urgent_period") is not None):
-            raise ModelError(f"{self.full_name}: urgent_kinds and urgent_period go together (the kinds a faster check "
+            raise ModelError(f"{name}: urgent_kinds and urgent_period go together (the kinds a faster check "
                              f"looks for, and how often it looks)")
+        self.fixed("period", above=0, what=" (the time between ticks)")
+        self.fixed("urgent_period", above=0, what=" (the time between the faster checks)")
+        self.fixed("min_age", at_least=0)
+        self.fixed("overhead", at_least=0)
+
+    def check(self) -> list[str]:
+        period, fast = self.fixed("period"), self.fixed("urgent_period")
+        if period is not None and fast is not None and fast >= period:
+            return [f"urgent_period ({fast:g} s) is not shorter than period ({period:g} s): the faster check never "
+                    f"comes before a tick"]
+        return []
+
+    def setup(self):
         self.urgent_ticks = 0
         self.urgent_ticks_with_items = 0
         self.flushes = self.flushed = 0
@@ -1165,8 +1180,7 @@ class Poller(Component):
                     hold = self.param("min_age") if regular else None
                     if not regular or (hold and self.now - min(e[-2] for e in q._items) < hold):
                         n = 0           # a check found nothing urgent, or the oldest item is still too young
-                if n and not self._taking:
-                    self._taking = True
+                if n:
                     if regular:
                         self.ticks_with_items += 1
                     else:
@@ -1175,18 +1189,25 @@ class Poller(Component):
                     overhead = self.sample("overhead") or 0.0
                     if overhead > 0:
                         yield self.timeout(overhead)
-                        if self.param("take_late"):
-                            n = len(q)      # what came in during the overhead goes with this tick
+                        # what came in during the overhead goes with this tick (take_late); what a flush took
+                        # meanwhile is gone
+                        n = len(q) if self.param("take_late") else min(n, len(q))
+                    while self._taking:
+                        yield self.timeout(0)
+                    n = min(n, len(q))
+                    self._taking = True
                     items = []
                     for _ in range(n):
                         items.append((yield self.receive("in")))
-                    if self.param("mode") == "batch":
+                    self._taking = False                # only while the items are being taken, which takes no time
+                    if not items:
+                        pass                            # a flush took them all during the overhead
+                    elif self.param("mode") == "batch":
                         yield from self._release_batch(items)
                     else:
                         for it in items:
                             self.released += 1
                             yield self.send("out", it)
-                    self._taking = False
             # Ticks stay on the schedule (cron-like); a long busy tick does not shift the next one.
             if regular:
                 tick_at += max(0.0, float(self.sample("period")))
@@ -1199,7 +1220,9 @@ class Poller(Component):
             carrier = yield self.receive("flush")
             self.flushes += 1
             q = self.in_ports["in"].queue
-            n = len(q) if q is not None and self.up and not self._taking else 0
+            while self._taking:                     # a tick is handing its items out at this very instant
+                yield self.timeout(0)
+            n = len(q) if q is not None and self.up else 0
             if n:
                 self._taking = True
                 for _ in range(n):

@@ -406,6 +406,9 @@ class Model:
             for i in comp.input_names:
                 if (full, i) not in in_connected and i not in getattr(comp, "optional_inputs", ()):
                     problems.append(Problem("warning", full, f"input port {i!r} is not connected"))
+            if comp.type_name == "Poller" and (full, "flush") in in_connected and (full, "flushed") not in out_connected:
+                problems.append(Problem("error", full, "flush is connected, so flushed must be too (where the item that "
+                                                       "took the waiting items goes)"))
             for text in (comp.check() if hasattr(comp, "check") else []):
                 problems.append(Problem("warning", full, text))
             if comp.type_name == "Pipeline":
@@ -426,6 +429,13 @@ class Model:
         kinds |= {str(x["kind"]) for c in flat.values() for x in (getattr(c, "_replay", None) or []) if x.get("kind")}
         for text in costing.check_kinds(self.costs, kinds):
             problems.append(Problem("warning", "costs", text))
+        for full, comp in flat.items():
+            for k in (comp.values.get("urgent_kinds") or []) if comp.type_name == "Poller" else []:
+                if str(k) not in kinds:
+                    import difflib
+                    near = difflib.get_close_matches(str(k), sorted(kinds), n=1)
+                    problems.append(Problem("warning", full, f"urgent_kinds names {k!r}, a kind nothing in the model "
+                                                             f"makes" + (f"; did you mean {near[0]!r}?" if near else "")))
         # queue spec conflicts on shared input ports
         seen: dict[tuple, QueueSpec] = {}
         for _, _, d, dp, q in conns:
@@ -485,7 +495,11 @@ class Model:
         if unasked and wall_time is None and not to_the_end:
             endless = [n for n, c in self.components.items() if c.type_name == "Source"
                        and c.values.get("count") is None and (c.values.get("replay") is None or c.values.get("replay_blocks") is not None)]
+            blocks = [n for n in endless if self.components[n].values.get("replay_blocks") is not None]
             why = (f" ({', '.join(endless)} {'has' if len(endless) == 1 else 'have'} neither)" if endless else "")
+            if blocks and len(blocks) == len(endless):
+                why = (f" ({', '.join(blocks)} {'replays' if len(blocks) == 1 else 'replay'} blocks of a list at random "
+                       f"with replay_blocks, which has no end)")
             raise ModelError("this model never runs out of work, so the run needs an end: a duration (--duration), a "
                              "number of completed items (--items) or a limit on real time (--max-wall). Only a model "
                              f"whose every Source has a `count` or a `replay` list{why}, and no loop, runs to its end "

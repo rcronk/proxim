@@ -1634,3 +1634,31 @@ Left open by the CI loop above: with one benefit, dropping a whole workflow was 
 
 On the CI model: nothing is free, and the eight combinations of the three switches are listed with
 what each gives up (`examples/home_projects_ci_minutes.py`).
+
+### Changes from the cold-drive agent round on the Poller options, block replay, billing, counted metrics and measured ranges (2026-12-26)
+
+Round 13: a fresh agent with the README and the command line only. Every hand figure matched on
+correct input (take_late, min_age, the urgent check, flush and carrier, replay_blocks within 0.4%
+of the expected count, billed units and their price exactly, advise's free change, ladder and
+efficient list, the measured ranges). What it found (`tests/test_agent_round13.py`):
+
+| Finding | Change |
+|---|---|
+| A Poller `urgent_period` or `period` of zero or less ran without end | Refused when the model is built, with `min_age` and `overhead` below zero; `urgent_kinds` without `urgent_period` (or the reverse) is refused then too, not at run time. |
+| `advise` constraints given as a mapping or a string ended in a traceback; an entry with a misspelt bound or none did nothing | Constraints are checked first: a list of `{metric, min, max}`, each with a bound, no other keys, `min` not above `max`. |
+| A job replaced by a newer one was not billed | Billed for the time it ran up to the moment it was replaced (from its first step starting work; if none had finished, from when the step a worker had was handed out). |
+| A flush arriving during a tick's overhead took nothing | It takes everything waiting, and the tick releases what is left (nothing, if that was all). |
+| `bill_by` of zero, below zero or a distribution was accepted | Refused: one length of time above zero. |
+| `compare --map` with an unknown statistic or metric path gave a row of dashes | A warning names the statistics there are, or the nearest metric paths. |
+| `validate` passed a `flush` without `flushed` and a `replay_blocks` of zero | The first is a validation error; the second is refused when the model is built, as is `replay_blocks` on a Source with no `replay` list. |
+| The need for a duration with `replay_blocks` was explained as "has neither a count nor a replay list" | The message says the blocks are replayed without end. |
+| `urgent_kinds` naming a kind nothing makes, and an `urgent_period` not shorter than `period`, passed in silence | Validation warnings (the first with the nearest kind). |
+| A csv with a negative duration, or an end before its start, was imported | Refused with the row. |
+| `per_billed_unit` on a Server said "give runners a bill_by" | It says to put it on the Pipeline whose jobs are billed. |
+| `billed_time` had no unit and `billed_units` was labelled money; 0.024 printed as 0.02 | A time and a count; amounts under 1 keep three figures. |
+| The efficient list said "nothing worse" of a setting that costs twice as much; the benefit or a repeated name was watched twice | The line says what it costs more or less; a name is watched once. |
+| Not documented: how blocks are counted, what a flush does with nothing waiting, that the carrier needs its output connected, that batch statistics are for batch mode, that a check pays the overhead, when a measured figure has no range | Documented in the README. |
+
+Not changed: a blank duration in a csv row is still counted as a record; `--watch =lower` gives the
+unknown-metric message for an empty name; a quiet last block of a replay list cannot be said (the
+list ends at its last item).

@@ -92,6 +92,10 @@ def import_csv(src: str | Path, component_col: str | list[str] | None = None, st
             if k is not None and str(k).strip().lower() == "wait" and w is None and d is not None:
                 # a row of kind "wait" measures time spent waiting, not service
                 w, d = d, None
+            if (d is not None and d < 0) or (w is not None and w < 0):
+                raise ImportError_(f"a duration or wait cannot be negative ({d if d is not None and d < 0 else w:g} s)")
+            if d is None and s is not None and e is not None and e < s:
+                raise ImportError_(f"end ({e:g}) is before start ({s:g})")
             run.add(component, duration=d, start=s, end=e, wait=w, size=sz, kind=k)
         except (ValueError, ImportError_) as ex:
             raise ImportError_(f"csv: row {i}: {ex}") from None

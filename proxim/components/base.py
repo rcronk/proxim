@@ -727,6 +727,17 @@ class Component:
         if self.engine.log_enabled(level):
             self.engine.log(level, self.full_name, kind, item.id if item is not None else None, **extra)
 
+    def fixed(self, name: str, above: float | None = None, at_least: float | None = None, what: str = "") -> float | None:
+        """A parameter's value when it is one number (None when unset or a distribution), refused with a plain
+        message when it is not above `above` or below `at_least`. For settings where zero or less cannot work."""
+        v = self.values.get(name)
+        v = float(v.value) if type(v).__name__ == "Constant" else float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        if v is not None and ((above is not None and v <= above) or (at_least is not None and v < at_least)):
+            raw = self.raw_values.get(name, v) if hasattr(self, "raw_values") else v
+            bound = f"above {above:g}" if above is not None else f"{at_least:g} or more"
+            raise ModelError(f"{self.name}: {name} must be {bound}{what}, not {raw!r}")
+        return v
+
     def param(self, name: str) -> Any:
         v = self.values.get(name)
         if isinstance(v, Constant):

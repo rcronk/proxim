@@ -84,6 +84,9 @@ class Pipeline(Component):
 
     def __init__(self, name, **values):
         super().__init__(name, **values)
+        if self.values.get("bill_by") is not None and self.fixed("bill_by", above=0, what=" (the unit a job's running "
+                                                             "time is rounded up to, such as 1 min)") is None:
+            raise ModelError(f"{name}: bill_by is one length of time, such as 1 min, not a distribution")
         steps = self.values["steps"]
         if not steps:
             raise ModelError(f"{name}: steps must be non-empty")
@@ -233,14 +236,18 @@ class Pipeline(Component):
         st.cancelled = True
         del self.jobs[job.id]
         self._current.pop(st.key, None)
+        at_work = []                                # the steps a worker had when the job was replaced
         for name, step in st.items.items():
             self.step_cancelled[name] += 1
             w = step.meta["withdraw"]
             if w.queue is not None and w.queue.remove(step) is not None:
                 step.exit(now)                      # it was waiting: out of the queue, no work done on it
                 self.ctx.item_absorbed(step)
+            else:
+                at_work.append(name)
             w.event.succeed()                       # whoever has it stops there
         st.items.clear()
+        self._bill(st, at_work)                     # the time it ran before it was replaced is billed too
         self.jobs_superseded += 1
         self.superseded_after.add(now - job.created)
         job.attrs["superseded_by"] = by.id
@@ -370,13 +377,19 @@ class Pipeline(Component):
         path.reverse()
         return path
 
-    def _bill(self, st: _JobState) -> None:
-        """A job that ran is billed from its first step starting work to its last one ending, in whole units."""
+    def _bill(self, st: _JobState, at_work: list[str] | None = None) -> None:
+        """A job that ran is billed from its first step starting work to its last one ending, in whole units. A job
+        replaced by a newer one (`at_work`: the steps a worker had then) is billed up to that moment; if none of its
+        steps had finished, from when the first of those was handed out."""
         unit = self.param("bill_by")
         ran = [n for n in st.finished if n not in st.skipped]
-        if not unit or not ran:
+        if not unit or not (ran or at_work):
             return
-        span = max(st.finished[n] for n in ran) - min(st.started[n] for n in ran)
+        first = min([st.started[n] for n in ran] + ([] if ran else [st.dispatched[n] for n in at_work or []]))
+        last = self.now if at_work is not None else max(st.finished[n] for n in ran)
+        if at_work is not None and not at_work and ran:
+            last = max(st.finished[n] for n in ran)             # replaced between steps: nothing was running
+        span = last - first
         self.billed_time += span
         self.billed_units += max(1, math.ceil(span / unit - 1e-9))
 

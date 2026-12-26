@@ -229,8 +229,11 @@ def check_names(costs: dict | None, components: dict, resources: dict, shared: d
                             f"not it finds anything; {name} is a {components[name].type_name}")
         elif "per_billed_unit" in amounts and not (getattr(components[name], "type_name", None) == "Pipeline"
                                                    and components[name].values.get("bill_by") is not None):
+            is_pipeline = getattr(components[name], "type_name", None) == "Pipeline"
             problems.append(f"costs.components.{name}: per_billed_unit is the price of one unit of a Pipeline's "
-                            f"`bill_by` (each job's running time rounded up to whole units); give {name} a bill_by")
+                            f"`bill_by` (each job's running time rounded up to whole units); "
+                            + (f"give {name} a bill_by" if is_pipeline else
+                               f"{name} is a {components[name].type_name}: put it on the Pipeline whose jobs are billed"))
         elif "per_left" in amounts and getattr(components[name], "type_name", None) != "Server":
             problems.append(f"costs.components.{name}: per_left is for a Server that items can leave unserved "
                             f"(patience, balk_at, at_closing: clear); {name} is a {components[name].type_name}")

@@ -206,6 +206,13 @@ def compare_to_measurements(results: Results | dict, run: MeasurementRun,
                 pass
         elif measured is None and comp not in summary:
             warnings.append(f"{path}: measured component {comp!r} is not in the run (components: {_names(summary)})")
+        if measured is None and comp in summary and field in ("duration", "wait") and stat not in (summary[comp].get(field) or {}):
+            warnings.append(f"{path}: {stat!r} is not a statistic of the measured {field}s; use one of "
+                            f"{', '.join(k for k in (summary[comp].get(field) or {}) if k != 'count')}")
+        if predicted is None and field != "given":
+            import difflib
+            near = difflib.get_close_matches(path, list(r.metrics_flat()), n=2)
+            warnings.append(f"{path} is not a metric of the run" + (f"; nearest: {', '.join(near)}" if near else ""))
         n_sim = _simulated_count(r, path)
         entry: dict[str, Any] = {"predicted": predicted, "measured": measured, "n_measured": n, "n_simulated": n_sim,
                                  "source": [comp, field, stat]}
