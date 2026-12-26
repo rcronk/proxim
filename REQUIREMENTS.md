@@ -1559,3 +1559,7 @@ Leave out of pickup-wait comparisons the mornings whose cron log says "starting 
 For comparison, a plain 30-minute poll in the model saves 14.7 with a median of 19.1 min: the hold
 saves more because a run waits for the events that follow the first, and costs more waiting
 because the first event always waits the full half hour.
+
+The check is due after 2027-01-02, when the home-projects session sends a week of run times, event
+counts, model runs per day and the mornings to leave out. The hold stays as deployed (reported by
+that session on 2026-12-26 as the user's choice over a plain 30-minute schedule).
