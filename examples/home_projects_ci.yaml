@@ -1,46 +1,70 @@
 # The home-projects CI/CD path, parameterized from the repository's own GitHub
 # Actions history rather than from formulas. Every spec under library/home-projects-ci
-# was proposed by `proxim propose` from measurements (provenance: measurement):
+# was proposed by `proxim propose` from measurements (provenance: measurement), or
+# written from the run lists by a script that is in this directory.
 #
-#   gh api --paginate "repos/<owner>/<repo>/actions/runs?per_page=100&status=completed" ...
-#   gh api "repos/<owner>/<repo>/actions/runs/<id>/jobs" ... > jobs.json      (293 runs, 292 jobs)
-#   proxim import github_actions jobs.json --out ci_run.json
-#   PROXIM_LIBRARY=examples/library proxim propose ci_run.json --prefix home-projects-ci --save
-#   (push arrival gaps for 852 triggers went through the csv importer the same way)
+#   python examples/home_projects_ci_runlist.py OWNER/REPO tests.yml 10 tests_list.json      (and invariants.yml)
+#   python examples/home_projects_ci_triggers.py tests_list.json inv_list.json 2026-12-06 2026-12-26 library/home-projects-ci/triggers.yaml
+#   python examples/cpython_ci_fetch.py OWNER/REPO tests.yml 1 raw.json steps ; proxim import github_actions raw.json --out run.json
+#   PROXIM_LIBRARY=examples/library proxim propose run.json --prefix home-projects-ci --save
 #
-# Two workflows run on GitHub-hosted runners. A code push (about 7 a day) triggers
-# both `tests` (about 5 min: pnpm install, the suite, a production build, rehearsals,
-# then moving the `release` branch) and `invariants` (about 12 s). A data push
-# (about 38 a day: phone taps, briefings, usage records) triggers `invariants` only.
-# The droplet polls `origin/release` every five minutes and rebuilds the app when it
-# moved (measured from the droplet's systemd journal: 38 builds, median 92 s).
-# 12 of 133 `tests` runs and 12 of 848 `invariants` runs failed in the window; a failed
-# `tests` run does not move `release`, so nothing deploys until a later push passes.
-# Step failure rates come from the recorded step conclusions (propose writes them into
-# the Step specs), so a failed run stops at the step that failed and skips the rest.
+# Two workflows run on GitHub-hosted runners. `tests` (about 5 min: pnpm install, the suite, a
+# production build, rehearsals, then moving the `release` branch) runs on every pull request and
+# again on the push that merges it; only the push run moves `release`. `invariants` (about 10 s)
+# runs on pull requests, on pushes and once a day; since 2026-12-23 a push that is the droplet's
+# own (a phone tap, 27 a day) skips it. The droplet polls `origin/release` every five minutes and
+# rebuilds the app when it moved (38 builds, median 92 s).
 #
-# Step durations are the measured samples themselves (empirical distributions) where
-# no parametric family fit; the GitHub API reports whole seconds, so most are.
-# Try: proxim run examples/home_projects_ci.yaml --duration "14 d" --warmup "1 d"
+# What it costs is minutes: the repository is private, a job is billed its running time rounded up
+# to a whole minute, and the plan includes 2,000 a month, after which no job starts (that happened
+# on 2026-12-22). `costs` therefore counts billed minutes, and each kind of trigger has a switch
+# (gate_*.failure: 0 runs it, 1 does not) so that what to run can be asked of `advise`:
+#   proxim advise examples/home_projects_ci.yaml --duration "31 d" --warmup "1 d" --benefit components.checked.in_count \
+#     --space '{gate_tests_pr.failure: [0, 1], gate_tests_push.failure: [0, 1], gate_inv_web.failure: [0, 1]}'
+#
+# Triggers are the measured days themselves (6 to 25 December), replayed whole in random order: a
+# development day has a dozen pull requests and a quiet day none.
+# Try: proxim run examples/home_projects_ci.yaml --duration "31 d" --warmup "1 d"
 name: home-projects-ci
-description: code and data pushes -> GitHub Actions workflows on a shared runner pool -> release branch -> droplet deploy timer -> deployed
+description: pull requests, pushes and phone taps -> GitHub Actions workflows billed by the minute -> release branch -> droplet deploy timer -> deployed
 library: [./library]
 components:
-  - name: code_pushes
-    spec: home-projects-ci/code-pushes
-    params: {kind: code_push}
-  - name: data_pushes
-    spec: home-projects-ci/data-pushes
-    params: {kind: data_push}
-  - name: both_workflows               # a code push starts both workflows
+  - name: triggers                     # measured: every run created 6-25 December, a day at a time
+    spec: home-projects-ci/triggers
+    params: {kind: run}
+  - name: daily                        # the scheduled invariants run, the backstop for skipped taps (since 2026-12-25)
+    type: Source
+    params: {schedule: ["06:00"], kind: run, attrs: {trigger: inv_daily}}
+  - name: route
     type: FanOut
-    params: {outputs: [tests, invariants], policy: broadcast}
+    params:
+      outputs: [tests_pr, tests_push, inv_pr, inv_push, inv_web, other]
+      policy: rules
+      default: other
+      rules:
+        - {when: "item.attrs['trigger'] == 'tests_pr'", to: tests_pr}
+        - {when: "item.attrs['trigger'] == 'tests_push'", to: tests_push}
+        - {when: "item.attrs['trigger'] == 'inv_pr'", to: inv_pr}
+        - {when: "item.attrs['trigger'] == 'inv_push'", to: inv_push}
+        - {when: "item.attrs['trigger'] == 'inv_web'", to: inv_web}
+  # One switch for each kind of trigger: failure 0 runs the workflow for it, 1 does not (a job that is skipped is not billed).
+  - {name: gate_tests_pr, type: Server, params: {capacity: 1000, service_time: 0 s, failure: 0}}
+  - {name: gate_tests_push, type: Server, params: {capacity: 1000, service_time: 0 s, failure: 0}}
+  - {name: gate_inv_pr, type: Server, params: {capacity: 1000, service_time: 0 s, failure: 0}}
+  - {name: gate_inv_push, type: Server, params: {capacity: 1000, service_time: 0 s, failure: 0}}
+  - {name: gate_inv_web, type: Server, params: {capacity: 1000, service_time: 0 s, failure: 1}}   # skipped since 2026-12-23
+  - name: not_run
+    type: Sink
+  - name: tests_in
+    type: Merge
+    params: {inputs: [pr, push]}
   - name: invariants_in
     type: Merge
-    params: {inputs: [code, data]}
+    params: {inputs: [pr, push, web, daily]}
   - name: tests
     type: Pipeline
     params:
+      bill_by: 1 min                   # GitHub bills each job's running time rounded up to a whole minute
       steps:
         - {name: set-up-job, spec: home-projects-ci/test/set-up-job}
         - {name: checkout, spec: home-projects-ci/test/actions-checkout, deps: [set-up-job]}
@@ -59,9 +83,11 @@ components:
         - {name: post-node, spec: home-projects-ci/test/post-actions-setup-node, deps: [post-python]}
         - {name: post-checkout, spec: home-projects-ci/test/post-actions-checkout, deps: [post-node]}
         - {name: complete-job, spec: home-projects-ci/test/complete-job, deps: [post-checkout]}
+        - {name: between-steps, duration: 3 s, deps: [complete-job]}    # measured: a job's time less the sum of its steps (46 jobs, 3 s)
   - name: invariants
     type: Pipeline
     params:
+      bill_by: 1 min                   # GitHub bills each job's running time rounded up to a whole minute
       steps:
         - {name: set-up-job, spec: home-projects-ci/invariants/set-up-job}
         - {name: checkout, spec: home-projects-ci/invariants/actions-checkout, deps: [set-up-job]}
@@ -72,6 +98,7 @@ components:
         - {name: post-python, spec: home-projects-ci/invariants/post-actions-setup-python, deps: [adr-check]}
         - {name: post-checkout, spec: home-projects-ci/invariants/post-actions-checkout, deps: [post-python]}
         - {name: complete-job, spec: home-projects-ci/invariants/complete-job, deps: [post-checkout]}
+        - {name: between-steps, duration: 3 s, deps: [complete-job]}    # measured the same way on 225 jobs
   # Only a job's first step waits for a runner to be assigned (measured started_at - created_at).
   - name: dispatch
     type: FanOut
@@ -101,6 +128,15 @@ components:
   - name: invariants_verdict
     type: Server
     params: {capacity: 1000, service_time: 0 s, failure: 0.014}
+  - name: after_tests                 # only the run on the push to main moves `release`
+    type: FanOut
+    params:
+      outputs: [push, pr]
+      policy: rules
+      default: pr
+      rules: [{when: "item.attrs['trigger'] == 'tests_push'", to: push}]
+  - name: pr_green
+    type: Sink
   - name: green_tap                   # `release` moved: record "CI green" and continue to the droplet
     type: FanOut
     params: {outputs: [record, deploy], policy: broadcast}
@@ -124,11 +160,34 @@ components:
   - name: deployed
     type: Sink
     params: {keep_items: true}
+# Billed minutes: what the two workflows use of the plan's 2,000 a month.
+costs:
+  currency: min
+  components:
+    tests:
+      per_billed_unit: {amount: 1, source: list, note: "a job is billed its running time rounded up to a whole minute (the repository's own record of where its minutes went, ADR-117)"}
+    invariants:
+      per_billed_unit: {amount: 1, source: list}
 connections:
-  - {from: code_pushes, to: both_workflows}
-  - {from: both_workflows.tests, to: tests.in}
-  - {from: both_workflows.invariants, to: invariants_in.code}
-  - {from: data_pushes, to: invariants_in.data}
+  - {from: triggers, to: route}
+  - {from: route.tests_pr, to: gate_tests_pr}
+  - {from: route.tests_push, to: gate_tests_push}
+  - {from: route.inv_pr, to: gate_inv_pr}
+  - {from: route.inv_push, to: gate_inv_push}
+  - {from: route.inv_web, to: gate_inv_web}
+  - {from: route.other, to: not_run}
+  - {from: gate_tests_pr.out, to: tests_in.pr}
+  - {from: gate_tests_push.out, to: tests_in.push}
+  - {from: gate_inv_pr.out, to: invariants_in.pr}
+  - {from: gate_inv_push.out, to: invariants_in.push}
+  - {from: gate_inv_web.out, to: invariants_in.web}
+  - {from: gate_tests_pr.failed, to: not_run}
+  - {from: gate_tests_push.failed, to: not_run}
+  - {from: gate_inv_pr.failed, to: not_run}
+  - {from: gate_inv_push.failed, to: not_run}
+  - {from: gate_inv_web.failed, to: not_run}
+  - {from: daily, to: invariants_in.daily}
+  - {from: tests_in, to: tests.in}
   - {from: invariants_in, to: invariants.in}
   - {from: tests.steps, to: dispatch}
   - {from: invariants.steps, to: dispatch}
@@ -141,7 +200,9 @@ connections:
   - {from: runners, to: back}
   - {from: back.tests, to: tests.done}
   - {from: back.invariants, to: invariants.done}
-  - {from: tests.out, to: green_tap}
+  - {from: tests.out, to: after_tests}
+  - {from: after_tests.push, to: green_tap}
+  - {from: after_tests.pr, to: pr_green}
   - {from: tests.failed, to: red}
   - {from: green_tap.record, to: green}
   - {from: green_tap.deploy, to: deploy_timer}

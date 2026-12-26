@@ -1,6 +1,8 @@
 """DAG workload component (CMP-6) with critical-path tracking (ANA-4)."""
 from __future__ import annotations
 
+import math
+
 from collections import Counter
 from typing import Any
 
@@ -72,6 +74,11 @@ class Pipeline(Component):
                                           "stopped (the time already spent stays spent), and it leaves by "
                                           "`superseded`, or leaves the model counted as left. A job without the "
                                           "attribute is never replaced. This is a CI run cancelled by a newer push"),
+        "bill_by": Param("time", description="the unit a job's running time is billed in, each job rounded up to a "
+                                             "whole number of them (1 min for hosted CI runners): reported as "
+                                             "`billed_units`, priced by the cost `per_billed_unit`. A job's running "
+                                             "time is from its first step starting work to its last one ending, "
+                                             "without the wait for a worker"),
         "max_jobs": Param("count", default=1000, description="kept job records for reporting"),
     }
 
@@ -167,6 +174,8 @@ class Pipeline(Component):
         self.jobs: dict[int, _JobState] = {}
         self.jobs_completed = 0
         self.jobs_failed = 0
+        self.billed_units = 0
+        self.billed_time = 0.0
         self.job_latency = SampleMonitor()
         self.step_duration = {s["name"]: SampleMonitor() for s in self.steps}
         self.step_wait = {s["name"]: SampleMonitor() for s in self.steps}
@@ -184,6 +193,8 @@ class Pipeline(Component):
     def reset_extra(self, now):
         self.jobs_completed = 0
         self.jobs_failed = 0
+        self.billed_units = 0
+        self.billed_time = 0.0
         self.jobs_superseded = 0
         self.superseded_after.reset()
         self.step_cancelled = Counter()
@@ -359,12 +370,23 @@ class Pipeline(Component):
         path.reverse()
         return path
 
+    def _bill(self, st: _JobState) -> None:
+        """A job that ran is billed from its first step starting work to its last one ending, in whole units."""
+        unit = self.param("bill_by")
+        ran = [n for n in st.finished if n not in st.skipped]
+        if not unit or not ran:
+            return
+        span = max(st.finished[n] for n in ran) - min(st.started[n] for n in ran)
+        self.billed_time += span
+        self.billed_units += max(1, math.ceil(span / unit - 1e-9))
+
     def _finish(self, st: _JobState):
         job = st.job
         del self.jobs[job.id]
         if st.key is not None and self._current.get(st.key) is st:
             del self._current[st.key]
         path = [n for n in self._critical_path(st) if n not in st.skipped]
+        self._bill(st)
         if st.failed:
             self.jobs_failed += 1
             for n in st.remaining:                  # on_failure: stop — what had not started never ran
@@ -442,6 +464,8 @@ class Pipeline(Component):
         extra = {"jobs_superseded": self.jobs_superseded}
         if self.values.get("supersede_by"):
             extra["superseded_after"] = self.superseded_after.summary()
+        if self.param("bill_by"):
+            extra = {**extra, "billed_units": self.billed_units, "billed_time": self.billed_time}
         return {"jobs_completed": n, "jobs_failed": self.jobs_failed, "jobs_active": len(self.jobs), **extra,
                 "job_latency": self.job_latency.summary(),
                 "steps": steps,

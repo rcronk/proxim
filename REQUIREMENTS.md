@@ -1601,3 +1601,23 @@ after: a median near 30 s and a 90th percentile under 60 s; apply runs and picku
 hold predicts, untouched by this. The timer did not run from 22 December 14:49 EST to 26 December
 11:27 EST (it was pulling only when the app was used), so the week of 21 to 26 December says
 nothing about it.
+
+### The CI of the home-projects system through the loop (2026-12-26)
+
+Asked by the user: a second real system through the whole loop. Read only: the Actions run lists
+and jobs of the repository through GET requests; nothing written to it.
+
+| Step | What happened |
+|---|---|
+| Measure | 1,000 runs of each workflow (when, which event, how it ended, whether a push was the droplet's own: the yes or no only, not the commit message) and the last 100 `tests` and 400 `invariants` runs with their steps. |
+| Test the model | Since 2026-12-23 01:58 UTC every job fails with no step run: the plan's Actions minutes had run out (the repository's ADR-117 already says so). The model as built (to 22 December) had no pull-request runs, about 7 `tests` runs a day in all, and a suite step of 229 s where it is now 255 s: 5.18 billed minutes a job against 5.93 recorded. |
+| Refit | Triggers are the measured days of 6 to 25 December replayed whole (`home-projects-ci/triggers`, one item for each run with what started it); step specs proposed again from the last 50 jobs that ran; 3 s a job that no step accounts for. 5.75 billed minutes a job (3% under); 2,593 a month before the stop where the run lists give 2,635. |
+| A real part | Not done: nothing in a CI run can be exercised without spending the minutes the question is about. |
+| What to change | The cost is billed minutes against 2,000 a month. `examples/home_projects_ci_minutes.py`, 40 months for each option: as it was 2,593 (98% of months over); now, with taps skipping `invariants`, 1,795 (25% over); `tests` once instead of twice 1,152 or 1,205 (none over); `invariants` off ordinary pushes 1,358 (8% over). |
+
+| Finding | Change |
+|---|---|
+| Hosted runners bill each job in whole minutes, and nothing in the costs could say so | ANA-7d: a Pipeline's `bill_by` (a job's running time, from its first step starting work to its last ending, rounded up to whole units; `billed_units`, `billed_time`) and the cost `per_billed_unit`, refused on anything but a Pipeline with a `bill_by` (`tests/test_billing.py`). |
+| What to run is a choice between structures, and `advise` searches parameters | Each kind of trigger passes a switch (a Server with `failure` 0 or 1), so an option is a set of overrides and all options run the same months. |
+| `advise` with one benefit calls dropping a whole workflow free when the benefit is the other workflow's count | Not changed: `watch` shows the other counts, but only the benefit and the cost decide. The CI question is answered by the table of options; a benefit that is several things at once stays open. |
+| The work of December is not January's | Not settled: the months are drawn from 20 days of December, a month of heavy development. A quieter January will use less. |

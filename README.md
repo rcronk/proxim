@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 552 tests).
+and each is traced to a test (`uv run pytest`, 556 tests).
 
 ## Install
 
@@ -441,6 +441,9 @@ costs:
 - `per_left` (a Server) is paid for each item that left it unserved: the sale lost, the call abandoned.
 - `per_tick` (a Poller) is paid for every look it takes, whether or not it finds anything: against
   an item's `holding_per_hour`, that is what polling more often buys and costs.
+- `per_billed_unit` (a Pipeline with `bill_by: 1 min`) is paid for each unit of each job's running
+  time rounded up to whole units, as hosted CI runners are billed: a 10 s job costs a minute, a
+  5 min 20 s job six. The Pipeline reports `billed_units` and the unrounded `billed_time`.
 - An item kind's `value` is earned when one completes; `holding_per_hour` is paid for each item for
   each hour it is in the system, waiting or in service (counted from the work in progress, so
   items that never finish cost too).
@@ -1016,6 +1019,29 @@ uv run python examples/home_projects_loop.py week.csv
      minutes instead of 5 saves 10.01 (± 1.48) and costs 2.8 minutes. The answer depends on that
      worth and, between 5 and 10 minutes, on what an apply run costs (0.16 to 0.22).
    - **Not touched by any timer:** the briefing, the largest cost.
+
+**The same loop on that system's CI**, where the cost is not money but an allowance
+(`examples/home_projects_ci.yaml`, `uv run python examples/home_projects_ci_minutes.py`). The
+repository is private; GitHub bills each job a whole minute at least and the plan includes 2,000
+a month, after which no job starts. That happened on 22 December. Measured again from the run
+lists and the last hundred jobs: the model as built had no pull-request runs and a test suite 26 s
+shorter than it now is; rebuilt (triggers as whole measured days, steps proposed again), it bills
+5.75 minutes a `tests` job where the records have 5.93, and 2,593 a month for the weeks before the
+stop where the run lists give 2,635.
+
+| what runs | billed minutes a month | months over 2,000 |
+|---|---|---|
+| before 23 December: every phone tap runs `invariants` | 2,593 | 98% |
+| now: taps skip it | 1,795 (1,388 to 2,268 in four months of five) | 25% |
+| now, and `tests` on the pull request only | 1,152 | 0% |
+| now, and `tests` on the push to main only | 1,205 | 0% |
+| now, and `invariants` on pull requests and daily only | 1,358 | 8% |
+
+So the change the system's developers made halves `invariants` but leaves one month in four
+over the allowance, at December's pace of work; running `tests` once for each change instead of
+twice is what makes it safe. Which run to keep is theirs to judge (the push run is the one that
+publishes a release). No real part was put in this loop: nothing in a CI run can be exercised
+without spending the minutes the question is about.
 
 What this run changed in proxim: the measurements can be extracted again by a script that is in
 the repository; a calibration closes in on its best value after the search (`refine`) and says

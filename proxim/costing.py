@@ -30,7 +30,7 @@ ITEM_KEYS = ("value", "holding_per_hour", "waiting_per_hour")
 PER_MINUTE = {"per_minute": "per_hour", "per_busy_minute": "per_busy_hour", "holding_per_minute": "holding_per_hour",
               "waiting_per_minute": "waiting_per_hour"}        # a price by the minute, kept by the hour
 NO_SERVERS = ("Source", "Sink")
-COMPONENT_KEYS = PLACE_KEYS + ("per_left", "per_tick")
+COMPONENT_KEYS = PLACE_KEYS + ("per_left", "per_tick", "per_billed_unit")
 SECTIONS = {"components": COMPONENT_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS}
 SOURCES = ("measured", "list", "assumed")          # where an amount comes from: records, a price list, a guess
 LEDGER_KEYS = ("source", "low", "high", "note")
@@ -227,6 +227,10 @@ def check_names(costs: dict | None, components: dict, resources: dict, shared: d
         elif "per_tick" in amounts and getattr(components[name], "type_name", None) != "Poller":
             problems.append(f"costs.components.{name}: per_tick is the price of each look a Poller takes, whether or "
                             f"not it finds anything; {name} is a {components[name].type_name}")
+        elif "per_billed_unit" in amounts and not (getattr(components[name], "type_name", None) == "Pipeline"
+                                                   and components[name].values.get("bill_by") is not None):
+            problems.append(f"costs.components.{name}: per_billed_unit is the price of one unit of a Pipeline's "
+                            f"`bill_by` (each job's running time rounded up to whole units); give {name} a bill_by")
         elif "per_left" in amounts and getattr(components[name], "type_name", None) != "Server":
             problems.append(f"costs.components.{name}: per_left is for a Server that items can leave unserved "
                             f"(patience, balk_at, at_closing: clear); {name} is a {components[name].type_name}")
@@ -325,6 +329,10 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
         if "per_tick" in amounts:
             row["ticks"] = amounts["per_tick"] * float(st.get("ticks") or 0)
             row["total"] += row["ticks"]
+        if "per_billed_unit" in amounts:        # a Pipeline with bill_by: each job's running time in whole units
+            row["billed"] = amounts["per_billed_unit"] * float(st.get("billed_units") or 0)
+            row["billed_units"] = float(st.get("billed_units") or 0)
+            row["total"] += row["billed"]
         spend += row["total"]
         out["components"][name] = row
     for name, amounts in (costs.get("resources") or {}).items():
