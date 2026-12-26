@@ -111,3 +111,12 @@ def test_poller_fast_check_needs_both_its_parameters():
     for kw in ({"urgent_kinds": ["request"]}, {"urgent_period": 2.0}):
         with pytest.raises(ModelError, match="urgent_kinds and urgent_period"):
             urgent_model(**kw).run(duration=5, seed=0)
+
+
+def test_poller_min_age_holds_a_tick_until_the_oldest_item_is_old_enough():
+    # items at 1 and 2, ticks every 5: the oldest is 4 old at 5 and 9 old at 10, so with min_age 6 both leave at 10
+    m = chain(Source("a", interarrival=1.0, count=2, kind="x"), Poller("p", period=5.0, min_age=6.0))
+    assert completions(m.run(duration=30, seed=0)) == [10, 10]
+    # an urgent kind does not wait for the age: the request at 4.5 goes at the tick at 10 with the events
+    r = urgent_model(min_age=100.0, urgent_kinds=["request"], urgent_period=10.0).run(duration=30, seed=0)
+    assert completions(r) == [10, 10, 10]

@@ -68,3 +68,19 @@ for sync in SYNCS:
               f"{np.mean(ft('request', 'p90')):4.1f} min; event p50 {np.mean(ft('event', 'p50')):4.1f} p90 "
               f"{np.mean(ft('event', 'p90')):4.1f} min; costs {np.mean(extra):+5.2f} (+/- {half(extra):4.2f}) per 30 d; "
               f"checks that found a tap, a day {np.mean(f.metric('components.brain_poll.urgent_ticks_with_items')) / DAYS:4.2f}")
+
+# As deployed on 2026-12-26: the poll still ticks every five minutes, but events wait until the oldest of them is
+# 30 minutes old and then one run takes everything; a Process now request runs at the next tick.
+HOLD = {"brain_poll.min_age": 1800, "brain_poll.urgent_kinds": ["request"], "brain_poll.urgent_period": 300}
+print("\nas deployed: five-minute ticks, events held until the oldest is 30 minutes old")
+for sync in SYNCS:
+    r0, r1 = run(model, 300, sync), run(model, 300, sync, {"brain_poll.min_age": 1800})
+    b1 = run(button, 300, sync, HOLD)
+    save = (r0.metric("cost.spend") - r1.metric("cost.spend")) * month
+    runs0, runs1 = r0.metric("components.brain_run.in_count") / DAYS, r1.metric("components.brain_run.in_count") / DAYS
+    q = lambda r, k, p: np.mean(r.metric(f"items.{k}.latency.{p}")) / 60
+    print(f"  sync {sync:3d} s: saves {np.mean(save):5.2f} (+/- {half(save):4.2f}) per 30 d; runs a day {np.mean(runs0):4.1f} -> "
+          f"{np.mean(runs1):4.1f} (ratio {np.mean(runs1 / runs0):.2f} +/- {half(runs1 / runs0):.2f}); event p50 {q(r1, 'event', 'p50'):4.1f} "
+          f"p90 {q(r1, 'event', 'p90'):4.1f} min; button p50 {q(b1, 'request', 'p50'):4.1f} p90 {q(b1, 'request', 'p90'):4.1f} min; "
+          f"events a run {np.mean(r0.metric('components.brain_poll.batch_size.mean')):.1f} -> "
+          f"{np.mean(r1.metric('components.brain_poll.batch_size.mean')):.1f}")

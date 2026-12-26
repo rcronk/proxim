@@ -1066,6 +1066,7 @@ class Poller(Component):
         "kind": Param(kind="string", default="batch", description="item kind for batch mode"),
         "uptime": Param("time", description="time up before going down (enables availability modelling)"),
         "downtime": Param("time", description="time down before coming back up"),
+        "min_age": Param("time", description="a tick releases only once the oldest waiting item is this old"),
         "urgent_kinds": Param(kind="list", description="kinds a faster check looks for; finding one releases all waiting"),
         "urgent_period": Param("time", description="time between the faster checks"),
     }
@@ -1118,8 +1119,10 @@ class Poller(Component):
             else:
                 q = queue_port.queue
                 n = len(q) if q is not None else 0
-                if n and not regular and not any(e[-1].kind in urgent for e in q._items):
-                    n = 0
+                if n and not (urgent and any(e[-1].kind in urgent for e in q._items)):
+                    hold = self.param("min_age") if regular else None
+                    if not regular or (hold and self.now - min(e[-2] for e in q._items) < hold):
+                        n = 0           # a check found nothing urgent, or the oldest item is still too young
                 if n:
                     if regular:
                         self.ticks_with_items += 1

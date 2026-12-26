@@ -1536,3 +1536,26 @@ button would wait as long as an event does; model a separate fast check for it.
 |---|---|
 | A Poller had one schedule, so a request could not be seen sooner than an event | CMP-7 extended: `urgent_kinds` with `urgent_period` is a faster check between ticks that looks only for those kinds; when one is waiting it pays the overhead and releases everything waiting. Reports `urgent_ticks` and `urgent_ticks_with_items`. One without the other is an error (`tests/test_poller.py`). |
 | The button had no item of its own in the home-projects model | `examples/home_projects_slower_poll.py` adds a request about once a day (an assumption: the tap rate is not measured) and reports the button's wait with and without a one-minute check at each poll period. The check is assumed to run apply-inbox for everything pending and to cost nothing when it finds no request. |
+| The batching the system's developers deployed is not a slower poll: the poll still ticks every five minutes and holds events until the oldest is 30 minutes old | CMP-7 extended: `min_age`, a tick releases only once the oldest waiting item is that old; an urgent kind does not wait for it. |
+
+### A prediction to check: the 30-minute event batch (recorded 2026-12-26, before any data after the change)
+
+The home-projects session reported that production took the change at about 2026-12-26 00:40 EST
+(their pull request 418): five-minute ticks, events held until the oldest is 1800 s old by commit
+time, a Process now request run at the next tick, droplet sync still five minutes. Modelled as
+`brain_poll.min_age: 1800` with `urgent_kinds: [request]`, `urgent_period: 300`
+(`examples/home_projects_slower_poll.py`, 8 paired replications of 56 days):
+
+| Quantity | Before (model) | After (model) | What to look for in the records |
+|---|---|---|---|
+| Apply runs a day | 8.9 | 5.4, a ratio of 0.61 (plus or minus 0.02) | 7.3 measured before, so about 4.5 after |
+| Runs that call the model, a day | | | 4.5 measured before (12 to 25 December), so about 2.7 after if the share of runs calling the model stays at 60%; a smaller fall means the share rises with batch size |
+| Events a run | 2.8 | 4.6 | |
+| Event to phone, median and p90 | 6.5 and 9.3 min | 34.5 and 38.6 min | brain pickup wait of the oldest event: 30 to 35 min |
+| Process now, median and p90 | 6.3 and 9.1 min | 6.3 and 9.2 min | unchanged |
+| Spend per 30 days at list prices | 121 | 20.0 less (plus or minus 1.4) | about 16 less at the measured run count |
+
+Leave out of pickup-wait comparisons the mornings whose cron log says "starting it (ADR-121)".
+For comparison, a plain 30-minute poll in the model saves 14.7 with a median of 19.1 min: the hold
+saves more because a run waits for the events that follow the first, and costs more waiting
+because the first event always waits the full half hour.

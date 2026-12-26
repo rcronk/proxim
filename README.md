@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 544 tests).
+and each is traced to a test (`uv run pytest`, 545 tests).
 
 ## Install
 
@@ -236,7 +236,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
 | Batch / Unbatch | in, out | Collect N items (or a timeout) into one batch item and release them again. |
-| Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off; reports `batch_size` and `batch_age` (how long the oldest item waited for its run). `urgent_kinds` with `urgent_period`: a faster check between ticks that looks only for those kinds and, when one is waiting, releases everything waiting (a button that should not wait for a slow poll). |
+| Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off; reports `batch_size` and `batch_age` (how long the oldest item waited for its run). `min_age`: a tick releases only once the oldest waiting item is that old (hold events to batch them). `urgent_kinds` with `urgent_period`: a faster check between ticks that looks only for those kinds and, when one is waiting, releases everything waiting (a button that should not wait for a slow poll); an urgent kind does not wait for `min_age` either. |
 | FanOut | in, N outs | round_robin, random, weighted, least_loaded, broadcast, by_attr, rules (expressions). |
 | Merge | N ins, out | Forwards several inputs to one output. |
 | Split / Join | in, out | Fork an item into children and reassemble when all return. |
