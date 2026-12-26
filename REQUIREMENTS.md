@@ -3,7 +3,7 @@
 Status: v1.0 implemented 2026-12-21; v1.1 (software-in-the-loop, section 5.12) and v1.2
 (visualization, section 5.13) 2026-12-22.
 Every Must is implemented and traced to a test (tests/test_golden.py enforces this).
-Should/May status is in section 10.
+The status of every requirement is in section 10.
 
 ## 1. Vision
 
@@ -441,19 +441,140 @@ with one change: also fit a slowdown that levels off):
   there is under 0.8 of the line's (it has one more parameter to earn). Both errors are in the
   answer (`load_curve.forms`). On the real sweep at all seven depths the line predicts a
   left-out depth within 6.4% on average and the levelling form within 12.1%, so the line stays.
-## 10. Implementation status of Should and May items (v1.0)
+## 10. Implementation status
 
-Where it stands (2026-12-22, answering "is this tool useful yet?"): yes for three
-real systems. The home-projects loop is calibrated to the measured pickup wait (p50
-within 0.3%, p90 within 5%) and shows the timers, not the PC's uptime, set its
-latency; the CI model reproduces push-to-green and push-to-deployed and names the
-deploy timer as the lever; the saturated-disk model predicts held-out queue depths
-within 6% IOPS and 3% latency. Fresh agents complete the measure, model, experiment,
-calibrate loop through the CLI and through MCP without help, and a real program can
-now be swapped into a model and tuned there. Known limits: the loop's mean pickup wait
-is under-predicted (outage tail rests on three observations), the simulated apply-run
-count is 9.8 a day against 7.5 measured, and sparse-tail statistics (droplet commit
-p90) move between seeds.
+Where it stands (2026-12-26, audited by requirement): of the 82 functional requirements 81 are
+done and one is not started by choice (SIL-8, hardware-in-the-loop, a May). Of the seven
+non-functional ones six are met and one is partly met (NFR-4). The NeXosim backend and a GUI
+are "Later" and not started. The table below names, for each requirement, tests that show it;
+`tests/test_requirements_audit.py` fails when a requirement has no row or a row names a test
+that is not there.
+
+What the audit found and did:
+
+- Three things were built and had no test: the report's PNG charts (ANA-5), PNG diagrams and
+  the wrapped layout for long chains (both VIS-7). Each has a test now and each passed as built.
+- NFR-2 was held by a loose check (the id, or a range holding it, mentioned in any test file).
+  It is now held by the table.
+- NFR-4 is partly met: see its row. A workflow that runs the suite on each push would close
+  it; that spends hosted minutes on an account whose minutes ran out on 2026-12-23, so it is
+  the user's to decide.
+- IMP-1: there is no fetch from GitLab's API, only its saved JSON; the fetch from GitHub's
+  has no test.
+- MCP-2: inputs carry a schema; outputs are described in words.
+
+Open and known, none of them a requirement of sections 5 and 6:
+
+- The live page has not been watched by a person.
+- Diagrams do not show a job replaced by a newer one (`supersede_by`) or a step's `chance`.
+- A measured figure carries a range only for sample statistics (mean and percentiles).
+- From round 13: a blank csv duration still counts as a record; `--watch =lower` gives the
+  unknown-metric message; a quiet last block of a replay list cannot be expressed.
+- A plain queue costs about 21 us an item.
+- Three predictions wait on real data, all checked by the home-projects session: the
+  30-minute hold (week ending 2027-01-01), the droplet sync at one minute, and January's
+  billed CI minutes against 1,795.
+
+The systems modelled so far: the home-projects loop (calibrated, costed, advice handed over
+and partly deployed), its CI (billed minutes against the plan), a saturated disk (held-out
+depths within 6% IOPS), proxim's own test suite (the answer applied), and the public CI of
+CPython and uv.
+
+### Audit by requirement (2026-12-26)
+
+| ID | Level | Status | Tests | Note |
+|---|---|---|---|---|
+| ENG-1 | Must | Done | `tests/test_engine.py::test_virtual_clock_advances_without_wall_time` |  |
+| ENG-2 | Must | Done | `tests/test_engine.py::test_two_engines_same_seed_produce_identical_logs`; `tests/test_golden.py::test_golden_event_log_digest_is_stable` |  |
+| ENG-3 | Must | Done | `tests/test_engine.py::test_pacing_mode_slows_to_wall_clock` |  |
+| ENG-4 | Must | Done | `tests/test_engine.py::test_stop_on_item_count`; `tests/test_engine.py::test_stop_on_predicate`; `tests/test_engine.py::test_stop_on_wall_time`; `tests/test_engine.py::test_stop_on_max_events_bound` |  |
+| ENG-5 | Must | Done | `tests/test_engine.py::test_warmup_triggers_reset_callbacks`; `tests/test_engine.py::test_in_warmup_flag` |  |
+| ENG-6 | Must | Done | `tests/test_engine.py::test_step_and_run_until` |  |
+| ENG-7 | Should | Done | `tests/test_components.py::test_external_call_component_measures_wall_time`; `tests/test_sil.py::test_sil1_http_endpoint` | Superseded by SIL-1..7. |
+| ENG-8 | Must | Done | `tests/test_golden.py::test_performance_budget_hundreds_of_components` | 200 components at 100k events/s or more. The 10M-event figure rests on a measurement (2.95M events in 15.2 s, 2026-12-22), not on a test. |
+| ENG-9 | Must | Done | `tests/test_engine.py::test_event_log_records_structured_events`; `tests/test_engine.py::test_event_log_filters_by_level` |  |
+| CMP-1 | Must | Done | `tests/test_components.py::test_custom_component_class_via_registry`; `tests/test_components.py::test_unknown_param_and_unit_mismatch_rejected` |  |
+| CMP-2 | Must | Done | `tests/test_model.py::test_composite_component_with_exposed_ports`; `tests/test_model.py::test_nested_composites_and_parameter_references` |  |
+| CMP-3 | Must | Done | `tests/test_model.py::test_fidelity_registry_selects_model_variant`; `tests/test_specs.py::test_spec_fidelity_models` |  |
+| CMP-4 | Must | Done | `tests/test_components.py::test_bounded_queue_drops_when_full`; `tests/test_components.py::test_bounded_queue_blocks_upstream`; `tests/test_components.py::test_priority_queue_serves_high_priority_first`; `tests/test_components.py::test_lifo_and_random_disciplines_run` |  |
+| CMP-5 | Must | Done | `tests/test_routing.py::test_round_robin_splits_evenly`; `tests/test_routing.py::test_random_and_weighted`; `tests/test_routing.py::test_broadcast_copies_items`; `tests/test_routing.py::test_least_loaded_prefers_shorter_queue`; `tests/test_routing.py::test_merge_component`; `tests/test_routing.py::test_rule_based_routing`; `tests/test_routing.py::test_split_join_waits_for_all_children` |  |
+| CMP-6 | Must | Done | `tests/test_pipeline.py::test_pipeline_runs_dag_with_parallelism`; `tests/test_pipeline.py::test_pipeline_records_step_timings_and_critical_path` |  |
+| CMP-7 | Must | Done | `tests/test_components.py::test_mm1_matches_queueing_theory`; `tests/test_components.py::test_queue_component_buffers`; `tests/test_components.py::test_batch_and_unbatch`; `tests/test_components.py::test_delay_has_unlimited_concurrency`; `tests/test_poller.py::test_poller_releases_everything_at_the_next_tick` |  |
+| CMP-8 | Must | Done | `tests/test_model.py::test_yaml_roundtrip_is_lossless`; `tests/test_pipeline.py::test_pipeline_yaml_roundtrip` |  |
+| CMP-9 | Must | Done | `tests/test_model.py::test_validate_reports_problems`; `tests/test_components.py::test_unknown_param_and_unit_mismatch_rejected`; `tests/test_pipeline.py::test_pipeline_rejects_cyclic_or_unknown_deps` | Cycles are refused among a Pipeline's steps; a loop between components is allowed (retries, closed loops). |
+| CMP-10 | Should | Done | `tests/test_availability.py::test_cmp10_a_server_breaks_down_and_is_repaired`; `tests/test_availability.py::test_cmp10_the_job_in_service_resumes_or_restarts`; `tests/test_availability.py::test_cmp10_servers_break_each_on_their_own_or_all_together` |  |
+| CMP-11 | Should | Done | `tests/test_availability.py::test_cmp11_a_day_shift_spreads_a_batch_over_the_week`; `tests/test_availability.py::test_cmp11_the_job_in_hand_is_finished_or_paused_at_the_end_of_a_shift`; `tests/test_availability.py::test_cmp11_a_shift_may_staff_fewer_servers` |  |
+| CMP-12 | Should | Done | `tests/test_availability.py::test_cmp12_an_item_waits_only_as_long_as_its_patience`; `tests/test_availability.py::test_cmp12_an_item_turns_away_from_a_queue_that_is_too_long`; `tests/test_availability.py::test_cmp12_the_queue_can_be_cleared_at_closing` |  |
+| RES-1 | Must | Done | `tests/test_resources.py::test_exclusive_resource_is_capacity_one` |  |
+| RES-2 | Must | Done | `tests/test_resources.py::test_shared_counted_resource_between_servers` |  |
+| RES-3 | Must | Done | `tests/test_resources.py::test_processor_sharing_splits_capacity`; `tests/test_resources.py::test_processor_sharing_staggered_arrivals` |  |
+| RES-4 | Must | Done | `tests/test_resources.py::test_priority_resource_orders_waiters`; `tests/test_resources.py::test_preempt_resume_interrupts_low_priority_work`; `tests/test_resources.py::test_preempt_restart_loses_progress` |  |
+| RES-5 | Must | Done | `tests/test_resources.py::test_res_a_server_on_a_shared_resource_reports_the_wait_for_it`; `tests/test_resources.py::test_shared_counted_resource_between_servers` |  |
+| DST-1 | Must | Done | `tests/test_distributions.py::test_sample_means_match_parameters`; `tests/test_distributions.py::test_truncated_normal_respects_bounds`; `tests/test_distributions.py::test_from_spec_forms` |  |
+| DST-2 | Must | Done | `tests/test_expr.py::test_arithmetic_with_item_attributes`; `tests/test_expr.py::test_disallowed_constructs_rejected`; `tests/test_components.py::test_conditional_service_time_expression` |  |
+| DST-3 | Must | Done | `tests/test_distributions.py::test_fit_recovers_family_and_parameters` |  |
+| DST-4 | Must | Done | `tests/test_distributions.py::test_random_streams_are_independent_and_deterministic` |  |
+| DST-5 | Must | Done | `tests/test_units.py::test_parse_time_units_to_seconds`; `tests/test_units.py::test_to_base_checks_dimension`; `tests/test_components.py::test_unknown_param_and_unit_mismatch_rejected` |  |
+| LIB-1 | Must | Done | `tests/test_specs.py::test_spec_validation_and_provenance`; `tests/test_specs.py::test_spec_yaml_roundtrip` | Validated by pydantic models, from which a JSON Schema can be had. |
+| LIB-2 | Must | Done | `tests/test_specs.py::test_spec_validation_and_provenance` |  |
+| LIB-3 | Must | Done | `tests/test_specs.py::test_library_loads_builtin_specs_for_first_vertical`; `tests/test_importers.py::test_propose_specs_for_storage_and_link` |  |
+| LIB-4 | Must | Done | `tests/test_specs.py::test_library_user_dir_add_and_search`; `tests/test_mcp.py::test_model_building_tools` |  |
+| LIB-5 | Should | Done | `tests/test_specs.py::test_spec_inheritance` |  |
+| IMP-1 | Must | Done, one part untested | `tests/test_importers.py::test_github_actions_import_from_json`; `tests/test_importers.py::test_gitlab_import_from_json` | Both read the APIs' JSON. `fetch_github_actions` pulls from GitHub itself and has no test (it needs the network); there is no fetch for GitLab, whose JSON must be saved by hand. |
+| IMP-2 | Must | Done | `tests/test_importers.py::test_csv_import_durations_and_components`; `tests/test_importers.py::test_csv_import_with_duration_column` |  |
+| IMP-3 | Should | Done | `tests/test_importers.py::test_fio_import_builds_latency_distribution`; `tests/test_importers.py::test_imp3_blktrace_pairs_dispatch_and_completion`; `tests/test_importers.py::test_imp3_blktrace_reads_a_capture_from_a_real_device` |  |
+| IMP-4 | Should | Done | `tests/test_importers.py::test_iperf_and_ping_imports` |  |
+| IMP-5 | Must | Done | `tests/test_importers.py::test_propose_specs_fits_distributions_with_provenance`; `tests/test_importers.py::test_imp5_proposed_spec_reproduces_a_large_sample_with_an_outlier` |  |
+| EXP-1 | Must | Done | `tests/test_experiments.py::test_replications_summary_with_confidence_intervals` |  |
+| EXP-2 | Must | Done | `tests/test_experiments.py::test_sweep_and_grid_build_scenarios` |  |
+| EXP-3 | Must | Done | `tests/test_experiments.py::test_experiment_compare_scenarios_paired`; `tests/test_experiments.py::test_compare_function_rejects_mismatched_seeds` |  |
+| EXP-4 | Must | Done | `tests/test_optimize.py::test_random_search_minimizes_latency_with_constraint`; `tests/test_optimize.py::test_optuna_search_if_available`; `tests/test_optimize.py::test_optimizer_objective_can_be_weighted_expression` |  |
+| EXP-5 | Must | Done | `tests/test_experiments.py::test_parallel_matches_serial` |  |
+| EXP-6 | Must | Done | `tests/test_experiments.py::test_results_store_roundtrip` | SQLite. |
+| EXP-9 | Should | Done | `tests/test_advise.py::test_exp9_a_change_that_costs_nothing_is_found_without_a_price_of_the_benefit`; `tests/test_advise.py::test_exp9_a_priced_benefit_gives_one_answer_and_says_when_it_depends_on_a_guess` |  |
+| ANA-1 | Must | Done | `tests/test_components.py::test_mm1_matches_queueing_theory`; `tests/test_components.py::test_bounded_queue_drops_when_full`; `tests/test_analysis.py::test_bottlenecks_ranked_by_utilization` |  |
+| ANA-2 | Must | Done | `tests/test_components.py::test_mm1_matches_queueing_theory`; `tests/test_components.py::test_wip_series` |  |
+| ANA-3 | Must | Done | `tests/test_analysis.py::test_bottlenecks_ranked_by_utilization`; `tests/test_analysis.py::test_sensitivity_identifies_the_bottleneck` |  |
+| ANA-4 | Must | Done | `tests/test_analysis.py::test_critical_path_summary_from_pipeline`; `tests/test_pipeline.py::test_pipeline_records_step_timings_and_critical_path` |  |
+| ANA-5 | Must | Done | `tests/test_analysis.py::test_markdown_and_json_reports`; `tests/test_requirements_audit.py::test_ana5_charts_are_written_as_png` | The charts had no test until this audit. |
+| ANA-6 | Should | Done | `tests/test_analysis.py::test_stability_flags_overloaded_system` |  |
+| ANA-7 | Should | Done | `tests/test_costing.py::test_ana7_a_batch_is_priced_from_its_hours_items_and_waiting`; `tests/test_advise.py::test_ana7b_an_amount_carries_its_source_and_range`; `tests/test_advise.py::test_ana7c_value_falls_with_lateness`; `tests/test_billing.py::test_a_short_job_is_billed_a_whole_minute_and_a_long_one_rounds_up` |  |
+| VAL-1 | Must | Done | `tests/test_validation.py::test_compare_to_measurements_reports_errors_per_metric` |  |
+| VAL-2 | Must | Done | `tests/test_validation.py::test_calibrate_recovers_service_time_scale` |  |
+| VAL-3 | Must | Done | `tests/test_validation.py::test_prediction_record_and_check` |  |
+| VAL-4 | Should | Done | `tests/test_calibration_history.py::test_calibrations_are_recorded_per_spec_and_drift_is_visible` |  |
+| MCP-1 | Must | Done | `tests/test_mcp.py::test_server_lists_all_required_tools`; `tests/test_mcp.py::test_run_and_results_and_explain` |  |
+| MCP-2 | Must | Done | `tests/test_mcp.py::test_server_lists_all_required_tools`; `tests/test_agent_mcp_round.py::test_validation_reports_unmatched_and_field_hints` | Each tool has a description and an input schema (from its signature). Outputs are JSON described in the docstrings, with no schema of their own. |
+| MCP-3 | Must | Done | `tests/test_mcp.py::test_session_save_and_load` |  |
+| MCP-4 | Must | Done | `tests/test_mcp.py::test_limits_are_enforced` |  |
+| MCP-5 | Should | Done | `tests/test_cli.py::test_experiment_and_import_and_specs`; `tests/test_golden.py::test_cli_and_mcp_are_thin_layers_over_the_python_api` |  |
+| API-1 | Must | Done | `tests/test_golden.py::test_cli_and_mcp_are_thin_layers_over_the_python_api` |  |
+| API-2 | Must | Done | `tests/test_cli.py::test_validate_and_run`; `tests/test_cli.py::test_experiment_and_import_and_specs`; `tests/test_cli.py::test_cli_entrypoint_runs` |  |
+| SIL-1 | Must | Done | `tests/test_sil.py::test_sil1_subprocess_json_lines_from_yaml`; `tests/test_sil.py::test_sil1_importable_python_function`; `tests/test_sil.py::test_sil1_http_endpoint`; `tests/test_sil.py::test_sil2_python_callable_gets_the_item_and_any_return_is_kept` |  |
+| SIL-2 | Must | Done | `tests/test_sil.py::test_sil2_request_and_response_contract`; `tests/test_sil.py::test_sil2_fail_and_drop_route_like_a_server` |  |
+| SIL-3 | Must | Done | `tests/test_sil.py::test_sil3_timing_modes`; `tests/test_sil.py::test_sil3_reported_timing_is_deterministic` |  |
+| SIL-4 | Must | Done | `tests/test_sil.py::test_sil4_swap_keeps_connections_and_is_an_override`; `tests/test_sil.py::test_sil4_cli_run_swap_and_experiment_scenario` |  |
+| SIL-5 | Must | Done | `tests/test_sil.py::test_sil5_swap_comparison_and_report`; `tests/test_sil.py::test_sil5_cli_swap_compare`; `tests/test_sil.py::test_sil5_mcp_swap_component_and_compare_swap` |  |
+| SIL-6 | Must | Done | `tests/test_sil.py::test_sil5_record_real_calls_then_compare_the_stub`; `tests/test_sil.py::test_round_record_has_seed_column_and_cli_notes_appends` |  |
+| SIL-7 | Should | Done | `tests/test_sil.py::test_sil2_errors_in_the_real_code_are_findings`; `tests/test_sil.py::test_sil3_timeout` |  |
+| SIL-8 | May | Not started |  | Hardware-in-the-loop. |
+| VIS-1 | Must | Done | `tests/test_diagram.py::test_vis1_svg_has_every_component_and_connection`; `tests/test_diagram.py::test_vis1_layout_is_layered_left_to_right_and_breaks_cycles`; `tests/test_diagram.py::test_vis1_composites_are_drawn_as_groups`; `tests/test_diagram.py::test_vis1_dot_export` |  |
+| VIS-2 | Must | Done | `tests/test_diagram.py::test_vis2_results_color_utilization_and_mark_bottlenecks` |  |
+| VIS-3 | Must | Done | `tests/test_diagram.py::test_vis3_static_notes_show_specs_profiles_and_distribution_shapes`; `tests/test_diagram.py::test_vis3_run_notes_carry_warnings_bottlenecks_and_latency`; `tests/test_diagram.py::test_vis3_real_code_is_called_out` |  |
+| VIS-4 | Must | Done | `tests/test_diagram.py::test_vis4_item_kinds_have_icons_and_a_legend` |  |
+| VIS-5 | Should | Done | `tests/test_diagram.py::test_vis5_animation_embeds_diagram_and_events`; `tests/test_diagram.py::test_vis5_animation_script_is_valid_javascript` |  |
+| VIS-6 | Must | Done | `tests/test_diagram.py::test_vis6_cli_diagram_formats`; `tests/test_diagram.py::test_vis6_mcp_diagram_and_animate` |  |
+| VIS-7 | May | Done | `tests/test_live.py::test_vis7_run_waits_for_the_first_viewer_and_is_paced`; `tests/test_live.py::test_vis7_cli_live`; `tests/test_live.py::test_vis7_mcp_live_tools`; `tests/test_requirements_audit.py::test_vis7_png_through_cairosvg`; `tests/test_requirements_audit.py::test_vis7_a_long_chain_wraps_onto_rows` | PNG and the wrapped layout had no test until this audit. The live page has been measured in headless Chrome and not watched by a person. |
+| VIS-8 | Should | Done | `tests/test_diagram.py::test_vis8_mermaid_carries_nodes_edges_colours_and_notes`; `tests/test_diagram.py::test_vis8_d2_has_containers_edges_and_styles`; `tests/test_diagram.py::test_vis8_excalidraw_scene_is_valid_and_bound`; `tests/test_diagram.py::test_vis8_drawio_xml_is_valid_with_vertices_and_edges`; `tests/test_diagram.py::test_vis8_animated_svg_is_smil_without_script`; `tests/test_diagram.py::test_vis8_render_d2_uses_an_engine_on_path` |  |
+| NFR-1 | Must | Done | `tests/test_requirements_audit.py::test_nfr1_python_and_a_light_core` | The MCP SDK, the optimizer, charts and PNG are extras. |
+| NFR-2 | Must | Done | `tests/test_requirements_audit.py::test_nfr2_every_requirement_has_an_audit_row_naming_a_test_that_exists` | Until this audit a mention of the id, or of a range holding it, in any test file was enough. |
+| NFR-3 | Must | Done | `tests/test_golden.py::test_golden_event_log_digest_is_stable` |  |
+| NFR-4 | Must | Partly | `tests/test_golden.py::test_performance_budget_hundreds_of_components` | A fixed floor of 100k events/s in the suite. There is no CI for this repository and no comparison with an earlier run; the floor failed once under heavy machine load and passes alone. |
+| NFR-5 | Must | Done | `tests/test_requirements_audit.py::test_nfr5_the_license_is_mit` |  |
+| NFR-6 | Must | Done | `tests/test_golden.py::test_simpy_is_isolated_to_the_engine_package` |  |
+| NFR-7 | Must | Done | `tests/test_engine.py::test_virtual_clock_advances_without_wall_time`; `tests/test_golden.py::test_simpy_is_isolated_to_the_engine_package` | The thread-based prototype is gone from the tree; the simulation runs in one thread on the virtual clock; threads are started only by the live view's server and by the experiment runner, to feed its worker processes. |
+
+### Should and May items in detail (2026-12-22)
 
 | Item | Status |
 |---|---|
