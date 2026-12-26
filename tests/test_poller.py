@@ -3,6 +3,7 @@ import pytest
 
 from proxim.model import Model
 from proxim.components.basic import Source, Sink, Server, Poller, Unbatch
+from proxim.components.routing import Merge
 
 
 def chain(*comps, keep=True):
@@ -76,3 +77,37 @@ connections: [{from: a, to: p}, {from: p, to: u}, {from: u, to: z}]
     assert r.items["ev"]["completed"] > 100
     assert r.items["ev"]["latency"]["mean"] == pytest.approx(150 + 3, rel=0.1)
     assert "period" in {p["param"] for p in m.parameters() if p["component"] == "p"}
+
+
+def urgent_model(**kw):
+    # events at 1 and 2 wait for the slow tick; a request at 4.5 is seen by the check at 6, which takes the events too
+    m = Model("u")
+    m.add(Source("ev", interarrival=1.0, count=2, kind="event"))
+    m.add(Source("tap", interarrival=1.0, start=3.5, count=1, kind="request"))
+    m.add(Merge("both", inputs=["a", "b"]))
+    m.add(Poller("p", period=10.0, **kw))
+    m.add(Sink("z", keep_items=True))
+    m.connect("ev", "both.a"), m.connect("tap", "both.b"), m.connect("both", "p"), m.connect("p", "z")
+    return m
+
+
+def test_poller_fast_check_for_urgent_kinds_releases_everything_waiting():
+    r = urgent_model(urgent_kinds=["request"], urgent_period=2.0).run(duration=30, seed=0)
+    assert completions(r) == [6, 6, 6]
+    p = r.components["p"]
+    assert p["urgent_ticks_with_items"] == 1 and p["ticks_with_items"] == 0
+    # without the check everything waits for the slow tick
+    assert completions(urgent_model().run(duration=30, seed=0)) == [10, 10, 10]
+
+
+def test_poller_fast_check_leaves_other_kinds_for_the_slow_tick():
+    r = urgent_model(urgent_kinds=["nothing-of-this-kind"], urgent_period=2.0).run(duration=30, seed=0)
+    assert completions(r) == [10, 10, 10]
+    assert r.components["p"]["urgent_ticks"] >= 10 and r.components["p"]["urgent_ticks_with_items"] == 0
+
+
+def test_poller_fast_check_needs_both_its_parameters():
+    from proxim.errors import ModelError
+    for kw in ({"urgent_kinds": ["request"]}, {"urgent_period": 2.0}):
+        with pytest.raises(ModelError, match="urgent_kinds and urgent_period"):
+            urgent_model(**kw).run(duration=5, seed=0)

@@ -1526,3 +1526,13 @@ Session, breakage cases) and reported 16 friction points; all are fixed with tes
 | Production systems | proxim reads the real systems (logs, health endpoints) and never changes them; a change to the poller or the droplet goes through a pull request in the home-projects repository, and the user applies it. |
 | Overnight work | When asked to "keep busy overnight", work is committed and pushed as it lands, with a self-contained report in the morning and no check-ins in between. |
 | Diagrams | Stated 2026-12-22: diagrams with bottleneck colouring, callouts, item and distribution icons, and an animation of items flowing, both to teach how a system works and to check the model is set up as intended. Promoted to requirement group VIS (section 5.13); implemented the same day. |
+
+### A fast check on a slow poll (2026-12-26)
+
+Asked by the home-projects session and then by the user: with a slower brain poll the Process now
+button would wait as long as an event does; model a separate fast check for it.
+
+| Finding | Change |
+|---|---|
+| A Poller had one schedule, so a request could not be seen sooner than an event | CMP-7 extended: `urgent_kinds` with `urgent_period` is a faster check between ticks that looks only for those kinds; when one is waiting it pays the overhead and releases everything waiting. Reports `urgent_ticks` and `urgent_ticks_with_items`. One without the other is an error (`tests/test_poller.py`). |
+| The button had no item of its own in the home-projects model | `examples/home_projects_slower_poll.py` adds a request about once a day (an assumption: the tap rate is not measured) and reports the button's wait with and without a one-minute check at each poll period. The check is assumed to run apply-inbox for everything pending and to cost nothing when it finds no request. |

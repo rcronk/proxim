@@ -1066,9 +1066,16 @@ class Poller(Component):
         "kind": Param(kind="string", default="batch", description="item kind for batch mode"),
         "uptime": Param("time", description="time up before going down (enables availability modelling)"),
         "downtime": Param("time", description="time down before coming back up"),
+        "urgent_kinds": Param(kind="list", description="kinds a faster check looks for; finding one releases all waiting"),
+        "urgent_period": Param("time", description="time between the faster checks"),
     }
 
     def setup(self):
+        if bool(self.values.get("urgent_kinds")) != (self.values.get("urgent_period") is not None):
+            raise ModelError(f"{self.full_name}: urgent_kinds and urgent_period go together (the kinds a faster check "
+                             f"looks for, and how often it looks)")
+        self.urgent_ticks = 0
+        self.urgent_ticks_with_items = 0
         self.ticks = 0
         self.ticks_with_items = 0
         self.ticks_skipped_down = 0
@@ -1082,6 +1089,7 @@ class Poller(Component):
 
     def reset_extra(self, now):
         self.ticks = self.ticks_with_items = self.ticks_skipped_down = 0
+        self.urgent_ticks = self.urgent_ticks_with_items = 0
         self.released = self.batches = 0
         self.up_monitor.reset(now)  # keeps the current level
         self.batch_size.reset()
@@ -1094,17 +1102,29 @@ class Poller(Component):
         if offset > 0:
             yield self.timeout(offset)
         queue_port = self.in_ports["in"]
+        urgent = set(self.values.get("urgent_kinds") or [])
         tick_at = self.now
+        check_at = self.now + max(0.0, float(self.sample("urgent_period"))) if urgent else float("inf")
         while True:
-            self.ticks += 1
+            regular = tick_at <= check_at       # a check that falls on a tick is the tick
+            if regular:
+                self.ticks += 1
+            else:
+                self.urgent_ticks += 1
             if not self.up:
-                self.ticks_skipped_down += 1
+                if regular:
+                    self.ticks_skipped_down += 1
                 self.log("tick_down")
             else:
                 q = queue_port.queue
                 n = len(q) if q is not None else 0
+                if n and not regular and not any(e[-1].kind in urgent for e in q._items):
+                    n = 0
                 if n:
-                    self.ticks_with_items += 1
+                    if regular:
+                        self.ticks_with_items += 1
+                    else:
+                        self.urgent_ticks_with_items += 1
                     self.log("tick", n=n)
                     overhead = self.sample("overhead") or 0.0
                     if overhead > 0:
@@ -1119,8 +1139,11 @@ class Poller(Component):
                             self.released += 1
                             yield self.send("out", it)
             # Ticks stay on the schedule (cron-like); a long busy tick does not shift the next one.
-            tick_at += max(0.0, float(self.sample("period")))
-            yield self.timeout(max(0.0, tick_at - self.now))
+            if regular:
+                tick_at += max(0.0, float(self.sample("period")))
+            else:
+                check_at += max(0.0, float(self.sample("urgent_period")))
+            yield self.timeout(max(0.0, min(tick_at, check_at) - self.now))
 
     def _release_batch(self, items):
         b = self.ctx.new_item(kind=self.param("kind"), created=self.now, priority=min(i.priority for i in items),
@@ -1152,7 +1175,8 @@ class Poller(Component):
 
     def extra_stats(self, now):
         return {"ticks": self.ticks, "ticks_with_items": self.ticks_with_items,
-                "ticks_skipped_down": self.ticks_skipped_down, "released": self.released, "batches": self.batches,
+                "ticks_skipped_down": self.ticks_skipped_down, "urgent_ticks": self.urgent_ticks,
+                "urgent_ticks_with_items": self.urgent_ticks_with_items, "released": self.released, "batches": self.batches,
                 "batch_size": self.batch_size.summary(), "batch_age": self.batch_age.summary(),
                 "availability": min(1.0, self.up_monitor.time_weighted_mean(now))}
 

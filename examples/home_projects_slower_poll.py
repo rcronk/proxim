@@ -36,14 +36,15 @@ for c in d["components"]:
         c["params"]["inputs"] = ["new", "retry", "button"]
 d["connections"].append({"from": "process_now", "to": "pending.button"})
 button = Model.from_dict(d)
+CHECK = {"brain_poll.urgent_kinds": ["request"], "brain_poll.urgent_period": 60}   # a one-minute look for a request only
 
 
 def half(x):
     return _ci(np.asarray(x, float))["half_width"]
 
 
-def run(m, poll, sync):
-    return run_replications(m, REPS, CFG, overrides={"brain_poll.period": poll, "droplet_sync.period": sync})
+def run(m, poll, sync, extra=None):
+    return run_replications(m, REPS, CFG, overrides={"brain_poll.period": poll, "droplet_sync.period": sync, **(extra or {})})
 
 
 month = 30 / DAYS
@@ -60,3 +61,10 @@ for sync in SYNCS:
               f"runs a day {np.mean(runs):4.1f} ({np.mean(base[1] - runs):4.1f} fewer, x 0.19 x 30 = {np.mean(base[1] - runs) * 5.7:5.2f}); "
               f"event p50 {np.mean(ev('p50')):4.1f} p90 {np.mean(ev('p90')):4.1f} min; "
               f"button p50 {np.mean(bt('p50')):4.1f} p90 {np.mean(bt('p90')):4.1f} max {np.max(bt('max')):5.1f} min")
+        f = run(button, poll, sync, CHECK)                  # the same taps, with the fast check: what it does to both waits
+        ft = lambda k, q: f.metric(f"items.{k}.latency.{q}") / 60
+        extra = (f.metric("cost.spend") - b.metric("cost.spend")) * month
+        print(f"      with a 1-min check for the button: button p50 {np.mean(ft('request', 'p50')):4.1f} p90 "
+              f"{np.mean(ft('request', 'p90')):4.1f} min; event p50 {np.mean(ft('event', 'p50')):4.1f} p90 "
+              f"{np.mean(ft('event', 'p90')):4.1f} min; costs {np.mean(extra):+5.2f} (+/- {half(extra):4.2f}) per 30 d; "
+              f"checks that found a tap, a day {np.mean(f.metric('components.brain_poll.urgent_ticks_with_items')) / DAYS:4.2f}")
