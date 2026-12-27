@@ -184,3 +184,16 @@ def test_ana8_an_allowance_written_in_the_wrong_place_is_sent_to_the_right_one()
     with pytest.raises(ProximError) as e:
         Model.from_dict(d)
     assert "by the minute" not in str(e.value)
+
+
+def test_exp1_a_misspelt_metric_is_refused_before_the_runs_not_after(monkeypatch, capsys):
+    import proxim.cli as cli
+    ran = []
+    real = cli.run_experiment
+    monkeypatch.setattr(cli, "run_experiment", lambda *a, **k: ran.append(1) or real(*a, **k))
+    args = ["experiment", "examples/print_shop.yaml", "--duration", "2 h", "--replications", "3", "--no-parallel",
+            "--sweep", "resources.operators.capacity=2,3"]
+    assert cli.main(args + ["--metric", "components.printer.out"]) != 0
+    said = capsys.readouterr()
+    assert "components.printer.out_count" in said.err and "Nothing else was run" in said.err and not ran
+    assert cli.main(args + ["--metric", "components.printer.out_count"]) == 0 and ran

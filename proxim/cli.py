@@ -389,6 +389,18 @@ def cmd_experiment(a) -> int:
         scenarios.append(Scenario(name.strip(), _parse_overrides(ov.split(";") if ov else [])))
     if not scenarios:
         scenarios = [Scenario("base")]
+    if a.metric and a.replications * len(scenarios) > 2:
+        # a misspelt metric is found on one run of the first scenario and one of the last, not after all of them
+        seen: set[str] = set()
+        for sc in {id(x): x for x in (scenarios[0], scenarios[-1])}.values():
+            probe = m.with_overrides(sc.overrides) if sc.overrides else m
+            seen |= set(probe.run(duration=cfg.duration, warmup=cfg.warmup or 0.0, items=cfg.items, seed=a.seed,
+                                  log_level="off").metrics_flat())
+        for met in a.metric:
+            if met not in seen:
+                from .errors import MetricError, unknown_metric
+                raise MetricError(unknown_metric(met, seen) + f". Nothing else was run: this was found on one run of "
+                                  f"{'the first and last scenarios' if len(scenarios) > 1 else 'the model'}")
     exp = run_experiment(m, scenarios, a.replications, cfg, base_seed=a.seed, parallel=not a.no_parallel)
     metrics = a.metric or ["throughput"] + [k for k in next(iter(exp.scenarios.values())).metrics() if k.endswith("latency.mean")]
     if a.store:

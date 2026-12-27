@@ -1963,7 +1963,11 @@ level as a dial all worked first time from the README.
 | `included` under `costs.components` said only "unknown amount"; a component or resource named as an allowance was not called one; a dangling "by the minute: )" | The message points to `costs.allowances.<level>`; "(it is a component)"; no empty list (`test_ana8_an_allowance_written_in_the_wrong_place_is_sent_to_the_right_one`) |
 | `advise` led with the trade to judge and gave the priced answer, which disagreed with it, at the bottom | When the model prices the benefit, the best net is said first, with a pointer to the full section |
 
-Left open: `experiment` rejects an unknown metric only after every run; `advise` prints one value
+`experiment` rejected an unknown metric only after every run: it now finds it on one run of the
+first scenario and one of the last, and says nothing else was run
+(`test_exp1_a_misspelt_metric_is_refused_before_the_runs_not_after`).
+
+Left open: `advise` prints one value
 as `1e+09` and `1000000000`, and bundles a dial's small change into a step with a large one;
 "periods over" has no threshold (a week over by one credit counts); `experiment` has no compact
 output.
