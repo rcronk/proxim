@@ -613,7 +613,11 @@ class Server(Component):
                 self.engine._env.schedule(look, 2, 0.0)
             if patient:
                 limit = max(0.0, float(self.sample("patience", item)))
-                self.engine.timeout(limit).callbacks.append(lambda _e, item=item: self._give_up(item))
+                # this wait's own clock: an item that is served and comes back to this queue later starts another,
+                # and the first must not then act on it
+                mine = item.meta["_tired"] = object()
+                self.engine.timeout(limit).callbacks.append(
+                    lambda _e, item=item, mine=mine: item.meta.get("_tired") is mine and self._give_up(item))
         q.on_enter = joined
 
     def _give_up(self, item, balked: bool = False) -> None:

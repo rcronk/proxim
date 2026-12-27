@@ -497,3 +497,27 @@ def test_round_validate_takes_overrides(tmp_path, capsys):
     f.write_text(yaml.safe_dump(_desk({"service_time": 10}).to_dict()))
     assert main(["validate", str(f), "--override", "desk.at_closing=clear"]) == 0
     assert "at_closing does nothing without shifts" in capsys.readouterr().out
+
+
+def test_cmp12_a_second_visit_has_its_own_patience():
+    # x waits 9 s on its first visit (patience 100 s, so that clock would ring at 101 s), is served, spends 60 s
+    # elsewhere and is back in the queue at 80 s behind a 100 s job. The first visit's clock must not take it out
+    # at 101 s: it is served at 175 s, within the 100 s of its second wait.
+    from proxim.model import Model
+    m = Model.from_dict({"name": "twice", "components": [
+        {"name": "src", "type": "Source", "params": {"replay": [
+            {"at": 0, "attrs": {"s": 10, "seen": 0, "who": "b"}}, {"at": 1, "attrs": {"s": 10, "seen": 0, "who": "x"}},
+            {"at": 75, "attrs": {"s": 100, "seen": 1, "who": "c"}}]}},
+        {"name": "m", "type": "Merge", "params": {"inputs": ["new", "again"]}},
+        {"name": "desk", "type": "Server", "params": {"service_time": {"expr": "item.attrs['s']"}, "patience": "100 s",
+                                                       "set": {"seen": {"expr": "item.attrs['seen'] + 1"}}}},
+        {"name": "f", "type": "FanOut", "params": {"outputs": ["away", "out"], "policy": "rules", "default": "out",
+                                                    "rules": [{"when": "item.attrs['seen'] == 1 and item.attrs['who'] == 'x'", "to": "away"}]}},
+        {"name": "away", "type": "Delay", "params": {"delay": "60 s"}},
+        {"name": "done", "type": "Sink"}, {"name": "gone", "type": "Sink"}],
+        "connections": [{"from": "src", "to": "m.new"}, {"from": "m", "to": "desk"}, {"from": "desk", "to": "f"},
+                        {"from": "f.away", "to": "away"}, {"from": "away", "to": "m.again"}, {"from": "f.out", "to": "done"},
+                        {"from": "desk.left", "to": "gone"}]})
+    r = m.run(duration=400)
+    assert r.components["desk"]["left"] == 0
+    assert r.components["done"]["in_count"] == 3
