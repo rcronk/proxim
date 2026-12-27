@@ -14,7 +14,8 @@ DURATIONS = {"ci_pipeline": ("6 h", "30 min"), "nvme_storage_stack": ("0.2 s", "
              "home_projects": ("3 d", "6 h"), "home_projects_ci": ("3 d", "6 h"), "test_suite": ("5 min", 0),
              "test_suite_by_test": (None, 0), "machine_shop": ("3 weeks", "1 week"),
              "cpython_ci": ("1 d", "2 h"), "uv_ci": ("1 d", "2 h"), "nomad_embedding": ("2 d", 0), "print_shop": ("8 h", 0), "stockroom": ("200 h", 0),
-             "cafe_milk": ("2 weeks", 0)}       # a fixed batch: it runs until it is done
+             "cafe_milk": ("2 weeks", 0),
+             "lockdown_generation": (None, 0)}       # a fixed batch: it runs until it is done
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[Path(p).stem for p in EXAMPLES])

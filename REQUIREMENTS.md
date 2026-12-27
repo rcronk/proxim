@@ -2065,3 +2065,55 @@ Not reproduced: "a 30-day run took 70 s where a day took 0.6 s". Here 1, 4, 8 an
 1.6, 3.3, 5.3 and 17 s (360,000 calls), in proportion; the machine's load average was 28 at the
 time. Left open: stock that goes off with age (`shelf_life`, asked for by the agent); an addition
 that waits for room; a `--sweep` value that is a mapping cannot hold a comma.
+
+### Another real system: a chess net's generation loop (2026-12-26)
+
+The engine in `~/src/lockdown` improves its evaluation net in generations: eight batches of
+self-play, a merge into the corpus, a training run on all of it, then a match of the new net
+against the old one that a sequential test (SPRT, 0 to 5 Elo) stops when decided, or at 6,000
+games. Its pipeline logs time four generations (17 to 22 December). Only those times and the
+matches' pair counts are in this repository (`examples/lockdown_generation.yaml`,
+`examples/lockdown_sprt.py`, `tests/test_lockdown_example.py`).
+
+| Stage | Measured | In the model |
+|---|---|---|
+| Self-play, a batch of 80,000 games | 1,920 to 2,330 s alone; 2,768 to 3,223 s in 5 of 32 batches, when the machine was shared | the 32 times as they were |
+| Merge | 940 s at 389M positions, 1,264 s at 502M | 2.5 s a million |
+| Train | 2,696 s at 389M, 3,046 s at 445M, 3,583 s at 502M; 4,588 and 4,711 s at 531M | 7 s a million |
+| Match | 0.566, 0.566 and 0.564 s a game over 4,298, 2,558 and 6,000 games | 1.13 s a pair |
+
+The match is modelled as the test itself: each game pair adds to a level what the test's formula
+gives its score, and a rule stops the loop at a bound or at the cap. The formula gives the ratio
+the match program printed for all six logged matches to within 0.01 (3.01, 2.98, 2.10, 1.52, 2.99,
+1.62 against 3.00, 2.97, 2.10, 1.52, 2.98, 1.63). Generation 8 adds up to its log within 0.3%
+before the match (19,235 s against 19,183 s).
+
+What the model says (400 matches a row, `uv run python examples/lockdown_sprt.py`):
+
+| True gain | Games at most | Shipped | Rejected | Undecided | Games played, mean | Minutes |
+|---|---|---|---|---|---|---|
+| 0 | 6,000 | 2% | 53% | 45% | 4,759 | 45 |
+| 0 | 12,000 | 2% | 80% | 17% | 6,530 | 61 |
+| 5 Elo | 6,000 | 50% | 2% | 48% | 4,863 | 46 |
+| 5 Elo | 12,000 | 80% | 4% | 17% | 6,472 | 61 |
+| 5 Elo | 24,000 | 93% | 6% | 1% | 7,028 | 66 |
+| 7.5 Elo | 6,000 | 84% | 0% | 16% | 3,712 | 35 |
+| 10 Elo | 6,000 | 98% | 0% | 2% | 2,687 | 25 |
+
+- At the gains the last generations show (4 to 5 Elo), the 6,000-game limit ends about half the
+  matches undecided, as three of the last four were. A limit of 12,000 costs 15 minutes more on
+  average in a generation of about 7.5 hours, and leaves one in six undecided.
+- Self-play is about two thirds of a generation (4.6 to 5.3 h of 6.7 to 8.1 h); training grows
+  with the corpus, from 1.1 h at 588M positions to 1.7 h at 872M, generation 17.
+- Not explained by the model: the two training runs at 531M took 8.6 and 8.9 s a million, where
+  the three before took 6.8 to 7.1. Whether that is the corpus outgrowing memory (generation 9's
+  first training run was killed) or the machine being shared, the logs do not say.
+- An assumption: the spread of a pair's score is taken as fixed (the six matches pooled); the
+  match program estimates it as it goes. The gain a generation brings is not modelled.
+
+Friction found on the way, and fixed:
+
+| Friction | Fix | Test |
+|---|---|---|
+| A model whose loops end by a rule was refused as never running out of work. | A loop through a FanOut with rules runs to its end unasked, with a limit of 50 million events against a rule that never lets go. | `test_a_loop_that_ends_by_rule_runs_to_its_end_unasked` |
+| `play_pair.add.llr.weights` could not be overridden: only one key deep. | A key at any depth inside a mapping parameter. | `test_the_match_decides_as_the_test_is_built_to` |

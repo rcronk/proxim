@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 663 tests).
+and each is traced to a test (`uv run pytest`, 669 tests).
 
 ## Install
 
@@ -650,6 +650,11 @@ are dials: `--sweep levels.milk.reorder.at=8,12,16`. `examples/cafe_milk.yaml` i
 An item whose amount the level can never hold would wait for good, with every item behind it.
 `validate` says so when the model's text shows it; otherwise the report's Stability section names
 the item stuck at the head of the line. Such items are in no latency figure and no waiting cost.
+
+A loop that a rule ends can carry a whole procedure: `examples/lockdown_generation.yaml` plays a
+chess match pair by pair, each pair adding to a level what a sequential test's formula gives it,
+until a rule sees the level cross a bound. A model like that, with a `count` on every Source, runs
+to its end without a duration.
 
 Several `--sweep` flags on `experiment` are each run on their own, the other settings as the model
 has them; add `--grid` for every combination. One key of a distribution can be overridden by its

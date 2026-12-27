@@ -851,6 +851,9 @@ class Model:
         for s, _, d, dp, _ in conns:
             if dp == "done" and flat[d].type_name == "Pipeline":
                 continue                        # a step coming home is not sent out again: no loop
+            if flat[s].type_name == "FanOut" and flat[s].values.get("policy") == "rules":
+                self._ruled_loop = True         # a loop through a rule goes round until the rule lets the item out
+                continue
             nxt.setdefault(s, set()).add(d)
         state: dict[str, int] = {}
 
@@ -885,6 +888,8 @@ class Model:
             raise ModelError(str(e)) from None
         unasked = dur is None and items is None and predicate is None
         to_the_end = unasked and self.is_finite()            # a limit on real time may still cut it short
+        if to_the_end and max_events is None and getattr(self, "_ruled_loop", False):
+            max_events = 50_000_000                          # a rule that never lets an item out would go on for good
         if unasked and wall_time is None and not to_the_end:
             endless = [n for n, c in self.components.items() if c.type_name == "Source"
                        and c.values.get("count") is None and (c.values.get("replay") is None or c.values.get("replay_blocks") is not None)]
@@ -1153,17 +1158,27 @@ class Model:
                 comp = self._find_component_dict(d["components"], parts[:-3], path)
                 self._override_step(comp, parts[-2], parts[-1], value, path)
                 continue
-            if len(parts) >= 3:                 # one key of a parameter that is a mapping: limit.amount.weights
-                try:
-                    holder = self._find_component_dict(d["components"], parts[:-2], path)
-                except ModelError:
+            if len(parts) >= 3:                 # a key inside a parameter that is a mapping: limit.amount.weights
+                holder, at = None, 0
+                for cut in range(len(parts) - 2, 0, -1):
+                    try:
+                        holder = self._find_component_dict(d["components"], parts[:cut], path)
+                    except ModelError:
+                        continue
+                    if parts[cut] in self._allowed_params(holder):
+                        at = cut
+                        break
                     holder = None
-                if holder is not None and parts[-2] in self._allowed_params(holder):
-                    whole = (holder.get("params") or {}).get(parts[-2])
-                    if not isinstance(whole, dict):
-                        raise ModelError(f"override {path!r}: {'.'.join(parts[:-1])} is {whole!r}, which has no "
-                                         f"{parts[-1]!r} to change; give the whole value, {'.'.join(parts[:-1])}=...")
-                    holder["params"][parts[-2]] = {**whole, parts[-1]: value}
+                if holder is not None:
+                    node, key = holder.setdefault("params", {}), parts[at]
+                    for i in range(at + 1, len(parts)):
+                        if not isinstance(node.get(key), dict):
+                            raise ModelError(f"override {path!r}: {'.'.join(parts[:i])} is {node.get(key)!r}, which "
+                                             f"has no {parts[i]!r} to change; give the whole value, "
+                                             f"{'.'.join(parts[:i])}=...")
+                        node[key] = dict(node[key])
+                        node, key = node[key], parts[i]
+                    node[key] = value
                     continue
             comp = self._find_component_dict(d["components"], parts[:-1], path)
             param = parts[-1]

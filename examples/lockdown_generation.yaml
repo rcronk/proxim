@@ -1,0 +1,98 @@
+# One generation of a chess engine's net: eight batches of self-play, the positions merged into the
+# corpus, a net trained on all of it, then a match of the new net against the old one that stops as
+# soon as a sequential test (SPRT, 0 to 5 Elo, bounds +-2.94) is decided or 3,000 game pairs are played.
+# Every time is measured, from the pipeline logs of generations 8 to 11 (17 to 22 December 2026):
+#   self-play   the 32 batch times as they were (1,920 to 3,223 s; five ran while the machine was shared)
+#   merge       2.5 s for each million positions in the corpus (940 s at 389M, 1,264 s at 502M)
+#   train       7 s for each million (2,696 s at 389M, 3,583 s at 502M; 4,588 and 4,711 s at 531M ran slower)
+#   match       1.13 s a game pair (0.566, 0.566 and 0.564 s a game over 4,298, 2,558 and 6,000 games)
+# The match is played pair by pair: each pair adds to `llr` what the test's formula gives its score,
+# and the weights are how often each score comes up at a true gain of 5 Elo. examples/lockdown_sprt.py
+# writes those weights for any gain and checks the formula against the six logged matches.
+#
+#   uv run proxim run examples/lockdown_generation.yaml
+#   uv run python examples/lockdown_sprt.py
+name: lockdown-generation
+resources:
+  machine: {kind: counted, capacity: 1}
+levels:
+  positions: 531      # millions of positions in the corpus when the next generation starts
+  llr: 0              # the test's log-likelihood ratio in the match being played
+  pairs: 0            # game pairs played in it
+  cap: 3000           # pairs after which the match is stopped undecided (a dial)
+components:
+  - name: generations
+    type: Source
+    params: {count: 6, interarrival: 0, kind: generation, attrs: {batches: 0}}
+  - {name: start, type: Seize, params: {resource: machine}}
+  - {name: to_selfplay, type: Merge, params: {inputs: [new, again]}}
+  - name: selfplay
+    type: Delay
+    params:
+      delay:
+        dist: empirical
+        samples: [1955, 1940, 1956, 1962, 1943, 1933, 1935, 1920, 3015, 2768, 2019, 2014, 2016, 2010, 2028, 2036,
+                  2991, 3223, 3076, 2243, 2052, 2096, 2075, 2075, 2150, 2192, 2328, 2136, 1977, 2134, 1992, 1944]
+      set: {batches: {expr: "item.attrs['batches'] + 1"}}
+      add: {positions: 7.1}                     # 80,000 games give 7.1 million positions
+  - name: more_batches
+    type: FanOut
+    params:
+      outputs: [again, enough]
+      policy: rules
+      rules:
+        - {when: "item.attrs['batches'] < 8", to: again}
+      default: enough
+  - {name: merge, type: Delay, params: {delay: {expr: "2.5 * levels.positions"}}}
+  - name: train
+    type: Delay
+    params:
+      delay: {expr: "7 * levels.positions"}
+      add: {llr: {expr: "-levels.llr"}, pairs: {expr: "-levels.pairs"}}      # the match starts from nothing
+  - {name: to_match, type: Merge, params: {inputs: [first, next]}}
+  - name: play_pair
+    type: Delay
+    params:
+      delay: 1.13 s
+      add:
+        pairs: 1
+        llr:                                    # what a pair scoring 0, 1/2, 1, 3/2 or 2 adds; weights at +5 Elo
+          dist: choice
+          values: [-0.104447, -0.052597, -0.000746, 0.051104, 0.102955]
+          weights: [0.015868, 0.194384, 0.55634, 0.211915, 0.021493]
+  - name: decided
+    type: FanOut
+    params:
+      outputs: [next, stop]
+      policy: rules
+      rules:
+        - {when: "levels.llr >= 2.94 or levels.llr <= -2.94 or levels.pairs >= levels.cap", to: stop}
+      default: next
+  - name: outcome
+    type: FanOut
+    params:
+      outputs: [ship, reject, undecided]
+      policy: rules
+      rules:
+        - {when: "levels.llr >= 2.94", to: ship}
+        - {when: "levels.llr <= -2.94", to: reject}
+      default: undecided
+  - {name: shipped, type: Sink}
+  - {name: rejected, type: Sink}
+  - {name: not_decided, type: Sink}
+connections:
+  - {from: generations, to: start}
+  - {from: start, to: to_selfplay.new}
+  - {from: to_selfplay, to: selfplay}
+  - {from: selfplay, to: more_batches}
+  - {from: more_batches.again, to: to_selfplay.again}
+  - {from: more_batches.enough, to: merge}
+  - {from: merge, to: train}
+  - {from: train, to: to_match.first}
+  - {from: to_match, to: play_pair}
+  - {from: play_pair, to: decided}
+  - {from: decided.next, to: to_match.next}
+  - {from: decided.stop, to: outcome}
+  - {from: outcome.ship, to: shipped}
+  - {from: outcome.reject, to: rejected}
+  - {from: outcome.undecided, to: not_decided}
