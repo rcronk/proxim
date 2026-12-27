@@ -104,6 +104,7 @@ class Graph:
     measured: bool = False
     groups: dict[str, list[str]] = field(default_factory=dict)
     resources: list[ResourceBox] = field(default_factory=list)
+    levels: list[str] = field(default_factory=list)
     width: float = 0.0
     body_h: float = 0.0
     row_bottom: dict[int, float] = field(default_factory=dict)
@@ -186,11 +187,53 @@ def build_graph(model: Model, results: Results | dict | None = None, title: str 
         if r is not None and name in r.resources:
             rb.util = r.resources[name].get("utilization")
         g.resources.append(rb)
+    _structure_callouts(g, model, r)
     if r is not None:
         _overlay_results(g, r)
     else:
         _static_callouts(g)
     return g
+
+
+def _rule_text(v: Any) -> str:
+    if isinstance(v, dict) and "expr" in v:
+        return str(v["expr"])
+    if isinstance(v, dict) and "dist" in v:
+        return f"{v['dist']} (drawn each time)"
+    return str(v)
+
+
+def _amount(v: Any) -> str:
+    x = _num(v)
+    if x is None:
+        return str(v)
+    return f"{x:,.0f}" if abs(x) >= 1000 else f"{x:.4g}"
+
+
+def _structure_callouts(g: Graph, model: Model, r: Results | None) -> None:
+    """What the boxes and arrows alone do not say: a resource held from one component to another,
+    attributes a component writes, and the levels that build up."""
+    measured = (r.levels if r is not None else None) or {}
+    for n in g.nodes.values():
+        c = n.comp
+        if c is None:
+            continue
+        if c.type_name == "Seize" and n.resource:
+            ends = [m.name for m in g.nodes.values() if m.type == "Release" and m.resource == n.resource]
+            until = f"until {' or '.join(ends)} gives it back" if ends else "until a Sink (nothing releases it)"
+            _callout(g, n, "held", f"an item waits here for a unit of {n.resource} and keeps it {until}")
+        rules = c.raw_values.get("set")
+        if isinstance(rules, dict) and rules:
+            _callout(g, n, "writes", "sets on each item: " + "; ".join(f"{k} = {_rule_text(v)}" for k, v in rules.items()))
+        adds = c.raw_values.get("add")
+        if isinstance(adds, dict) and adds:
+            _callout(g, n, "adds", "adds to level " + "; ".join(f"{k}: {_rule_text(v)}" for k, v in adds.items()))
+    for name, start in (model.levels or {}).items():
+        text = f"{name} starts at {_amount(start)}"
+        m = measured.get(name)
+        if m and (m.get("final") != start or m.get("max") != start):
+            text += f", ends at {_amount(m.get('final'))} (mean {_amount(m.get('mean'))}, max {_amount(m.get('max'))})"
+        g.levels.append(text)
 
 
 def _dist_name(v: Any) -> str | None:
@@ -813,7 +856,7 @@ def render_svg(model: Model, results: Results | dict | None = None, title: str |
     body_h = g.body_h
     has_back = any(e.back for e in g.edges)
     has_dist = any(d for n in g.nodes.values() for _, d in n.lines)
-    legend_lines = 2 + (1 if g.kinds else 0) + (len(g.callouts) if g.callouts else 0) + (1 if g.callouts else 0)
+    legend_lines = 2 + (1 if g.kinds else 0) + (len(g.callouts) if g.callouts else 0) + (1 if g.callouts else 0) + (len(g.levels) + 2) // 3
     height = body_h + 30 + legend_lines * 18 + 20
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0f}" height="{height:.0f}" viewBox="0 0 {width:.0f} {height:.0f}" '
              f'font-family="Inter, Helvetica, Arial, sans-serif" font-size="12">',
@@ -957,6 +1000,10 @@ def render_svg(model: Model, results: Results | dict | None = None, title: str |
             parts.append(_kind_icon(shape, color, x + 5, y - 4))
             parts.append(f'<text x="{x + 14}" y="{y}" fill="#2f3f4f" font-size="11">{_esc(k)}</text>')
             x += 24 + 6.2 * len(k)
+        y += 18
+    for k in range(0, len(g.levels), 3):
+        head = "levels (amounts that build up, read by expressions): " if k == 0 else ""
+        parts.append(f'<text x="{MARGIN}" y="{y}" fill="#2f3f4f" font-size="11" data-levels="1">{_esc(head + "; ".join(g.levels[k:k + 3]))}</text>')
         y += 18
     if g.callouts:
         parts.append(f'<text x="{MARGIN}" y="{y}" font-weight="600" fill="#1f2d3d">Notes</text>')

@@ -592,3 +592,29 @@ def test_vis1_ports_are_ordered_by_where_they_lead():
             for b in outs:
                 if a.sport != b.sport and g.nodes[a.dst].y + g.nodes[a.dst].h < g.nodes[b.dst].y:
                     assert _ports_y(a, g)[0] < _ports_y(b, g)[0], (src, a.sport, b.sport)
+
+
+def test_vis1_the_diagram_says_what_is_held_written_and_built_up():
+    """Friction from the NOMAD model: the picture showed a Seize and a Release as two boxes on one resource,
+    and said nothing of the attribute a job counts its rounds in, nor of the level a service time reads."""
+    from proxim.diagram import render_svg
+    from proxim.model import Model
+    m = Model.load("examples/nomad_embedding.yaml")
+    svg = render_svg(m)
+    assert "waits here for a unit of workers and keeps it until free gives it back" in svg
+    assert "sets on each item: done = item.attrs[&#x27;done&#x27;] + 50" in svg
+    assert "adds to level stored" in svg
+    assert "stored starts at 0;" in svg and "growth starts at 0.879" in svg
+    r = m.run(duration=6 * 3600, seed=0)
+    after = render_svg(m, r)
+    final = r.levels["stored"]["final"]
+    assert final > 0 and f"stored starts at 0, ends at {final:,.0f} (mean" in after
+    assert "keeps it until free gives it back" in after, "the notes stay when results are drawn"
+    # a Seize nothing releases says where the unit goes back
+    lone = Model.from_dict({"name": "lone", "resources": {"desk": {"kind": "exclusive"}},
+                            "components": [{"name": "in", "type": "Source", "params": {"interarrival": 5}},
+                                           {"name": "take", "type": "Seize", "params": {"resource": "desk"}},
+                                           {"name": "work", "type": "Delay", "params": {"delay": 2}},
+                                           {"name": "out", "type": "Sink"}],
+                            "connections": [{"from": "in", "to": "take"}, {"from": "take", "to": "work"}, {"from": "work", "to": "out"}]})
+    assert "keeps it until a Sink (nothing releases it)" in render_svg(lone)

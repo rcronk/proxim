@@ -1824,6 +1824,7 @@ What the tool lacked, added with tests (`tests/test_seize_set.py`):
 | A job could not go round a counted number of times (a batch job that queues its own continuation) | `set` on Server and Delay (CMP-14), with a FanOut on rules |
 | No amount that builds up, for a service time to depend on (the store slows as it grows) | `levels`, `add`, `levels.<name>` in expressions (CMP-15) |
 | A component could not carry named figures of the modeller's own for its expressions | A level nothing adds to is such a figure: readable everywhere, listed by `parameters()`, overridable as `levels.<name>` |
+| The diagram showed a Seize and a Release as two boxes on one resource, and nothing of `set`, `add` or the levels | Notes say from where to where a unit is held, what a component writes and adds; a line lists each level's start and, after a run, its end, mean and max (`test_vis1_the_diagram_says_what_is_held_written_and_built_up`) |
 
 The model (`examples/nomad_embedding.yaml`) against the log, sections stored: +6.8% at 24 h,
 +1.6% at 48 h, +3.8% at 72 h, +6.1% at 96 h, +4.2% at 120 h, +5.7% at the end. Fitted on the
