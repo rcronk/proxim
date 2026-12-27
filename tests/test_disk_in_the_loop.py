@@ -60,3 +60,31 @@ def test_sil8_the_real_disk_part_reads_and_writes(tmp_path):
         for f in where.iterdir():
             f.unlink()
         where.rmdir()
+
+
+def test_sil8_a_file_already_there_is_read_and_never_written(tmp_path):
+    disk_mod = load("real_disk")
+    f = tmp_path / "there.bin"
+    f.write_bytes(os.urandom(1024 * 1024))
+    before = f.stat().st_mtime_ns
+    try:
+        disk = disk_mod.RealDisk(None, file=str(f), seed=1)
+    except OSError:
+        pytest.skip("no direct I/O on this filesystem")
+    assert disk.io("read", 4096)["duration"] > 0
+    assert disk.io("write", 4096)["fail"] is True
+    assert f.stat().st_mtime_ns == before and list(tmp_path.iterdir()) == [f]
+
+
+def test_sil8_a_disk_on_another_machine_is_one_ssh_command_for_each_slot_and_the_study_is_recorded():
+    rm = load("remote_disk_in_the_loop")
+    cmd = rm.remote("somewhere", "/data/a file.bin")
+    assert cmd[0] == "ssh" and cmd[-2] == "somewhere"
+    assert "PROXIM_DISK_FILE='/data/a file.bin' python3 -c " in cmd[-1] and "class RealDisk" in cmd[-1]
+    rec = json.loads((EX / "data" / "remote_disk_in_the_loop.json").read_text())
+    by_rate = {}
+    for run in rec["runs"]:
+        by_rate.setdefault(run["rate"], []).append(run["mean_ms"])
+    # the busy disk served a read sooner the more of them were asked for: no single service time fits it
+    assert min(by_rate[2]) > 1.8 * max(by_rate[20]) and max(by_rate[40]) < min(by_rate[20])
+    assert all(1300 < run["p95_ms"] < 1600 for run in rec["runs"])

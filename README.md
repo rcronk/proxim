@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 718 tests).
+and each is traced to a test (`uv run pytest`, 720 tests).
 
 ## Install
 
@@ -1137,6 +1137,11 @@ PROXIM_DISK_DIR=/somewhere/with/room uv run proxim run model.yaml --duration "20
 file. `examples/disk_in_the_loop.py` is the whole method on one page: a first-guess simulated
 disk, the real disk in its place showing where the guess is wrong, and the simulated disk put
 right from what the real one did and checked at loads it was not fitted on.
+
+The disk can be on another machine. `examples/remote_disk_in_the_loop.py HOST FILE` keeps the model
+here and makes each slot one `ssh HOST python3 -c <real_disk.py>`, timed on that machine, so the
+network is not in the disk's figures. With `PROXIM_DISK_FILE` the part reads a file that is already
+there and makes and writes nothing, so nothing is left on the other machine.
 
 A device on a serial line (a microcontroller, an instrument) stands in for a part with
 `device: /dev/ttyUSB0`: one line is written per item and one line read back. `send: "R {size}"`

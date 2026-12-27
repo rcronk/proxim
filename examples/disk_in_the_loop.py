@@ -30,10 +30,10 @@ FIT_AT = (600, 1800)
 SLOTS = 16
 
 
-def store(rate: float, disk: dict) -> Model:
+def store(rate: float, disk: dict, size: int = MIB) -> Model:
     return Model.from_dict({"name": "file-store", "components": [
         {"name": "requests", "type": "Source",
-         "params": {"interarrival": {"dist": "exponential", "mean": 1.0 / rate}, "kind": "read", "size": MIB}},
+         "params": {"interarrival": {"dist": "exponential", "mean": 1.0 / rate}, "kind": "read", "size": size}},
         {"name": "disk", **disk},
         {"name": "served", "type": "Sink"}],
         "connections": [{"from": "requests", "to": "disk"}, {"from": "disk", "to": "served"}]})
@@ -49,13 +49,13 @@ def figures(r) -> dict:
             "through_ms": lat["mean"] * 1e3, "in_disk_mean": lat["count"] / r.end_time * own["mean"]}
 
 
-def first_guess(alone: list[float]) -> dict:
-    return {"type": "Server", "params": {"capacity": SLOTS, "service_time": {"dist": "empirical", "samples": alone}}}
+def first_guess(alone: list[float], slots: int = SLOTS) -> dict:
+    return {"type": "Server", "params": {"capacity": slots, "service_time": {"dist": "empirical", "samples": alone}}}
 
 
-def put_right(alone: list[float], base: float, per_read: float) -> dict:
+def put_right(alone: list[float], base: float, per_read: float, slots: int = SLOTS) -> dict:
     """The same 16 slots, but a read takes `base + per_read * (reads in the disk)` times what it takes alone."""
-    return {"type": "Server", "params": {"capacity": SLOTS, "service_time": {"dist": "empirical", "samples": alone},
+    return {"type": "Server", "params": {"capacity": slots, "service_time": {"dist": "empirical", "samples": alone},
                                          "load_factor": {"expr": f"{base} + {per_read} * state.busy"}}}
 
 

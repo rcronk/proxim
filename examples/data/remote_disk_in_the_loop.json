@@ -1,0 +1,113 @@
+{
+ "what": "4 KiB direct reads at random places in a file on a 4 TB spinning disk that another workload kept about 93% busy; the model on one machine, the disk on another over ssh, 8 slots, 40 s a spell, in this order",
+ "one_read_after_another": {
+  "reads": 300,
+  "mean_ms": [
+   163,
+   480
+  ],
+  "median_ms": [
+   88,
+   19
+  ],
+  "note": "two goes, minutes apart"
+ },
+ "runs": [
+  {
+   "rate": 20,
+   "reads": 792,
+   "mean_ms": 325,
+   "median_ms": 34,
+   "p95_ms": 1439,
+   "max_ms": 1529,
+   "arrival_to_answer_ms": 785,
+   "disk_all_reads_per_s": 293,
+   "disk_ms_per_read_all": 49,
+   "disk_busy_pct": 90
+  },
+  {
+   "rate": 2,
+   "reads": 77,
+   "mean_ms": 741,
+   "median_ms": 691,
+   "p95_ms": 1506,
+   "max_ms": 1512,
+   "arrival_to_answer_ms": 782,
+   "disk_all_reads_per_s": 295,
+   "disk_ms_per_read_all": 33,
+   "disk_busy_pct": 93
+  },
+  {
+   "rate": 20,
+   "reads": 813,
+   "mean_ms": 331,
+   "median_ms": 35,
+   "p95_ms": 1459,
+   "max_ms": 1596,
+   "arrival_to_answer_ms": 703,
+   "disk_all_reads_per_s": 287,
+   "disk_ms_per_read_all": 51,
+   "disk_busy_pct": 90
+  },
+  {
+   "rate": 2,
+   "reads": 56,
+   "mean_ms": 652,
+   "median_ms": 654,
+   "p95_ms": 1511,
+   "max_ms": 1521,
+   "arrival_to_answer_ms": 732,
+   "disk_all_reads_per_s": 300,
+   "disk_ms_per_read_all": 30,
+   "disk_busy_pct": 94
+  },
+  {
+   "rate": 10,
+   "reads": 378,
+   "mean_ms": 571,
+   "median_ms": 439,
+   "p95_ms": 1489,
+   "max_ms": 1527,
+   "arrival_to_answer_ms": 767,
+   "disk_all_reads_per_s": 290,
+   "disk_ms_per_read_all": 45,
+   "disk_busy_pct": 89
+  },
+  {
+   "rate": 5,
+   "reads": 194,
+   "mean_ms": 687,
+   "median_ms": 597,
+   "p95_ms": 1505,
+   "max_ms": 1544,
+   "arrival_to_answer_ms": 743,
+   "disk_all_reads_per_s": 296,
+   "disk_ms_per_read_all": 38,
+   "disk_busy_pct": 93
+  },
+  {
+   "rate": 20,
+   "reads": 754,
+   "mean_ms": 338,
+   "median_ms": 34,
+   "p95_ms": 1462,
+   "max_ms": 1520,
+   "arrival_to_answer_ms": 737,
+   "disk_all_reads_per_s": 291,
+   "disk_ms_per_read_all": 49,
+   "disk_busy_pct": 91
+  },
+  {
+   "rate": 40,
+   "reads": 1444,
+   "mean_ms": 197,
+   "median_ms": 26,
+   "p95_ms": 1397,
+   "max_ms": 1521,
+   "arrival_to_answer_ms": 990,
+   "disk_all_reads_per_s": 283,
+   "disk_ms_per_read_all": 53,
+   "disk_busy_pct": 88
+  }
+ ]
+}

@@ -2289,3 +2289,43 @@ them. Without retries it comes back, slowly. A queue of 16 in front, refusing wh
 ends it either way, and with it retries help (32 give up, against 3,189). The figures are the
 model's own (all numbers chosen, none measured); the test is
 `test_ex_retries_turn_a_slow_spell_into_a_storm_and_a_short_queue_ends_it`.
+
+### A real disk on another machine, busy with someone else's work (SIL-8, 2026-12-27)
+
+The home server's 4 TB spinning data disk in the loop, asked for by the user. The model ran on the
+development machine; each of 8 slots was one ssh session running `examples/real_disk.py` there, timed
+there. No directory on that disk can be written without privileges, so the part gained
+`PROXIM_DISK_FILE`: it reads a file that is already there (4 KiB direct reads at random places) and
+makes and writes nothing. Nothing was written on the server and nothing left running.
+
+The disk was not idle: another workload kept it about 93% busy the whole time, some 300 reads a
+second at 26 ms each. What a second user of that disk got, 40 s at each rate, in the order run
+(`examples/data/remote_disk_in_the_loop.json`):
+
+| reads a second asked for | mean (ms) | median | 95th percentile | the other workload's reads meanwhile (ms each) |
+|---|---|---|---|---|
+| 20 | 325 | 34 | 1,439 | 49 |
+| 2 | 741 | 691 | 1,506 | 33 |
+| 20 | 331 | 35 | 1,459 | 51 |
+| 2 | 652 | 654 | 1,511 | 30 |
+| 10 | 571 | 439 | 1,489 | 45 |
+| 5 | 687 | 597 | 1,505 | 38 |
+| 20 | 338 | 34 | 1,462 | 49 |
+| 40 | 197 | 26 | 1,397 | 53 |
+
+- A read waits up to a second and a half whatever the rate, and never much longer: the longest of
+  2,900 reads was 1.6 s. At 2 a second the wait is spread evenly up to that limit.
+- The more reads asked for, the sooner each is served: half of them in about 34 ms at 20 a second.
+  The three spells at 20 agree within 4% and the order was mixed, so it is the rate and not the hour.
+- The other workload pays for it: its reads went from 30 ms to 50 ms.
+- A reading of this, not shown by the figures alone: the disk stays with the work near where its
+  head is, a read elsewhere waits until it has aged a second and a half, and once the head has moved
+  it stays while there is more to do there.
+
+What it says about the method: the first guess and its correction (`load_factor` rising with the
+reads in the disk) cannot be fitted here, because a read gets faster with load, not slower. The fit
+came out as a constant. The real part showed that the model was missing a part, not a number: a
+server shared between two places that stays with one until it is empty or the other has waited too
+long. Left open: that part (serving in turns with a waiting limit), then the same check as for the
+development machine's disk. At 40 a second the 8 slots were full (990 ms from arrival to answer), so
+8 ssh sessions bound the method to about 40 requests a second on a disk this slow.
