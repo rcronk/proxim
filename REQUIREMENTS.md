@@ -1944,3 +1944,26 @@ times, so sharing alone does not explain the worst nights; cold caches under the
 (every read of the backup's own files going to the disk at 29 ms each) is the likely rest, and
 that is not measured. What would settle it: the page-cache state and the store's activity at
 03:00 on a slow night and on a fast one.
+
+### Cold-drive round 15: a plan with an allowance (2026-12-26)
+
+A fresh agent with the README and the command line only built a support desk that pays for an AI
+drafting service by a weekly plan of credits, and answered four questions with it (what a week
+costs, whether a third agent pays, a policy of skipping the draft when the week's credits are
+used, which of two plans is cheaper). Its hand check agreed with the run: 500 tickets a week at 3
+credits is the allowance exactly, a weekly spread of 74 gives 29.6 credits over a week, 385 a
+quarter; the run gave 409 (330 to 489). Levels that reset, the allowance, a rule on a level and a
+level as a dial all worked first time from the README.
+
+| Friction | Fix (tests in `tests/test_allowances.py`) |
+|---|---|
+| A plan's flat fee could not be written; it was put on a Delay as a price by the hour | `per_period` on an allowance, paid whatever the use, a part period its share (`test_ana8_a_flat_fee_for_each_period_whatever_the_use`) |
+| `reset_every: 7` was taken as seven seconds without a word | A period without a unit is refused, with `7 d` as the example (`test_ana8_mistakes_are_named`) |
+| What each period had was in the JSON only; a level that ended on a reset showed `final 0` as if unused | The Levels table gives the period, how many, and the mean, least and most added; a line says what `final` is; `levels.<name>.period_mean`, `.period_max`, `.period_count` are metrics (`test_cmp16_the_report_and_the_metrics_give_what_each_period_had`) |
+| `included` under `costs.components` said only "unknown amount"; a component or resource named as an allowance was not called one; a dangling "by the minute: )" | The message points to `costs.allowances.<level>`; "(it is a component)"; no empty list (`test_ana8_an_allowance_written_in_the_wrong_place_is_sent_to_the_right_one`) |
+| `advise` led with the trade to judge and gave the priced answer, which disagreed with it, at the bottom | When the model prices the benefit, the best net is said first, with a pointer to the full section |
+
+Left open: `experiment` rejects an unknown metric only after every run; `advise` prints one value
+as `1e+09` and `1000000000`, and bundles a dial's small change into a step with a large one;
+"periods over" has no threshold (a week over by one credit counts); `experiment` has no compact
+output.

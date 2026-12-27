@@ -31,7 +31,7 @@ PER_MINUTE = {"per_minute": "per_hour", "per_busy_minute": "per_busy_hour", "hol
               "waiting_per_minute": "waiting_per_hour"}        # a price by the minute, kept by the hour
 NO_SERVERS = ("Source", "Sink")
 COMPONENT_KEYS = PLACE_KEYS + ("per_left", "per_tick", "per_billed_unit")
-ALLOWANCE_KEYS = ("included", "over_per_unit")
+ALLOWANCE_KEYS = ("included", "over_per_unit", "per_period")
 SECTIONS = {"components": COMPONENT_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS, "allowances": ALLOWANCE_KEYS}
 SOURCES = ("measured", "list", "assumed")          # where an amount comes from: records, a price list, a guess
 LEDGER_KEYS = ("source", "low", "high", "note")
@@ -174,7 +174,11 @@ def read(costs: Any) -> dict | None:
                 if k not in SECTIONS[key]:
                     by_minute = [m for m, h in PER_MINUTE.items() if h in SECTIONS[key]]
                     raise ModelError(f"costs.{key}.{name}: unknown amount {k!r}{_hint(k, SECTIONS[key])} "
-                                     f"(known: {', '.join(SECTIONS[key])}; by the minute: {', '.join(by_minute)})")
+                                     f"(known: {', '.join(SECTIONS[key])}"
+                                     + (f"; by the minute: {', '.join(by_minute)})" if by_minute else ")")
+                                     + (" An amount included in each period, with a price for going over, is an "
+                                        "allowance on a level: costs.allowances.<level>: {included, over_per_unit, "
+                                        "per_period}" if k in ALLOWANCE_KEYS and key != "allowances" else ""))
                 if v is None:
                     continue
                 if isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -249,12 +253,13 @@ def check_names(costs: dict | None, components: dict, resources: dict, shared: d
         if name not in (levels or {}):
             near = difflib.get_close_matches(name, list(levels or {}), n=1)
             problems.append(f"costs.allowances names {name!r}, which is not one of the model's levels"
-                            + (f"; did you mean {near[0]!r}?" if near else "")
+                            + (" (it is a resource)" if name in resources else " (it is a component)" if name in components
+                               else f"; did you mean {near[0]!r}?" if near else "")
                             + " (an allowance prices what is added to a level: declare it under `levels:` and have "
                               "a Server or Delay `add` to it)")
-        elif "over_per_unit" not in amounts:
+        elif "over_per_unit" not in amounts and "per_period" not in amounts:
             problems.append(f"costs.allowances.{name}: give over_per_unit, the price of each unit used beyond "
-                            f"`included` (0 when going over costs nothing)")
+                            f"`included` (0 when going over costs nothing), or per_period, a flat fee for each period")
     for name in costs.get("resources") or {}:
         if name not in resources:
             near = difflib.get_close_matches(name, list(resources), n=1)
@@ -379,7 +384,11 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
             row["over"] += over
             row["periods"] += 1                       # whole or in part
             row["periods_over"] += 1 if over > 0 else 0
-        row["total"] = row["over"] * price
+        row["excess"] = row["over"] * price
+        row["total"] = row["excess"]
+        if "per_period" in amounts:              # a flat fee, paid whatever the use; a part period pays its share
+            row["flat"] = amounts["per_period"] * sum(((p["end"] - p["start"]) / every if every else 1.0) for p in periods or [])
+            row["total"] += row["flat"]
         spend += row["total"]
         out.setdefault("allowances", {})[name] = row
     revenue = holding = 0.0

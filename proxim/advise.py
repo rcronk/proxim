@@ -445,6 +445,11 @@ def report(r: dict) -> str:
              f"Now: {r['cost']} {m(r['now']['cost'])} per {per}, {r['benefit']} {b(r['now']['benefit'])}{seen(r['now'])}. "
              + (f"{r['tried']} settings tried" + (f", drawn at random from a space of {r['of']} grid points: a setting "
                                                    "not drawn is not in what follows" if r.get("of") else "") + "."), ""]
+    if r.get("priced") and not r["priced"]["best"].get("now"):
+        pb = r["priced"]["best"]
+        lines += [f"The model prices the benefit, so there is an answer in money: the best net is {what(pb['changes'])} "
+                  f"({m(pb['net'])} net per {per}; now {m(r['now']['net'])}). The steps below it are for judging the "
+                  f"benefit by itself; the priced answer is set out in full at the end.", ""]
     un = r.get("unsteady")
     if un:
         which = "every setting tried" if un["settings"] >= un["of"] else f"{un['settings']} of the {un['of']} settings tried"

@@ -267,7 +267,7 @@ def metric_dimension(path: str) -> str | None:
     if parts[0] == "cost":
         if last in ("server_hours", "busy_hours", "item_hours", "waiting_hours"):
             return "hours"
-        if len(parts) == 4 and parts[1] == "allowances" and last != "total":
+        if len(parts) == 4 and parts[1] == "allowances" and last not in ("total", "excess", "flat"):
             return None                                   # units of the level, and counts of periods
         return None if last in ("completed", "in_time", "billed_units") else "money"
     if last in _STAT_KEYS and len(parts) >= 2 and parts[-2] in _TIME_BLOCKS:
@@ -538,9 +538,12 @@ def cost_lines(cost: dict | None) -> list[str]:
                          + ["total"] + (["share of spend", "the price is"] if ledger else []), rows), ""]
     if cost.get("allowances"):
         lines += [_table(["allowance (level)", "used", "included", "over", "periods (whole or part)", "of which over", "paid for the excess"]
+                         + (["flat fee"] if any("flat" in c for c in cost["allowances"].values()) else [])
                          + (["the price is"] if ledger else []),
                          [[name, _count(c.get("used")), _count(c.get("included")), _count(c.get("over")),
-                           str(c.get("periods", 0)), str(c.get("periods_over", 0)), money(c.get("total"))]
+                           str(c.get("periods", 0)), str(c.get("periods_over", 0)), money(c.get("excess", c.get("total")))]
+                          + ([money(c.get("flat")) if "flat" in c else "-"]
+                             if any("flat" in x for x in cost["allowances"].values()) else [])
                           + ([source(f"allowances.{name}")] if ledger else [])
                           for name, c in cost["allowances"].items()]), ""]
     timed = any("in_time" in c for c in (cost.get("items") or {}).values())
@@ -686,8 +689,18 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
         lines += [_table(["resource", "kind", "capacity/rate", "utilization", "waiting mean", "wait mean"], rows), ""]
     if getattr(r, "levels", None):
         lines += ["## Levels", ""]
-        lines += [_table(["level", "final", "mean", "max"],
-                         [[name, _f(v.get("final")), _f(v.get("mean")), _f(v.get("max"))] for name, v in r.levels.items()]), ""]
+        per = {name: [p["added"] for p in v.get("periods") or []] for name, v in r.levels.items() if v.get("reset_every")}
+        rows = [[name, _f(v.get("final")), _f(v.get("mean")), _f(v.get("max"))]
+                + ([f"every {format_quantity(v['reset_every'], 'time')}", str(len(per[name])),
+                    _f(sum(per[name]) / len(per[name])) if per[name] else "-",
+                    _f(min(per[name])) if per[name] else "-", _f(max(per[name])) if per[name] else "-"]
+                   if name in per else ["-"] * 5 if per else [])
+                for name, v in r.levels.items()]
+        lines += [_table(["level", "final", "mean", "max"] + (["goes back to its start", "periods (whole or part)",
+                                                               "added a period, mean", "least", "most"] if per else []), rows), ""]
+        if per:
+            lines += ["A level that goes back to its start reads as this period's amount, so `final` is what the last "
+                      "period had reached when the run ended (0 when it ended on a reset).", ""]
     lines += ["## Bottlenecks", ""]
     if bn:
         lines += [_table(["rank", "component", "utilization", "queue mean", "wait p95", "saturated"],

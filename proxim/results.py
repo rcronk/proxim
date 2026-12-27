@@ -108,6 +108,9 @@ class Results:
         for name, lv in self.levels.items():
             for k in ("final", "mean", "max"):
                 out[f"levels.{name}.{k}"] = float(lv[k])
+            for k in ("period_count", "period_mean", "period_max"):       # a level that resets: what each period had
+                if lv.get(k) is not None:
+                    out[f"levels.{name}.{k}"] = float(lv[k])
         if self.cost is not None:
             walk(self.cost, "cost", 0, ())
         out["end_time"] = float(self.end_time)

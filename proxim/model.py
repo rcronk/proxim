@@ -144,6 +144,9 @@ def _read_levels(raw: Any) -> tuple[dict[str, float], dict[str, float]]:
                                  f"{{start: 0, reset_every: 30 d}})")
             every = v.get("reset_every")
             if every is not None:
+                if isinstance(every, (int, float)) and not isinstance(every, bool):
+                    raise ModelError(f"levels.{name}.reset_every: {every!r} has no unit, and a bare number would be "
+                                     f"seconds; write the period with its unit, like 7 d or 30 d")
                 try:
                     resets[str(name)] = float(to_base(every, "time"))
                 except (TypeError, ValueError, UnitError):
@@ -234,6 +237,9 @@ class Levels:
                                  "added": added.get(k, 0.0)}
                                 for k in range(int(self._since // every), int(now // every) + 1)
                                 if min((k + 1) * every, now) > max(k * every, self._since)]
+                per = [p["added"] for p in d["periods"]]
+                if per:
+                    d.update({"period_count": len(per), "period_mean": sum(per) / len(per), "period_max": max(per)})
             out[name] = d
         return out
 
@@ -784,7 +790,7 @@ class Model:
         if self.resources:
             d["resources"] = copy.deepcopy(self.resources)
         if self.levels:
-            d["levels"] = {name: ({"start": v, "reset_every": self.level_resets[name]} if name in self.level_resets else v)
+            d["levels"] = {name: ({"start": v, "reset_every": f"{self.level_resets[name]:g} s"} if name in self.level_resets else v)
                            for name, v in self.levels.items()}
         d["components"] = [c.to_dict() for c in self.components.values()]
         d["connections"] = [c.to_dict() for c in self.connections]

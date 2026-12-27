@@ -31,7 +31,7 @@ def test_ana8_an_allowance_prices_only_what_goes_over_in_each_period():
     r = Model.from_dict(ci()).run(duration="3 d")
     a = r.cost["allowances"]["minutes"]
     # over by 30, 40 and 40 at 0.5 each
-    assert a == {"used": 710, "included": 600, "over": 110, "periods": 3, "periods_over": 3, "total": 55}
+    assert a == {"used": 710, "included": 600, "over": 110, "periods": 3, "periods_over": 3, "excess": 55, "total": 55}
     assert r.cost["spend"] == 55 and r.metric("cost.allowances.minutes.over") == 110
     text = analysis.report(r)
     assert "| minutes | 710 | 600 | 110 | 3 | 3 | 55.00 |" in text
@@ -97,7 +97,8 @@ def test_ana8_mistakes_are_named():
     with pytest.raises(ProximError, match="unknown amount 'per_month'.*included, over_per_unit"):
         Model.from_dict(d)
     for bad, said in (({"start": 0, "reset_every": "soon"}, "not a length of time"),
-                      ({"start": 0, "reset_every": 0}, "a period of 0 is none"),
+                      ({"start": 0, "reset_every": "0 d"}, "is none"),
+                      ({"start": 0, "reset_every": 7}, "7 has no unit, and a bare number would be seconds; write the period with its unit, like 7 d"),
                       ({"start": 0, "every": "1 d"}, "unknown key 'every'")):
         d = ci()
         d["levels"]["minutes"] = bad
@@ -124,7 +125,7 @@ def test_ana8_a_pipelines_billed_units_go_to_a_level_and_an_allowance_prices_the
     # day 1: jobs at 2 h ... 22 h, 11 of them, 33 minutes; day 2: 0 h ... 22 h, 12 of them, 36 minutes
     assert [p["added"] for p in r.levels["minutes"]["periods"]] == [33, 36]
     assert r.components["ci"]["billed_units"] == 69
-    assert r.cost["allowances"]["minutes"] == {"used": 69, "included": 60, "over": 9, "periods": 2, "periods_over": 2, "total": 18}
+    assert r.cost["allowances"]["minutes"] == {"used": 69, "included": 60, "over": 9, "periods": 2, "periods_over": 2, "excess": 18, "total": 18}
     with pytest.raises(ProximError, match="bill_to names 'minuts', which is not one of the model's levels; did you mean 'minutes'"):
         Model.from_dict(billed(bill_to="minuts")).run(duration="1 d")
     with pytest.raises(ProximError, match="bill_to adds a job's billed units to a level, and nothing is billed"):
@@ -141,3 +142,45 @@ def test_ana8_the_ci_minutes_of_home_projects_as_an_allowance():
     assert 2300 < before["mean"] < 2900 and before["over"] > 0.8, "as the months script found: nearly every month over"
     assert 1600 < now["mean"] < 2050 and now["usd_a_year"] < before["usd_a_year"]
     assert rows["now, and tests on the pull request only"]["over"] == 0
+
+
+# --- cold-drive round 15: a support desk with a weekly plan of AI credits ---
+
+def test_ana8_a_flat_fee_for_each_period_whatever_the_use():
+    d = ci()
+    d["costs"]["allowances"]["minutes"]["per_period"] = 60
+    a = Model.from_dict(d).run(duration="3 d").cost["allowances"]["minutes"]
+    assert (a["flat"], a["excess"], a["total"]) == (180, 55, 235)
+    half = Model.from_dict(d).run(duration="60 h", warmup="12 h")           # two days in three parts
+    assert half.cost["allowances"]["minutes"]["flat"] == 120
+    assert "| minutes | 480 | 400 | 80 | 3 | 3 | 40.00 | 120.00 |" in analysis.report(half)
+    assert analysis.metric_dimension("cost.allowances.minutes.flat") == "money"
+    only = ci()
+    only["costs"]["allowances"]["minutes"] = {"included": 200, "per_period": 60}     # a flat plan, no price for going over
+    assert Model.from_dict(only).run(duration="3 d").cost["spend"] == 180
+
+
+def test_cmp16_the_report_and_the_metrics_give_what_each_period_had():
+    r = Model.from_dict(ci()).run(duration="3 d")
+    text = analysis.report(r)
+    assert "| minutes | 0 | 120 | 240 | every 1 d | 3 | 236.7 | 230 | 240 |" in text
+    assert "0 when it ended on a reset" in text
+    assert (r.metric("levels.minutes.period_count"), r.metric("levels.minutes.period_max")) == (3, 240)
+    assert r.metrics_flat()["levels.minutes.period_max"] == 240
+    assert r.metric("levels.minutes.period_mean") == pytest.approx(710 / 3)
+
+
+def test_ana8_an_allowance_written_in_the_wrong_place_is_sent_to_the_right_one():
+    d = ci()
+    d["costs"] = {"components": {"run": {"included": 200, "over_per_unit": 0.5}}}
+    with pytest.raises(ProximError, match=r"unknown amount 'included'.*is an allowance on a level: costs\.allowances\.<level>"):
+        Model.from_dict(d)
+    d = ci()
+    d["costs"]["allowances"] = {"run": {"included": 200, "over_per_unit": 0.5}}
+    with pytest.raises(ProximError, match=r"costs.allowances names 'run', which is not one of the model's levels \(it is a component\)"):
+        Model.from_dict(d).run(duration="1 d")
+    d = ci()
+    d["costs"]["allowances"]["minutes"]["per_month"] = 5
+    with pytest.raises(ProximError) as e:
+        Model.from_dict(d)
+    assert "by the minute" not in str(e.value)
