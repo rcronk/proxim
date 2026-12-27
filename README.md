@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 641 tests).
+and each is traced to a test (`uv run pytest`, 662 tests).
 
 ## Install
 
@@ -630,6 +630,31 @@ and a `Take` on `calls` is a client held to 5,000 requests an hour; those waitin
 turns. Keeping an amount is priced under `costs.levels`: `stock: {per_unit_hour: 1}` charges each unit
 for each hour it is there (reported as unit-hours, part of `cost.spend`). `examples/stockroom.yaml`
 is a reorder-point stockroom whose cheapest order size comes out at the textbook square-root figure.
+
+A level can keep itself stocked. With `reorder`, more is ordered when the level and what is already
+on its way are at or below `at`, and arrives `lead` later:
+
+```yaml
+levels:
+  milk: {start: 40, max: 40, reorder: {at: 12, amount: 36, lead: 90 min}}
+costs:
+  levels:
+    milk: {per_unit_hour: 0.05, per_order: 15, per_unit_ordered: 1.0}
+```
+
+`amount` is a fixed order; `up_to: 40` orders what brings the level and what is on its way to 40.
+`lead` may be a distribution. Orders are reported (`levels.milk.orders`, `.ordered`) and priced by
+the order, the unit ordered and the unit lost for want of room (`per_unit_lost`). The rule's figures
+are dials: `--sweep levels.milk.reorder.at=8,12,16`. `examples/cafe_milk.yaml` is the whole of it.
+
+An item whose amount the level can never hold would wait for good, with every item behind it.
+`validate` says so when the model's text shows it; otherwise the report's Stability section names
+the item stuck at the head of the line. Such items are in no latency figure and no waiting cost.
+
+Several `--sweep` flags on `experiment` are each run on their own, the other settings as the model
+has them; add `--grid` for every combination. One key of a distribution can be overridden by its
+path (`--override 'limit.amount.weights=[0.95, 0.05]'`), and so can a level's figures
+(`levels.milk.max=60`). In an `optimize` space, `step: 2` sets the distance between grid points.
 
 ### Allowances: an amount included in each period
 

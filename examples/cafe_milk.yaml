@@ -1,0 +1,36 @@
+# A café's milk: a fridge that holds 40 litres, an order placed when it runs low, a delivery 90 minutes
+# later. Each customer's drink takes 0.2 or 0.3 litres; a customer waits when the fridge is empty.
+# The amounts priced are assumptions: an order costs 15, a litre 1, a litre kept an hour 0.05, a
+# customer kept waiting 30 an hour.
+#
+#   uv run proxim run examples/cafe_milk.yaml --duration '16 weeks'
+#   uv run proxim experiment examples/cafe_milk.yaml --duration '8 weeks' --metric cost.per_hour \
+#       --sweep levels.milk.reorder.at=8,12,16 --sweep levels.milk.reorder.amount=24,36 --grid --compact
+name: cafe-milk
+levels:
+  milk: {start: 40, max: 40, reorder: {at: 12, amount: 36, lead: 90 min}}
+components:
+  - name: customers
+    type: Source
+    params:
+      interarrival: {dist: exponential, mean: 2 min}
+      kind: customer
+      hours: [{from: "07:00", to: "19:00"}]
+  - name: pour
+    type: Take
+    params:
+      level: milk
+      amount: {dist: choice, values: [0.2, 0.3], weights: [0.8, 0.2]}
+  - {name: served, type: Sink}
+connections:
+  - {from: customers, to: pour}
+  - {from: pour, to: served}
+costs:
+  levels:
+    milk:
+      per_unit_hour: {amount: 0.05, source: assumed}
+      per_order: {amount: 15, source: assumed}
+      per_unit_ordered: {amount: 1.0, source: assumed}
+      per_unit_lost: {amount: 0, source: assumed}      # a litre there was no room for is already paid for
+  items:
+    customer: {waiting_per_hour: {amount: 30, source: assumed}}

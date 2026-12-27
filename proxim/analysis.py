@@ -174,6 +174,17 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
             issues.append({"component": name, "kind": "growing_queue", "severity": sev,
                            "message": f"queue ended at {q['current']} vs mean {q['mean']:.1f}: "
                                       + ("likely unbounded growth" if sev == "error" else "a burst, or growth; check with a longer run")})
+        stuck = c.get("stuck")
+        if stuck and stuck["waited"] > 0 and stuck["waited"] >= ((c.get("wait") or {}).get("max") or 0.0):
+            # the first in line has waited longer than any item that got its amount: nothing may ever fill it
+            behind = int(q.get("current", 1)) - 1
+            issues.append({"component": name, "kind": "stuck", "severity": "error",
+                           "message": f"the first item in line has waited {_f(stuck['waited'], 'time')} for "
+                                      f"{stuck['amount']:g} of {c.get('level')!r} (which held {stuck['level_holds']:g} "
+                                      f"at the end), longer than any item that got its amount"
+                                      + (f"; {behind} more wait behind it" if behind > 0 else "")
+                                      + ". Items that never finish are in no latency figure, and their waiting is "
+                                        "in no waiting cost"})
         if c.get("dropped", 0) > 0:
             issues.append({"component": name, "kind": "drops", "severity": "warning",
                            "message": f"{c['dropped']} items dropped at a full queue"})
@@ -539,8 +550,14 @@ def cost_lines(cost: dict | None) -> list[str]:
                           "for items"] + (["for items that left"] if lost else []) + (["for polling"] if polled else []) + (["for billed units"] if billed else [])
                          + ["total"] + (["share of spend", "the price is"] if ledger else []), rows), ""]
     if cost.get("levels"):
-        lines += [_table(["level kept", "unit-hours", "for keeping it"] + (["the price is"] if ledger else []),
-                         [[name, _count(c.get("unit_hours")), money(c.get("total"))]
+        more = [(k, n, h) for k, n, h in (("ordering", "orders", "orders"), ("bought", "ordered", "units ordered"),
+                                          ("lost", "lost", "units lost")) if any(k in c for c in cost["levels"].values())]
+        lines += [_table(["level kept", "unit-hours", "for keeping it"]
+                         + [x for _k, _n, h in more for x in (h, f"for {h}")] + (["total"] if more else [])
+                         + (["the price is"] if ledger else []),
+                         [[name, _count(c.get("unit_hours")), money(c.get("keeping", c.get("total")))]
+                          + [x for k, n, _h in more for x in ((_count(c.get(n)), money(c.get(k))) if k in c else ("-", "-"))]
+                          + ([money(c.get("total"))] if more else [])
                           + ([source(f"levels.{name}")] if ledger else []) for name, c in cost["levels"].items()]), ""]
     if cost.get("allowances"):
         lines += [_table(["allowance (level)", "used", "included", "over", "periods (whole or part)", "of which over", "paid for the excess"]
@@ -704,6 +721,25 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                 for name, v in r.levels.items()]
         lines += [_table(["level", "final", "mean", "max"] + (["goes back to its start", "periods (whole or part)",
                                                                "added a period, mean", "least", "most"] if per else []), rows), ""]
+        used = {name: v for name, v in r.levels.items() if v.get("taken") or v.get("orders") is not None}
+        if used:
+            any_per = any(v.get("period_taken_mean") is not None for v in used.values())
+            any_ord = any(v.get("orders") is not None for v in used.values())
+            lines += [_table(["level", "taken"] + (["taken a period, mean", "most"] if any_per else [])
+                             + (["orders", "ordered", "on its way at the end"] if any_ord else []),
+                             [[name, _f(v.get("taken") or 0.0)]
+                              + ([_f(v.get("period_taken_mean")), _f(v.get("period_taken_max"))] if any_per else [])
+                              + ([_f(v.get("orders")), _f(v.get("ordered")), _f(v.get("on_order"))] if any_ord else [])
+                              for name, v in used.items()]), ""]
+        takes = {name: c for name, c in r.components.items() if c.get("type") == "Take"}
+        if takes:
+            lines += [_table(["Take", "level", "items through", "taken", "had to wait", "wait mean", "wait max",
+                              "waiting at the end"],
+                             [[name, str(c.get("level")), str(c.get("out_count", 0)),
+                               _f(c.get("taken")), str(c.get("short", 0)), _f((c.get("wait") or {}).get("mean"), "time"),
+                               _f((c.get("wait") or {}).get("max"), "time"),
+                               str(int((c.get("queue_length") or {}).get("current", 0)))]
+                              for name, c in takes.items()]), ""]
         lost = {name: v for name, v in r.levels.items() if v.get("holds") is not None}
         if lost:
             lines += ["Levels that hold only so much: " + "; ".join(
@@ -863,8 +899,12 @@ def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str
         if comps:
             rows = [[name, _f(c["mean_diff"], dim), _f(c["ci_low"], dim), _f(c["ci_high"], dim),
                      f"{c['relative_change']:+.1%}" if c.get("relative_change") is not None else "-",
-                     "-" if c.get("exact") else f"{c['p_value']:.3g}",
-                     "exact" if c.get("exact") else "yes" if c["significant"] else "no"] for name, c in comps.items()]
+                     "-" if c.get("exact") or c["n"] < 2 else f"{c['p_value']:.3g}",
+                     "exact" if c.get("exact") else "one run: not tested" if c["n"] < 2
+                     else "yes" if c["significant"] else "no"] for name, c in comps.items()]
+            if any(c["n"] < 2 and not c.get("exact") for c in comps.values()):
+                lines += ["One replication a scenario: the difference is one run against one run, and whether chance "
+                          "alone could give it is not known. Ask for more (--replications 5).", ""]
             if any(c.get("exact") for c in comps.values()):
                 lines += ["Exact: every replication gave the same number on both sides, so the difference is not a "
                           "matter of chance and one replication says it all.", ""]

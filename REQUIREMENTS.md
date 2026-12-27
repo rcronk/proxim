@@ -143,6 +143,8 @@ else v2; "May" is later.
   period.
 - CMP-17 Should (added 2026-12-26): an item waits until a level holds the amount it needs, and takes
   it (`Take`): stock, the tokens of a rate limit, a quota that comes back each period.
+- CMP-18 Should (added 2026-12-26): a level keeps itself stocked (`reorder`): when it and what is on
+  its way are at or below a figure, more is ordered and arrives after a lead time.
 - CMP-9 Must validate a model before running: unconnected required ports,
   unit mismatches, unknown parameters, cycles where disallowed.
 
@@ -463,7 +465,7 @@ with one change: also fit a slowdown that levels off):
   left-out depth within 6.4% on average and the levelling form within 12.1%, so the line stays.
 ## 10. Implementation status
 
-Where it stands (2026-12-26, audited by requirement): of the 89 functional requirements 88 are
+Where it stands (2026-12-26, audited by requirement): of the 90 functional requirements 89 are
 done and one is not started by choice (SIL-8, hardware-in-the-loop, a May). Of the seven
 non-functional ones six are met and one is partly met (NFR-4). The NeXosim backend and a GUI
 are "Later" and not started. The table below names, for each requirement, tests that show it;
@@ -564,6 +566,7 @@ CPython and uv.
 | ANA-6 | Should | Done | `tests/test_analysis.py::test_stability_flags_overloaded_system` |  |
 | ANA-7 | Should | Done | `tests/test_costing.py::test_ana7_a_batch_is_priced_from_its_hours_items_and_waiting`; `tests/test_advise.py::test_ana7b_an_amount_carries_its_source_and_range`; `tests/test_advise.py::test_ana7c_value_falls_with_lateness`; `tests/test_billing.py::test_a_short_job_is_billed_a_whole_minute_and_a_long_one_rounds_up` |  |
 | ANA-8 | Should | Done | `tests/test_allowances.py::test_ana8_an_allowance_prices_only_what_goes_over_in_each_period`; `tests/test_allowances.py::test_ana8_a_period_covered_in_part_has_its_share_of_what_is_included`; `tests/test_allowances.py::test_ana8_a_pipelines_billed_units_go_to_a_level_and_an_allowance_prices_them`; `tests/test_allowances.py::test_ana8_the_ci_minutes_of_home_projects_as_an_allowance` | Figures worked by hand in the tests. |
+| CMP-18 | Should | Done | `tests/test_reorder.py::test_cmp18_a_level_orders_more_when_it_runs_low`; `tests/test_reorder.py::test_cmp18_up_to_brings_the_level_and_what_is_on_its_way_to_a_figure`; `tests/test_reorder.py::test_cmp18_nothing_is_ordered_twice_while_an_order_is_on_its_way`; `tests/test_reorder.py::test_cmp18_a_reorder_rule_is_a_dial` | A fixed order or an order up to a figure; orders are counted and priced (`per_order`, `per_unit_ordered`, `per_unit_lost`). |
 | ANA-9 | Should | Done | `tests/test_take.py::test_ana9_keeping_a_level_costs_by_the_unit_hour_and_the_cheapest_order_is_the_textbook_one` | Checked against the economic order quantity: cost an hour within 0.2% of 50/q + q/2 + 1 for seven order sizes, least at 10. |
 | VAL-1 | Must | Done | `tests/test_validation.py::test_compare_to_measurements_reports_errors_per_metric` |  |
 | VAL-2 | Must | Done | `tests/test_validation.py::test_calibrate_recovers_service_time_scale` |  |
@@ -2036,3 +2039,29 @@ A level may hold only so much (`max`): what is added when there is no room is lo
 as `lost` (`test_cmp17_a_level_holds_only_so_much_and_the_rest_is_lost`). Not modelled: an
 addition that waits for room (a delivery that queues at a full tank), and stock that goes off
 with age.
+
+### Cold-drive round 16: a rate-limited client and a café's milk (2026-12-26)
+
+A fresh agent built two systems from the README alone: a nightly job of 12,000 calls held to
+5,000 an hour, and a café's milk with a fridge of 40 litres. The first matched every hand figure
+(2.111 h, 2.028 h, 3.094 h, 3.023 h); the second chose a reorder point of 12 and an order of 36
+at 5.96 an hour, where the hand figure, which leaves out waiting, overflow and nights, is 10% lower.
+
+| Friction | Fix | Test (`tests/test_reorder.py`) |
+|---|---|---|
+| A `Take` whose amount can never be met ran in silence: 1,064 customers stuck, wait "0 s", waiting cost 0. | `validate` refuses an amount above what the level holds or goes back to; the run stops on one it meets; Stability names the item stuck at the head of the line and says it is in no latency or waiting cost. | `test_cmp17_an_item_that_can_never_have_its_amount_is_named` |
+| `add: {on_order: levels.q}` validated, then died with a traceback. | `validate` says to write `{expr: ...}`, and the run says the same. `level.milk` for `levels.milk` is named too. | `test_cmp15_an_expression_written_as_bare_text_in_add_is_named_before_the_run` |
+| Two `--sweep` flags gave one-at-a-time scenarios without saying so. | A note says so with both counts; `--grid` runs every combination. | `test_exp_two_sweeps_are_one_at_a_time_unless_a_grid_is_asked_for` |
+| An override mistake in a late scenario was found after the earlier ones had run. | Every scenario's settings are checked before the first run; `optimize` checks every grid value. | same |
+| `levels.quota.start=…` and `limit.amount.weights=…` were refused. | A level's figures and one key of a distribution are overridden by path. | `test_cmp18_a_reorder_rule_is_a_dial`, `test_exp_one_key_of_a_distribution_is_overridden` |
+| `optimize --method grid` ignored `step` and `--trials` without a word; bayesian re-ran identical settings. | `step` is the distance between grid points; an unknown key in a space is refused; a note says a grid runs every combination; a setting come back to is not run again. | `test_opt_a_grid_takes_a_step_and_says_what_it_ran` |
+| The report had no `short` or `taken` for a Take, and nothing on what a quota gave each period. | A Take table and a taken-by-period table under Levels. | `test_report_shows_what_a_take_did_and_what_a_quota_gave_each_period` |
+| A reorder policy took a broadcast, a rule, a zero delay, two levels and three Sinks, and its copies counted as customers. | `reorder` on a level (CMP-18), priced by the order and the unit. The café with it costs 5.98 an hour at (12, 36) over 112 days, as the eight-part model did (`examples/cafe_milk.yaml`). | `test_cmp18_*`, `test_ana9_an_order_and_a_unit_ordered_are_priced` |
+| What was lost for want of room could not be priced. | `costs.levels.<name>.per_unit_lost`. | `test_ana9_what_there_was_no_room_for_is_priced` |
+| `experiment --replications 1` printed "p-value 0, significant yes". | One run against one run is "not tested", and the report says to ask for more. | `test_exp_one_replication_is_not_called_significant` |
+| A Delay priced only by the item showed "server-hours provided 672". | No server-hours where nothing serves and nothing is priced by the hour. | `test_ana_a_part_priced_only_by_the_item_shows_no_server_hours` |
+
+Not reproduced: "a 30-day run took 70 s where a day took 0.6 s". Here 1, 4, 8 and 30 days took
+1.6, 3.3, 5.3 and 17 s (360,000 calls), in proportion; the machine's load average was 28 at the
+time. Left open: stock that goes off with age (`shelf_life`, asked for by the agent); an addition
+that waits for room; a `--sweep` value that is a mapping cannot hold a comma.

@@ -357,12 +357,12 @@ def compare(a: ReplicationSet, b: ReplicationSet, metric: str, level: float = 0.
     if n > 1 and c["std"] > 1e-12 * max(1.0, float(np.mean(np.abs(va)))):
         p = float(sps.ttest_rel(vb, va).pvalue)
     else:
-        p = 0.0 if c["mean"] != 0 else 1.0
+        p = 0.0 if c["mean"] != 0 and n > 1 else 1.0     # one run against one run is no test
     mean_a = float(np.mean(va))
     return {"a": a.name, "b": b.name, "metric": metric, "n": n, "paired": True, "mean_a": mean_a,
             "mean_b": float(np.mean(vb)), "mean_diff": c["mean"], "std_diff": c["std"], "ci_low": c["ci_low"],
             "ci_high": c["ci_high"], "p_value": p, "relative_change": (c["mean"] / abs(mean_a)) if mean_a else None,
-            "significant": bool(c["ci_low"] > 0 or c["ci_high"] < 0),
+            "significant": bool(n > 1 and (c["ci_low"] > 0 or c["ci_high"] < 0)),
             # every replication of each side gave the same number: nothing was drawn at random
             "exact": bool(n > 1 and np.ptp(va) <= scale and np.ptp(vb) <= scale)}
 

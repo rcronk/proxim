@@ -775,7 +775,13 @@ class Component:
         for k, v in rules:
             item.attrs[k] = self.evaluate(v, item, rng=self.rng_for("set"))
         for k, v in self._add_rules:
-            self.ctx.levels.add(k, float(self.evaluate(v, item, rng=self.rng_for("add"))), self.now)
+            amount = self.evaluate(v, item, rng=self.rng_for("add"))
+            try:
+                amount = float(amount)
+            except (TypeError, ValueError):
+                raise ModelError(f"{self.full_name}: add.{k} is {amount!r}, not an amount; for an expression write "
+                                 f"{{expr: \"{amount}\"}}") from None
+            self.ctx.levels.add(k, amount, self.now)
 
     def sample(self, name: str, item: Item | None = None) -> Any:
         v = self.values.get(name)

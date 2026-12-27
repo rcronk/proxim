@@ -21,6 +21,9 @@ class OptimizeError(ProximError, ValueError):
     """Bad parameter space or objective."""
 
 
+SPEC_KEYS = ("type", "low", "high", "values", "steps", "step", "log")
+
+
 @dataclass
 class ParamSpec:
     path: str
@@ -30,8 +33,19 @@ class ParamSpec:
     values: list[Any] | None = None
     steps: int = 5
     log: bool = False
+    step: float | None = None       # the distance between grid points, in place of their number
 
     def __post_init__(self):
+        if self.step is not None:
+            if self.type not in ("int", "float", "scale") or self.log:
+                raise OptimizeError(f"{self.path}: step is the distance between the grid points of an int or float "
+                                    f"parameter (not a log one)")
+            try:
+                self.step = float(to_base(self.step, None) if isinstance(self.step, str) else self.step)
+            except UnitError as e:
+                raise OptimizeError(f"{self.path}: {e}") from None
+            if self.step <= 0:
+                raise OptimizeError(f"{self.path}: step must be above 0")
         if self.type not in PARAM_TYPES:
             raise OptimizeError(f"{self.path}: unknown parameter type {self.type!r}; use one of {PARAM_TYPES}")
         if self.type in ("int", "float", "scale"):
@@ -60,6 +74,10 @@ class ParamSpec:
         return bool(rng.integers(0, 2))
 
     def grid(self) -> list[Any]:
+        if self.step is not None:
+            n = int(math.floor((self.high - self.low) / self.step + 1e-9)) + 1
+            points = [self.low + i * self.step for i in range(n)]
+            return [int(round(v)) for v in points] if self.type == "int" else [float(v) for v in points]
         if self.type == "int":
             lo, hi = int(self.low), int(self.high)
             n = hi - lo + 1
@@ -87,6 +105,8 @@ class ParamSpec:
             d["values"] = self.values
         if self.log:
             d["log"] = True
+        if self.step is not None:
+            d["step"] = self.step
         return d
 
 
@@ -105,8 +125,16 @@ class ParameterSpace:
             if isinstance(spec, list):
                 out.append(ParamSpec(path, "choice", values=spec))
             elif isinstance(spec, dict):
+                extra = set(spec) - set(SPEC_KEYS)
+                if extra:
+                    import difflib
+                    near = difflib.get_close_matches(sorted(extra)[0], SPEC_KEYS, n=1)
+                    raise OptimizeError(f"{path}: unknown key {sorted(extra)[0]!r}"
+                                        + (f"; did you mean {near[0]!r}?" if near else "")
+                                        + f" (a parameter has {', '.join(SPEC_KEYS)})")
                 out.append(ParamSpec(path, spec.get("type", "float"), spec.get("low"), spec.get("high"),
-                                     spec.get("values"), int(spec.get("steps", 5)), bool(spec.get("log", False))))
+                                     spec.get("values"), int(spec.get("steps", 5)), bool(spec.get("log", False)),
+                                     spec.get("step")))
             else:
                 raise OptimizeError(f"{path}: parameter spec must be a mapping or a list of choices")
         return cls(out)
@@ -194,7 +222,8 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
     ps = ParameterSpace.from_dict(space)
     obj = make_objective(objective)
     cfg = RunConfig.from_dict(config)
-    model.with_overrides(ps.to_overrides({p.path: p.grid()[0] for p in ps.params}))  # validates paths early
+    for i in range(max(len(p.grid()) for p in ps.params)):      # every value of every parameter, before any run
+        model.with_overrides(ps.to_overrides({p.path: p.grid()[min(i, len(p.grid()) - 1)] for p in ps.params}))
     results: list[dict[str, Any]] = []
     sign = 1.0 if minimize else -1.0
     rng = np.random.default_rng(seed)
@@ -223,6 +252,7 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
     def key(values):
         return repr(sorted(values.items()))
 
+    tried: dict[str, dict] = {}
     if method == "grid":
         for values in ps.grid():
             evaluate(values)
@@ -256,7 +286,10 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
                     values[p.path] = trial.suggest_categorical(p.path, list(p.values))
                 else:
                     values[p.path] = trial.suggest_categorical(p.path, [False, True])
-            t = evaluate(values)
+            k = key(values)
+            if k not in tried:                  # a setting it comes back to is not run again
+                tried[k] = evaluate(values)
+            t = tried[k]
             v = t["objective"]["mean"]
             if not t["feasible"]:
                 v = v + sign * abs(v) * 10 + sign * 1e6
@@ -311,6 +344,12 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
            (objective if isinstance(objective, (str, dict)) else "custom"), "minimize": minimize, "space": ps.to_dict(),
            "config": cfg.to_dict(), "trials": results, "best": best, "n_feasible": len(feasible)}
     notes = []
+    if method == "grid" and len(ps.grid()) != trials:
+        notes.append(f"A grid runs every combination of the values ({len(ps.grid())} here), whatever --trials says: "
+                     "fewer points come from a larger `step`, a smaller `steps`, or `values: [...]` in the space.")
+    elif tried and len(tried) < trials:
+        notes.append(f"{trials - len(tried)} of the {trials} trials came back to a setting already run, and were not "
+                     f"run again: {len(tried)} settings were tried.")
     unstable = [t for t in results if t.get("unstable")]
     if unstable:
         which = "every setting tried" if len(unstable) == len(results) else f"{len(unstable)} of the {len(results)} settings tried"

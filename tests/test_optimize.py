@@ -55,7 +55,10 @@ def test_optuna_search_if_available():
     pytest.importorskip("optuna")
     res = optimize(mm1(), SPACE, objective="items.req.latency.mean", config=CFG, trials=5, replications=1,
                    method="bayesian", seed=1, parallel=False)
-    assert res["method"] == "bayesian" and len(res["trials"]) == 5
+    assert res["method"] == "bayesian" and 1 <= len(res["trials"]) <= 5
+    keys = [repr(sorted(t["params"].items())) for t in res["trials"]]
+    assert len(keys) == len(set(keys))          # a setting it comes back to is not run again...
+    assert len(keys) == 5 or any("already run" in n for n in res["notes"])      # ...and the result says so
     assert res["best"]["params"]["s.capacity"] >= 2
 
 

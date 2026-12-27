@@ -381,14 +381,33 @@ def cmd_experiment(a) -> int:
     m = _load_model(a)
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
     scenarios: list[Scenario] = []
+    swept: dict[str, list] = {}
     for sw in a.sweep or []:
         path, values = sw.split("=", 1)
-        scenarios.extend(sweep(path.strip(), [_val(v) for v in values.split(",")]))
+        swept[path.strip()] = [_val(v) for v in values.split(",")]
+    if a.grid and len(swept) > 1:
+        from .experiments import grid
+        scenarios.extend(grid(swept))
+    else:
+        for path, values in swept.items():
+            scenarios.extend(sweep(path, values))
+        if len(swept) > 1:
+            n = 1
+            for values in swept.values():
+                n *= len(values)
+            print(f"note: {len(swept)} sweeps, each run on its own with the other settings as the model has them "
+                  f"({len(scenarios)} scenarios); add --grid for every combination ({n} scenarios)", file=sys.stderr)
     for sc in a.scenario or []:
         name, _, ov = sc.partition(":")
         scenarios.append(Scenario(name.strip(), _parse_overrides(ov.split(";") if ov else [])))
     if not scenarios:
         scenarios = [Scenario("base")]
+    for sc in scenarios:                    # a mistake in any scenario's settings is found before the first run
+        if sc.overrides:
+            try:
+                m.with_overrides(sc.overrides)
+            except ProximError as e:
+                raise ProximError(f"scenario {sc.name!r}: {e}. Nothing was run") from None
     if a.metric and a.replications * len(scenarios) > 2:
         # a misspelt metric is found on one run of the first scenario and one of the last, not after all of them
         seen: set[str] = set()
@@ -1074,7 +1093,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     run_args(p)
     p.add_argument("--replications", type=int, default=5)
-    p.add_argument("--sweep", action="append", help="path=v1,v2,... (repeatable)")
+    p.add_argument("--sweep", action="append", help="path=v1,v2,... (repeatable; each on its own unless --grid)")
+    p.add_argument("--grid", action="store_true", help="with several --sweep: every combination of their values")
     p.add_argument("--scenario", action="append", help="name:path=value;path=value (repeatable)")
     p.add_argument("--metric", action="append", help="metric path to tabulate (repeatable)")
     p.add_argument("--compact", action="store_true", help="one table: a row a scenario, a column a metric")

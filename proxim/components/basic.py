@@ -1097,6 +1097,7 @@ class Take(Component):
         self.wait = SampleMonitor()
         self.taken = 0.0
         self.short = 0
+        self.head = None                # (amount, since when) of the item now waiting at the head of the line
 
     def reset_extra(self, now):
         self.waiting.reset(now)
@@ -1116,14 +1117,19 @@ class Take(Component):
             asked = item.history[-2][2] if len(item.history) >= 2 and item.history[-2][2] is not None else self.now
             if getattr(levels, name) < amount:
                 self.waiting.increment(self.now)
+                self.head = (amount, asked)
                 while getattr(levels, name) < amount:
                     left = levels.next_reset(name, self.now)
                     if left is not None and levels.start_of(name) < amount:
                         raise ModelError(f"{self.full_name}: item {item.id} needs {amount:g} of {name!r}, which goes "
                                          f"back to {levels.start_of(name):g} each period: it can never have that much")
+                    if levels.holds(name) is not None and levels.holds(name) < amount:
+                        raise ModelError(f"{self.full_name}: item {item.id} needs {amount:g} of {name!r}, which holds "
+                                         f"at most {levels.holds(name):g}: it can never have that much")
                     change = levels.changed(name)
                     yield change if left is None else self.engine.any_of([change, self.engine.timeout(left)])
                 self.waiting.decrement(self.now)
+                self.head = None
                 if item.history and item.history[-1][2] is None:
                     item.history[-1][1] = self.now      # the time spent waiting for the amount is a wait
             self.wait.add(self.now - asked)
@@ -1135,8 +1141,12 @@ class Take(Component):
 
     def extra_stats(self, now):
         w, q = self.waiting.summary(now), self.queue_stats(now)["queue_length"]     # the first in line, and those behind
+        stuck = {}
+        if self.head is not None:       # the first in line at the end: what it wants, how long it has waited, what is there
+            stuck = {"stuck": {"amount": self.head[0], "waited": now - self.head[1],
+                               "level_holds": getattr(self.ctx.levels, self.param("level"))}}
         return {"level": self.param("level"), "taken": self.taken, "short": self.short, "wait": self.wait.summary(),
-                "queue_length": {"mean": w["mean"] + q["mean"], "max": w["max"] + q["max"],
+                **stuck, "queue_length": {"mean": w["mean"] + q["mean"], "max": w["max"] + q["max"],
                                  "current": w["current"] + q["current"]}}
 
 

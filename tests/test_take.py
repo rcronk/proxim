@@ -86,8 +86,11 @@ def test_cmp17_reorder_point_and_quantity_by_hand():
 def test_cmp17_mistakes_are_named():
     with pytest.raises(ProximError, match="take: takes from 'stok', which is not one of the model's levels; did you mean 'stock'"):
         Model.from_dict(shop([{"at": 0}], 2, take={"level": "stok"})).run(duration=10)
-    with pytest.raises(ProximError, match="needs 5 of 'stock', which goes back to 3 each period: it can never have that much"):
+    with pytest.raises(ProximError, match="an item may need 5 of 'stock', which goes back to 3 each period: it would wait here for good"):
         Model.from_dict(shop([{"at": 0}], {"start": 3, "reset_every": "10 s"}, take={"amount": 5})).run(duration=30)
+    # an amount only the run can know is caught there
+    with pytest.raises(ProximError, match="needs 5 of 'stock', which goes back to 3 each period: it can never have that much"):
+        Model.from_dict(shop([{"at": 0}], {"start": 3, "reset_every": "10 s"}, take={"amount": {"expr": "2 + 3"}})).run(duration=30)
     notes = [p.message for p in Model.from_dict(shop([{"at": 0}], 2)).validate()]
     assert any("nothing adds to 'stock' and it never goes back to its start" in n for n in notes)
     from proxim.diagram import render_svg

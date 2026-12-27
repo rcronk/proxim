@@ -32,7 +32,7 @@ PER_MINUTE = {"per_minute": "per_hour", "per_busy_minute": "per_busy_hour", "hol
 NO_SERVERS = ("Source", "Sink")
 COMPONENT_KEYS = PLACE_KEYS + ("per_left", "per_tick", "per_billed_unit")
 ALLOWANCE_KEYS = ("included", "over_per_unit", "per_period")
-LEVEL_KEYS = ("per_unit_hour",)
+LEVEL_KEYS = ("per_unit_hour", "per_order", "per_unit_ordered", "per_unit_lost")
 SECTIONS = {"components": COMPONENT_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS, "allowances": ALLOWANCE_KEYS,
             "levels": LEVEL_KEYS}
 SOURCES = ("measured", "list", "assumed")          # where an amount comes from: records, a price list, a guess
@@ -344,6 +344,8 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
         else:
             worked = float(st.get("utilization") or 0.0) * servers * hours
         own = not st.get("resource") and st.get("type") not in NO_SERVERS
+        if st.get("utilization") is None and "busy" not in st and not ({"per_hour", "per_busy_hour"} & set(amounts)):
+            own = False                          # nothing here serves, and nothing is priced by the hour
         row = {"provided": amounts.get("per_hour", 0.0) * provided,
                "busy": amounts.get("per_busy_hour", 0.0) * worked,
                # a Sink sends nothing on: what it is paid for is what it received
@@ -402,7 +404,14 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
         # what it costs to keep an amount: each unit of the level for each hour it is there (stock on a shelf)
         st = (levels or {}).get(name) or {}
         unit_hours = float(st.get("mean") or 0.0) * hours
-        row = {"unit_hours": unit_hours, "total": amounts.get("per_unit_hour", 0.0) * unit_hours}
+        row = {"unit_hours": unit_hours, "keeping": amounts.get("per_unit_hour", 0.0) * unit_hours}
+        row["total"] = row["keeping"]
+        for key, count, label in (("per_order", "orders", "ordering"), ("per_unit_ordered", "ordered", "bought"),
+                                  ("per_unit_lost", "lost", "lost")):
+            if key in amounts:                   # an order placed, a unit ordered, a unit there was no room for
+                row[count] = float(st.get(count) or 0.0)
+                row[label] = amounts[key] * row[count]
+                row["total"] += row[label]
         spend += row["total"]
         out.setdefault("levels", {})[name] = row
     revenue = holding = 0.0
