@@ -1971,3 +1971,35 @@ Left open: `advise` prints one value
 as `1e+09` and `1000000000`, and bundles a dial's small change into a step with a large one;
 "periods over" has no threshold (a week over by one credit counts); `experiment` has no compact
 output.
+
+### NOMAD: the real parts timed, and what that does to the forecast (2026-12-26)
+
+The three things the log could not tell were timed by the NOMAD development session on a
+development stack (a fast GPU, the store on an SSD with about 2,000 points, 1,364 short sections,
+the machine under heavy load from other work, so ratios are firmer than absolute times). These
+are that session's measurements, not checked here.
+
+| Question | Measured on the development stack |
+|---|---|
+| How a section's time splits | One section per call: 32 ms, of which 21 ms embedding and 11 ms the store call (about 65/35). The store's share is a floor: a small collection on an SSD. |
+| What batching saves | 8 sections per embedding call and one store call per batch: 15 ms a section; nearly all of the store's cost is per call (11 to 0.8 ms), embedding gains about 30%, nothing beyond 8. Through NOMAD itself with a throwaway patch: about 54 to 27 ms a section, the same points stored. About 12 ms a section is neither (extraction, the duplicate check, hand-off). |
+| Two jobs or one | Per-section calls: 1.7 times with two. Batched: no gain from the second. (Its embedding server is not the home server's one-slot one, so this does not settle it there.) |
+
+It also met what the code reading suggested: a worker killed in mid-batch left its job under the
+30-minute lock, and later requests were queued but did not run until the job was removed by hand.
+
+Run through the model (`examples/nomad_forecast.py batched`), with the batching taken as twice
+as fast and the store's slowdown at both ends of what is not known:
+
+| Case | Everything but Wikipedia | Wikipedia | Stored after a year |
+|---|---|---|---|
+| As it is | 16 to 23 days | not in 3 years | 15 to 18 million |
+| Batched, the store's slowdown halved with it | 8 days | not in 3 years | 23 million |
+| Batched, the store's slowdown as it is | 12 days | not in 3 years | 19 million |
+| No slowdown (store in memory or on the SSD), unbatched | 7 days | 135 days | - |
+| No slowdown, and twice as fast | 3 days | 72 days | - |
+
+What it says: batching is worth having and about halves the wait for the smaller libraries, but
+by itself it does not get Wikipedia done; the store's slowdown on the spinning disk is the
+larger of the two. Both together bring Wikipedia to about ten weeks. Still not measured: the
+store on a slow disk with a large collection, and the home server's own embedding path.

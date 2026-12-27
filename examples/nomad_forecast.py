@@ -12,12 +12,19 @@ CASES = {
     "store kept in memory or on the SSD (no growth)": {"levels.growth": 0, "levels.read_growth": 0},
     "no growth, and no 1 s pause": {"levels.growth": 0, "levels.read_growth": 0, "pace.delay": 0},
     "no growth, sections stored twice as fast": {"levels.growth": 0, "levels.read_growth": 0, "levels.per_section": 0.1485 / 2},
+    # The NOMAD development session timed the real parts on a development stack (2026-12-26): 8 sections per
+    # embedding call and one store call per batch took the job from about 54 to 27 ms a section. Whether the
+    # store's slowdown shrinks with it is not known, so both ends are run.
+    "batched (twice as fast), the store's slowdown halved with it": {"levels.per_section": 0.1485 / 2},
+    "batched (twice as fast), the store's slowdown as it is": {"levels.per_section": 0.1485 / 2, "levels.growth": 0.879 * 2},
 }
 MARKS = [6, 30, 90, 180, 365]
 
 
-def main():
+def main(only: str | None = None):
     for name, over in CASES.items():
+        if only and only not in name:
+            continue
         m = BASE.with_overrides(over)
         r = m.run(duration=3 * 365 * DAY, max_events=200_000_000)
         ended = {i["attrs"]["file"]: i["completed_at"] / DAY for i in r.components["indexed"]["items"]}
@@ -32,4 +39,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    main(sys.argv[1] if len(sys.argv) > 1 else None)
