@@ -78,7 +78,8 @@ def test_ana9_what_there_was_no_room_for_is_priced():
     # a shelf of 10 that starts full and gets 8 more at once: 8 lost... here an order of 8 at 9 left: 7 are lost
     costs = {"levels": {"stock": {"per_unit_lost": 3}}}
     r = Model.from_dict(shop({"start": 10, "max": 10, "reorder": {"at": 9, "amount": 8, "lead": 0}}, costs=costs, n=1)).run(duration=10)
-    assert r.levels["stock"]["lost"] == 7 and r.cost["levels"]["stock"]["lost"] == 21
+    assert r.levels["stock"]["lost"] == 7 and r.cost["levels"]["stock"]["losing"] == 21 and r.cost["levels"]["stock"]["lost"] == 7
+    assert "| 7 | 21.00 |" in analysis.report(r)
 
 
 def test_cmp18_a_reorder_rule_is_a_dial():

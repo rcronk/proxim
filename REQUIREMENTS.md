@@ -2117,3 +2117,42 @@ Friction found on the way, and fixed:
 |---|---|---|
 | A model whose loops end by a rule was refused as never running out of work. | A loop through a FanOut with rules runs to its end unasked, with a limit of 50 million events against a rule that never lets go. | `test_a_loop_that_ends_by_rule_runs_to_its_end_unasked` |
 | `play_pair.add.llr.weights` could not be overridden: only one key deep. | A key at any depth inside a mapping parameter. | `test_the_match_decides_as_the_test_is_built_to` |
+
+### Another real system: a bike-share station and its truck (2026-12-26)
+
+Public trip data of Capital Bikeshare (Washington DC), November 2026: 515,109 trips over 877
+stations. One station of 40 docks loses bikes all day: 4,157 departures and 3,708 arrivals in the
+four weeks from 2 November. The raw trips stay outside this repository; the counts by hour of the
+week are in `examples/data/bike_station.json`, the model in `examples/bike_station.yaml` (the
+rack is a level with `max` and a `reorder` rule; a rider who finds no bike goes away; a bike
+brought to a full rack is `lost`), the study in `examples/bike_station.py`.
+
+Worked from the trips alone, with hindsight: a truck must have brought at least 424 bikes in the
+four weeks (106 a week) and need have taken none away.
+
+The same rules were run two ways: on arrivals drawn from the counts by hour (8 weeks, 3 runs),
+and on the station's own departures and arrivals second by second (4 weeks). A week:
+
+| Truck called at | Fills to | Visits (drawn, trace) | Bikes brought | Riders with no bike | Bikes with no dock | Cost |
+|---|---|---|---|---|---|---|
+| 2 | 20 | 6.3, 6.0 | 114, 108 | 9.0, 6.5 | 14.6, 3.2 | 264, 209 |
+| 2 | 26 | 5.2, 4.8 | 125, 114 | 8.2, 5.8 | 26.6, 6.5 | 284, 198 |
+| 5 | 20 | 8.1, 7.2 | 121, 109 | 3.2, 4.0 | 16.8, 0.2 | 292, 216 |
+| 8 | 26 | 7.5, 6.8 | 135, 122 | 1.2, 0.8 | 28.7, 9.0 | 322, 238 |
+| 8 | 38 | 5.5, 4.8 | 166, 142 | 1.3, 1.2 | 60.9, 33.5 | 390, 290 |
+
+- Visits, bikes brought and riders turned away agree between the two within about 10%. A rule
+  that calls the truck at 2 and fills to 20 brings 108 bikes a week on the trace, against the
+  hindsight least of 106.
+- Bikes turned away at a full rack do not agree: the drawn arrivals give 10 to 30 a week more.
+  Arrivals drawn hour by hour, each independent of the rack and of the departures, wander further
+  than the real ones. The trace errs the other way: a bike that found the rack full that month is
+  not in it. The truth lies between, and a rule should not be chosen on that column alone.
+- The prices are assumptions (a visit 20, a rider or a bike turned away 3, a bike in the rack
+  0.02 an hour). With them both ways choose a late call and a part fill (2 and 20 to 26); the
+  cost is flat around there.
+- Not modelled: where the turned-away go (another station), the truck's own round, and a truck
+  that takes bikes away from a full rack (a level's rule only fills).
+
+Found on the way, and fixed: the cost table showed the price paid for lost units in the column
+for their number (`test_ana9_what_there_was_no_room_for_is_priced`).

@@ -551,7 +551,7 @@ def cost_lines(cost: dict | None) -> list[str]:
                          + ["total"] + (["share of spend", "the price is"] if ledger else []), rows), ""]
     if cost.get("levels"):
         more = [(k, n, h) for k, n, h in (("ordering", "orders", "orders"), ("bought", "ordered", "units ordered"),
-                                          ("lost", "lost", "units lost")) if any(k in c for c in cost["levels"].values())]
+                                          ("losing", "lost", "units lost")) if any(k in c for c in cost["levels"].values())]
         lines += [_table(["level kept", "unit-hours", "for keeping it"]
                          + [x for _k, _n, h in more for x in (h, f"for {h}")] + (["total"] if more else [])
                          + (["the price is"] if ledger else []),

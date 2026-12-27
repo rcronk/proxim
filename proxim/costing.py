@@ -407,7 +407,7 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
         row = {"unit_hours": unit_hours, "keeping": amounts.get("per_unit_hour", 0.0) * unit_hours}
         row["total"] = row["keeping"]
         for key, count, label in (("per_order", "orders", "ordering"), ("per_unit_ordered", "ordered", "bought"),
-                                  ("per_unit_lost", "lost", "lost")):
+                                  ("per_unit_lost", "lost", "losing")):
             if key in amounts:                   # an order placed, a unit ordered, a unit there was no room for
                 row[count] = float(st.get(count) or 0.0)
                 row[label] = amounts[key] * row[count]
