@@ -102,3 +102,34 @@ def test_cmp20_the_busy_disk_as_a_turn_server_matches_the_real_one_where_it_was_
     seen = ex.real()
     got = ex.figures((10, rec["limit"], rec["limit_s"], rec["our_read_ms"] / 1e3, rec["move_ms"] / 1e3, 300))
     assert abs(got["mean_ms"] / seen[10]["mean_ms"] - 1) < 0.15 and got["their_ms_per_read"] > 25
+
+
+def test_cmp20_a_server_that_keeps_going_round_waits_as_the_textbook_says():
+    # Symmetric exhaustive polling (Takagi): N queues, each lambda a second, service b, a walk of r between queues:
+    # W = (N * lambda * b^2 + r * (N - rho)) / (2 * (1 - rho)) for fixed b and r, rho = N * lambda * b.
+    # N = 2, lambda = 2, b = 0.1, r = 0.3: (0.04 + 0.48) / 1.2 = 0.4333 s
+    m = two({"service_time": 0.1, "switch_time": 0.3, "order": "round", "groups": ["a", "b"], "when_idle": "move_on"})
+    s = m.run(duration=40000, seed=1).components["s"]
+    assert s["wait"]["mean"] == pytest.approx(0.4333, rel=0.03)
+    assert s["switching_share"] == pytest.approx(0.6, abs=0.01)          # all the time it is not serving
+    with pytest.raises(ModelError, match="move_on needs"):
+        two({"service_time": 0.1, "when_idle": "move_on"}).run(duration=1, seed=1)
+
+
+def test_cmp20_a_fixed_round_and_a_line_that_holds_only_so_many():
+    c = {"name": "c", "type": "Source", "params": {"interarrival": 0, "count": 2, "kind": "c"}}
+    comps = two({"service_time": 1.0, "order": "round", "groups": ["c", "b", "a"], "max_served": 1},
+                a={"interarrival": 0, "count": 2, "kind": "a"}, b={"interarrival": 0, "count": 2, "kind": "b"}).to_dict()
+    comps["components"].append(c)
+    comps["components"][2]["params"] = {"inputs": ["a", "b", "c"]}
+    comps["connections"].append({"from": "c", "to": "m.c"})
+    r = Model.from_dict(comps).run(duration=20, seed=1)
+    order = "".join(i["kind"] for i in sorted(r.components["k"]["items"], key=lambda i: i["completed_at"]))
+    assert order[0] == "a" and order[1:] in ("cbacb", "bacbc")           # a came first; then round c, b, a
+    # a line of 3: of 10 that arrive at once, one is in service at once, 3 wait, 6 leave
+    m = two({"service_time": 1.0, "holds": 3}, a={"interarrival": 0, "count": 10, "kind": "a"},
+            b={"interarrival": 0, "start": 100, "count": 1, "kind": "b"})
+    r = m.run(duration=50, seed=1)
+    assert r.components["s"]["left"] == 6 and r.components["k"]["completed"] == 4
+    with pytest.raises(ModelError, match="not one of groups"):
+        two({"service_time": 1.0, "order": "round", "groups": ["a"]}).run(duration=5, seed=1)

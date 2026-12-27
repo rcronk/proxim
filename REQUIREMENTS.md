@@ -2367,5 +2367,13 @@ limit on the wait (miss 0.38 against 0.61), 4 ms for one of our reads and 20 ms 
 - Not matched: what our reads cost the other workload. Its reads went from 32 to 53 ms on the real
   disk, 28 to 33 in the model. And at 40 a second the real arrival-to-answer time (990 ms) has the
   full ssh slots in it, which the model's slots do not (727 ms).
-- Left open: a limit on how many wait in a group (they wait without bound now); a turn order other
-  than longest-waiting first (a fixed round); a server that keeps moving round when nothing waits.
+- The three points first left open, closed the same day: `holds` (a group's line holds only so many;
+  the rest leave by `left`), `order: round` with `groups` (a fixed round; an overdue group still
+  jumps it), and `when_idle: move_on` (the server keeps going round, one group at a time, losing
+  `switch_time` at each). The last is the textbook's polling system, and agrees with it: two queues
+  of 2 a second, 0.1 s each, 0.3 s between them, mean wait 0.4333 s by the formula for exhaustive
+  service, within 3% in the run (`test_cmp20_a_server_that_keeps_going_round_waits_as_the_textbook_says`).
+- Still open: the server's data disk with and without the vector store on it. The store was being
+  changed by its own session on the evening of 2026-12-27 (a large delete, the indexing queue
+  paused), so reads for each stored section could not be measured; to be taken up when indexing
+  runs again.
