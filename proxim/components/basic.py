@@ -992,9 +992,12 @@ class Seize(Component):
     follow, until a Release of that resource (or a Sink)."""
     type_name = "Seize"
     inputs = ["in"]
-    outputs = ["out"]
+    outputs = ["out", "left"]
+    optional_outputs = ("left",)
     params = {"resource": Param(kind="name", required=True, description="shared resource (exclusive or counted) a "
-                                                                         "unit of which the item takes and keeps")}
+                                                                         "unit of which the item takes and keeps"),
+              "patience": Param("time", description="how long an item waits for a unit before it gives up and leaves "
+                                                    "by `left` (or the model, when `left` goes nowhere)")}
 
     def setup(self):
         name = self.param("resource")
@@ -1006,12 +1009,16 @@ class Seize(Component):
                              f"takes a unit of an exclusive or counted resource")
         self.waiting = LevelMonitor(self.now)
         self.wait = SampleMonitor()
+        self.left_wait = SampleMonitor()
         self.seized = 0
+        self.left = 0
 
     def reset_extra(self, now):
         self.waiting.reset(now)
         self.wait.reset()
+        self.left_wait.reset()
         self.seized = 0
+        self.left = 0
 
     def process(self):
         while True:
@@ -1022,7 +1029,24 @@ class Seize(Component):
         asked = self.now
         self.waiting.increment(asked)
         grant = self._res.request(priority=item.priority).event
-        yield grant
+        if self.values.get("patience") is None or grant.triggered:
+            yield grant
+        else:
+            yield self.engine.any_of([grant, self.timeout(max(0.0, float(self.sample("patience", item))))])
+            if not grant.triggered:                     # out of patience: it takes its request back and leaves
+                self._res.release(grant)
+                self.waiting.decrement(self.now)
+                self.left += 1
+                self.left_wait.add(self.now - asked)
+                item.meta["unserved"] = self.full_name
+                self.log("left", item, level="debug", waited=self.now - asked)
+                if self.out_ports["left"].target is not None:
+                    yield self.send("left", item)
+                    self.out_count -= 1
+                else:
+                    item.exit(self.now)
+                    self.ctx.item_left(item)
+                return
         self.waiting.decrement(self.now)
         self.wait.add(self.now - asked)
         self.seized += 1
@@ -1033,8 +1057,12 @@ class Seize(Component):
 
     def extra_stats(self, now):
         w = self.waiting.summary(now)               # items waiting here for a unit: this component's queue
-        return {"resource": self.param("resource"), "seized": self.seized, "wait": self.wait.summary(),
-                "queue_length": {"mean": w["mean"], "max": w["max"], "current": w["current"]}}
+        d = {"resource": self.param("resource"), "seized": self.seized, "wait": self.wait.summary(),
+             "queue_length": {"mean": w["mean"], "max": w["max"], "current": w["current"]}}
+        if self.values.get("patience") is not None:
+            d.update({"left": self.left, "left_wait": self.left_wait.summary(),
+                      "left_share": self.left / (self.left + self.seized) if self.left + self.seized else 0.0})
+        return d
 
 
 @registry.register
@@ -1492,6 +1520,7 @@ class ExternalCall(Component):
     ``overlap: true`` (with wall-clock pacing) makes the calls side by side in real time: each of the
     ``concurrency`` slots calls on its own thread (a ``command`` gets one process per slot) while the
     paced clock keeps going, and the item leaves at the simulated moment the call really came back.
+    A ``duration`` in the reply is then the device's own time (kept as the part's service time).
     That is what a real device needs: its own queueing under several requests at once is then in the
     run. Without ``overlap`` real calls are made one at a time, whatever the model's concurrency.
 
@@ -1809,11 +1838,13 @@ class ExternalCall(Component):
                 value, error = {"fail": True}, str(value)
             self.calls += 1
             self.wall.add(elapsed)
-            _, port, drop = self._apply_response(item, value)
+            reported, port, drop = self._apply_response(item, value)
             if error is not None:
                 item.attrs["error"] = error
-            duration = elapsed / factor
-            self.timed_by["wall"] += 1
+            # the item has left at the real moment already; a duration the device reports is its own time, without
+            # the trip to it and back, and is what its service statistic should hold
+            duration = reported if reported is not None else elapsed / factor
+            self.timed_by["reported" if reported is not None else "wall"] += 1
             self.service.add(duration)
             item.meta["service_time"] = item.meta.get("service_time", 0.0) + duration
             self._record(item, duration, elapsed, start)

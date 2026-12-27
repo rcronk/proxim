@@ -26,6 +26,20 @@ class _RequestCtx:
         return False
 
 
+class _WaitingLine(list):
+    """Requests in the order they will be granted. SimPy's own line sorts the whole of it for every request that
+    joins, which takes a time that grows with the line: thousands waiting made each arrival cost milliseconds.
+    This one puts the newcomer in its place."""
+
+    def append(self, item) -> None:
+        import bisect
+        bisect.insort_right(self, item, key=_request_key)
+
+
+def _request_key(e):
+    return e.key
+
+
 class CountedResource:
     def __init__(self, engine, name: str, capacity: int = 1, preemptive: bool = False):
         capacity = int(round(capacity))
@@ -40,6 +54,7 @@ class CountedResource:
             self._res = simpy.PreemptiveResource(env, capacity)
         else:
             self._res = simpy.PriorityResource(env, capacity)
+        self._res.put_queue = _WaitingLine()
         self.in_use = LevelMonitor(engine.now)
         self.queue = LevelMonitor(engine.now)
         self.wait = SampleMonitor()

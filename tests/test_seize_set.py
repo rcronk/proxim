@@ -289,3 +289,51 @@ def test_ana3_the_sensitivity_table_numbers_the_rows_it_shows(capsys):
     out = capsys.readouterr().out
     ranks = [int(line.split("|")[1]) for line in out.splitlines() if line.startswith("| ") and line.split("|")[1].strip().isdigit()]
     assert "had no measurable effect" in out and ranks == list(range(1, len(ranks) + 1))
+
+
+def test_cmp13_an_item_waits_for_a_unit_only_as_long_as_its_patience():
+    """One bed held 10 s by each patient; patients at 0, 1 and 2 s will wait 6 s. The first has the bed to 10 s;
+    the second gives up at 7 s and the third at 8 s, leaving by `left`."""
+    d = {"name": "beds", "resources": {"bed": {"kind": "counted", "capacity": 1}},
+         "components": [
+             {"name": "in", "type": "Source", "params": {"replay": [{"at": 0}, {"at": 1}, {"at": 2}]}},
+             {"name": "bed", "type": "Seize", "params": {"resource": "bed", "patience": "6 s"}},
+             {"name": "treat", "type": "Delay", "params": {"delay": "10 s"}},
+             {"name": "free", "type": "Release", "params": {"resource": "bed"}},
+             {"name": "home", "type": "Sink"}, {"name": "walked", "type": "Sink", "params": {"keep_items": True}}],
+         "connections": [{"from": "in", "to": "bed"}, {"from": "bed", "to": "treat"}, {"from": "treat", "to": "free"},
+                         {"from": "free", "to": "home"}, {"from": "bed.left", "to": "walked"}]}
+    r = Model.from_dict(d).run(duration=30)
+    s = r.components["bed"]
+    assert s["seized"] == 1 and s["left"] == 2 and s["left_wait"]["mean"] == pytest.approx(6.0)
+    assert s["left_share"] == pytest.approx(2 / 3)
+    assert [round(i["completed_at"], 6) for i in r.components["walked"]["items"]] == [7, 8]
+    assert r.resources["bed"]["utilization"] == pytest.approx(10 / 30)       # those who left never held it
+    # with nowhere to go they leave the model, and a later patient still gets the bed
+    d["connections"] = d["connections"][:-1]
+    d["components"][0]["params"]["replay"].append({"at": 12})
+    r = Model.from_dict(d).run(duration=30)
+    assert r.components["bed"]["left"] == 2 and r.components["bed"]["seized"] == 2
+
+
+def test_nfr_a_long_line_for_a_resource_keeps_its_order_without_being_sorted_again():
+    """Round 17: 28,000 waiting at a Seize made every arrival sort the whole line. The line now puts a newcomer in
+    its place: by priority first, then in order of asking."""
+    from types import SimpleNamespace
+    from proxim.engine.resources import _WaitingLine
+    line = _WaitingLine()
+    asks = [SimpleNamespace(key=(p, t), name=f"{p}-{t}") for t, p in enumerate([1, 0, 1, 0, 2, 1])]
+    for a in asks:
+        line.append(a)
+    assert [a.name for a in line] == ["0-1", "0-3", "1-0", "1-2", "1-5", "2-4"]
+    import time
+    d = {"name": "q", "resources": {"t": {"kind": "counted", "capacity": 1}},
+         "components": [{"name": "s", "type": "Source", "params": {"interarrival": 0.01, "count": 20000}},
+                        {"name": "z", "type": "Seize", "params": {"resource": "t"}},
+                        {"name": "w", "type": "Delay", "params": {"delay": 1}},
+                        {"name": "r", "type": "Release", "params": {"resource": "t"}}, {"name": "k", "type": "Sink"}],
+         "connections": [{"from": a, "to": b} for a, b in zip("szwr", "zwrk")]}
+    began = time.perf_counter()
+    r = Model.from_dict(d).run(duration=250)
+    assert r.components["k"]["in_count"] == 249 and r.components["z"]["queue_length"]["max"] > 19000
+    assert time.perf_counter() - began < 10          # it took about 17 s before, about 1 s now
