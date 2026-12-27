@@ -119,6 +119,24 @@ def import_github_actions(src: Any) -> MeasurementRun:
     return run
 
 
+def _get_json(url: str, headers: dict, what: str):
+    """GET a JSON document; a refusal is said in words (what was asked, the status, what usually causes it)."""
+    import urllib.error
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - https API hosts only
+            return json.loads(resp.read().decode("utf-8")), dict(resp.headers)
+    except urllib.error.HTTPError as e:
+        sent = any(k.lower() in ("authorization", "private-token") for k in headers)
+        why = {401: "the token was refused" if sent else
+               "this server wants a token even for a public project: set GITHUB_TOKEN or GITLAB_TOKEN", 403: "not allowed, or the rate limit for requests is used up",
+               404: "no such project, or it is private and needs a token",
+               429: "too many requests: wait and try again"}.get(e.code, e.reason)
+        raise ImportError_(f"{what}: the server answered {e.code} ({why})") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise ImportError_(f"{what}: could not reach the server ({getattr(e, 'reason', e)})") from None
+
+
 def fetch_github_actions(repo: str, token: str | None = None, limit: int = 100, workflow_id: str | int | None = None,
                          branch: str | None = None) -> list[dict]:
     """Fetch recent workflow runs' jobs from the GitHub API (needs network; token from GITHUB_TOKEN)."""
@@ -130,15 +148,59 @@ def fetch_github_actions(repo: str, token: str | None = None, limit: int = 100, 
     runs_url = f"{base}/workflows/{workflow_id}/runs" if workflow_id else f"{base}/runs"
     runs_url += f"?per_page={min(limit, 100)}&status=completed" + (f"&branch={branch}" if branch else "")
     jobs: list[dict] = []
-
-    def get(url):
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https API host
-            return json.loads(resp.read().decode("utf-8"))
-
-    for r in get(runs_url).get("workflow_runs", [])[:limit]:
-        jobs.extend(get(f"{base}/runs/{r['id']}/jobs?per_page=100").get("jobs", []))
+    what = f"github_actions {repo}"
+    for r in _get_json(runs_url, headers, what)[0].get("workflow_runs", [])[:limit]:
+        jobs.extend(_get_json(f"{base}/runs/{r['id']}/jobs?per_page=100", headers, what)[0].get("jobs", []))
     return jobs
+
+
+def fetch_gitlab_ci(project: str, token: str | None = None, limit: int = 100, host: str = "https://gitlab.com",
+                    ref: str | None = None) -> list[dict]:
+    """Fetch a project's most recent finished jobs from a GitLab server's API (needs network; a public project
+    needs no token, a private one takes it from GITLAB_TOKEN). `project` is its path (group/name) or its number;
+    `ref` keeps the jobs of one branch or tag."""
+    import urllib.parse
+    if not host.startswith("https://"):
+        raise ImportError_(f"gitlab_ci: host {host!r} must start with https://")
+    token = token or os.environ.get("GITLAB_TOKEN")
+    headers = {"Accept": "application/json", "User-Agent": "proxim"}
+    if token:
+        headers["PRIVATE-TOKEN"] = token
+    root = f"{host.rstrip('/')}/api/v4/projects/{urllib.parse.quote(str(project), safe='')}"
+    base = f"{root}/jobs"
+    jobs: list[dict] = []
+    page, what = 1, f"gitlab_ci {project}"
+    if not token:
+        # the list of a project's jobs wants a token even when the project is public; its pipelines and each
+        # pipeline's jobs do not, so without a token the jobs are gathered pipeline by pipeline
+        done = {"success", "failed"}
+        while len(jobs) < limit and page <= 50:
+            got, head = _get_json(f"{root}/pipelines?per_page=100&page={page}"
+                                  + (f"&ref={urllib.parse.quote(ref, safe='')}" if ref else ""), headers, what)
+            if not isinstance(got, list):
+                raise ImportError_(f"{what}: expected a list of pipelines from the server")
+            for p in got:
+                if len(jobs) >= limit:
+                    break
+                if p.get("status") not in done:
+                    continue
+                more, _ = _get_json(f"{root}/pipelines/{p['id']}/jobs?per_page=100", headers, what)
+                jobs.extend(j for j in more if isinstance(j, dict) and j.get("status") in done)
+            nxt = {k.lower(): v for k, v in head.items()}.get("x-next-page")
+            if not got or not nxt:
+                break
+            page = int(nxt)
+        return jobs[:limit]
+    while len(jobs) < limit and page <= 50:
+        got, head = _get_json(f"{base}?per_page=100&page={page}&scope[]=success&scope[]=failed", headers, what)
+        if not isinstance(got, list):
+            raise ImportError_(f"{what}: expected a list of jobs from the server")
+        jobs.extend(j for j in got if ref is None or j.get("ref") == ref)
+        nxt = {k.lower(): v for k, v in head.items()}.get("x-next-page")
+        if not got or not nxt:
+            break
+        page = int(nxt)
+    return jobs[:limit]
 
 
 def import_gitlab_ci(src: Any) -> MeasurementRun:

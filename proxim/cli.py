@@ -555,6 +555,17 @@ def cmd_import(a) -> int:
         if run.metadata.get("ignored_columns"):
             print(f"note: columns not used: {', '.join(run.metadata['ignored_columns'])} (--column component=A,B makes "
                   f"the component from several columns; --where COLUMN=VALUE keeps only those rows)", file=sys.stderr)
+    elif a.kind in ("github_actions", "gitlab_ci") and "/" in a.source and not Path(a.source).exists() \
+            and not a.source.lstrip().startswith(("[", "{")):
+        # not a file: a repository (owner/name) or a GitLab project path, fetched from the server
+        from .importers import fetch_github_actions, fetch_gitlab_ci
+        opts = {"limit": a.limit} | ({"host": a.host} if a.kind == "gitlab_ci" and a.host else {})
+        if a.kind == "github_actions":
+            run = import_github_actions(fetch_github_actions(a.source, **opts))
+        else:
+            run = import_gitlab_ci(fetch_gitlab_ci(a.source, **opts))
+        print(f"note: fetched {a.source} from the server (the most recent {a.limit} "
+              f"{'workflow runs' if a.kind == 'github_actions' else 'finished jobs'} at most)", file=sys.stderr)
     else:
         run = IMPORTERS[a.kind](a.source)
     run.use_content_id()
@@ -1125,8 +1136,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("import", help="import measurements", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=(
         "kinds:\n"
         "  csv             columns component, duration (or start,end), optional wait, size, kind\n"
-        "  github_actions  {\"jobs\": [...]} from the API\n"
-        "  gitlab_ci       GET /projects/:id/jobs JSON\n"
+        "  github_actions  {\"jobs\": [...]} from the API, or owner/name to fetch it (GITHUB_TOKEN if private)\n"
+        "  gitlab_ci       GET /projects/:id/jobs JSON, or group/name to fetch it (GITLAB_TOKEN if private;\n"
+        "                  --host for a server of your own)\n"
         "  fio             fio --output-format=json (per job and direction; fsyncs as <job>/sync)\n"
         "  blktrace        the text blkparse prints; --device 8,0=sda names a device, --process fio keeps one\n"
         "                  program's requests (a disk is shared); flushes are timed as <device>/flush\n"
@@ -1136,6 +1148,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("kind", choices=sorted(IMPORTERS))
     p.add_argument("source")
     p.add_argument("--out", default=None, help="save the measurement run JSON here")
+    p.add_argument("--limit", type=int, default=100, help="when fetching: the most runs (GitHub) or jobs (GitLab) to take")
+    p.add_argument("--host", default=None, help="gitlab_ci, when fetching: the server, such as https://gitlab.example.org")
     p.add_argument("--device", action="append", metavar="MAJ,MIN=NAME",
                    help="blktrace only: name a device of the trace (8,0=sda); repeatable")
     p.add_argument("--column", action="append", metavar="ROLE=COLUMN",

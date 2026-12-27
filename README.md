@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 619 tests).
+and each is traced to a test (`uv run pytest`, 626 tests).
 
 ## Install
 
@@ -743,7 +743,13 @@ calibrate them with your own data.
 |---|---|---|
 | csv | columns like component, start, end or duration, wait, size | durations and waits per component |
 | github_actions | `{"jobs": [...]}` from the API, or `owner/repo` to fetch live | job and step durations, queue waits, runner labels |
-| gitlab_ci | `GET /projects/:id/jobs` JSON | job durations, queued_duration, stage, runner |
+| gitlab_ci | `GET /projects/:id/jobs` JSON, or a project path to fetch (`proxim import gitlab_ci group/name --limit 400`; `--host` for a server of your own; `GITLAB_TOKEN` for a private project) | job durations, queued_duration, stage, runner |
+
+Given `owner/name` in place of a file, `github_actions` fetches the repository's most recent
+runs too (`GITHUB_TOKEN` for a private one). Without a token a GitLab server refuses the list of
+a project's jobs even when the project is public, so the jobs are then gathered pipeline by
+pipeline (one request each). A refusal is said in words: the status and what usually causes it.
+
 | fio | `fio --output-format=json` | latency distribution per job and direction, IOPS, bandwidth, queue depth |
 | blktrace | the text `blkparse -i <device>` prints (`--device 8,0=sda` names a device) | per device and direction: time in the device (D to C), queue time (Q to D), request sizes; the whole device as one component when it has both reads and writes; arrival gaps; IOPS, bandwidth, peak and mean requests in the device |
 | iperf3 | `iperf3 --json` | link goodput |
@@ -1150,7 +1156,7 @@ What the model says (six replications of a week each):
 - **Four jobs tie for the critical path**: macOS Intel (longest in 22% of runs), iOS
   free-threading (19%), Windows free-threading x64 (14%) and arm64ec (12%). Making the first 20%
   faster buys 0.6 minutes of 33.0; making all four 20% faster buys 3.4.
-- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,619 USD a day
+- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,626 USD a day
   for 180 runs, which a public repository does not pay).
 - **The margin is thin.** Half again as many pushes takes the 90th percentile from 38 to 41 minutes;
   a macOS pool of 30 takes it to 41; both together, to an hour. The median hardly moves in
@@ -1205,7 +1211,7 @@ What it says:
   The example leaves out the 126 runs a newer push cancelled. Replaying all 294 at their real
   start times and branches with `supersede_by: branch` (nothing fitted), the model cancels 126
   runs, half of them within 5.1 minutes (measured: 126, and 6.1), and uses 34,900 runner-minutes
-  in the four days where 35,300 were measured, 8,619 of them in runs that were cancelled (8,200
+  in the four days where 35,300 were measured, 8,626 of them in runs that were cancelled (8,200
   measured). Had no run been cancelled, the same pushes would have used 43,000. The cancelled
   runs do not explain Monday's queue for macOS runners: with them the modelled waiting rises
   from 13.4 to 14.3 hours, against 43.6 measured. (The replay holds the project's run times and

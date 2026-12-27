@@ -22,7 +22,7 @@ from .components.base import registry
 from .errors import ProximError, ModelError
 from .experiments import (RunConfig, Scenario, ResultsStore, ExperimentResults, run_experiment, sweep as _sweep)
 from .importers import (MeasurementRun, import_csv, import_github_actions, import_gitlab_ci, import_fio, import_blktrace, import_iperf3,
-                        import_ping, propose_specs as _propose, fetch_github_actions)
+                        import_ping, propose_specs as _propose, fetch_github_actions, fetch_gitlab_ci)
 from .model import Model, component_from_dict
 from .optimize import optimize as _optimize
 from .advise import advise as _advise
@@ -760,7 +760,10 @@ class Session:
             else:
                 run = import_github_actions(source)
         elif kind == "gitlab_ci":
-            run = import_gitlab_ci(source)
+            if "/" in source and not Path(source).exists() and not source.lstrip().startswith(("[", "{")):
+                run = import_gitlab_ci(fetch_gitlab_ci(source, **options))      # a project path: fetched
+            else:
+                run = import_gitlab_ci(source)
         elif kind == "fio":
             run = import_fio(source)
         elif kind == "blktrace":
