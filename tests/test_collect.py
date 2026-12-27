@@ -92,3 +92,12 @@ def test_cmp19_two_rules_that_would_set_each_other_off_are_refused():
                               "collect": {"at": 9, "down_to": 6, "lead": 0}}))
     with pytest.raises(ProximError, match="emptied by the calendar"):
         Model.from_dict(dock({"start": 0, "reset_every": "1 d", "collect": {"at": 9, "amount": 3}}))
+
+
+def test_vis_a_levels_rules_are_in_the_diagram():
+    from proxim import diagram
+    level = {"start": 5, "max": 10, "reorder": {"at": 1, "up_to": 4, "lead": "5 min"},
+             "collect": {"at": 8, "down_to": 6, "lead": "10 min"}}
+    svg = diagram.render_svg(Model.from_dict(dock(level)))
+    assert "holds 10" in svg and "at 1 or less it is filled to 4 (5 min later)" in svg
+    assert "at 8 or more it is taken down to 6 (10 min later)" in svg

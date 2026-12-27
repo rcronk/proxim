@@ -243,6 +243,15 @@ def _structure_callouts(g: Graph, model: Model, r: Results | None) -> None:
             _callout(g, n, "adds", "adds to level " + "; ".join(f"{k}: {_rule_text(v)}" for k, v in adds.items()))
     for name, start in (model.levels or {}).items():
         text = f"{name} starts at {_amount(start)}"
+        if name in model.level_max:
+            text += f", holds {_amount(model.level_max[name])}"
+        ro, co = model.level_reorder.get(name), model.level_collect.get(name)
+        if ro:
+            text += (f", at {_amount(ro['at'])} or less " + (f"{_amount(ro['amount'])} more is ordered" if "amount" in ro
+                     else f"it is filled to {_amount(ro['up_to'])}") + (f" ({ro['lead']} later)" if ro.get("lead") else ""))
+        if co:
+            text += (f", at {_amount(co['at'])} or more " + (f"{_amount(co['amount'])} is taken away" if "amount" in co
+                     else f"it is taken down to {_amount(co['down_to'])}") + (f" ({co['lead']} later)" if co.get("lead") else ""))
         m = measured.get(name)
         if m and (m.get("final") != start or m.get("max") != start):
             text += f", ends at {_amount(m.get('final'))} (mean {_amount(m.get('mean'))}, max {_amount(m.get('max'))})"

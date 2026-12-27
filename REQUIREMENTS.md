@@ -2162,3 +2162,31 @@ and on the station's own departures and arrivals second by second (4 weeks). A w
 
 Found on the way, and fixed: the cost table showed the price paid for lost units in the column
 for their number (`test_ana9_what_there_was_no_room_for_is_priced`).
+
+### A level that is collected from (CMP-19), tried on two balanced stations (2026-12-27)
+
+The bike-share study left one thing a level could not say: a truck that takes bikes away from a
+full rack. `collect: {at, amount | down_to, lead}` is the mirror of `reorder`, priced by the
+collection and the unit, with its figures as dials; a level may have both, and two rules that
+would set each other off are refused. The diagram's legend now states a level's ceiling and
+both rules.
+
+Tried on the real second-by-second traces of two stations whose departures and arrivals balance
+over the month (23 and 55 docks; with hindsight they needed 26 and 25 bikes brought and 6 and 31
+taken away in four weeks). A week, with the same assumed prices as before and a collection priced
+like a delivery:
+
+| Station | Rule | Truck visits (bring, take) | Riders with no bike | Bikes with no dock | Cost |
+|---|---|---|---|---|---|
+| 23 docks | untended | 0, 0 | 6.5 | 1.5 | 61 |
+| 23 docks | fill at 1 to 6 | 4.0, 0 | 1.8 | 15.5 | 176 |
+| 23 docks | fill at 1 to 6, take at 22 down to 17 | 7.0, 6.2 | 12.8 | 10.5 | 372 |
+| 55 docks | untended | 0, 0 | 6.2 | 7.8 | 125 |
+| 55 docks | fill at 1 to 6 | 2.5, 0 | 0.5 | 13.5 | 184 |
+| 55 docks | fill at 1 to 6, take at 54 down to 49 | 3.8, 4.0 | 3.2 | 3.2 | 259 |
+
+At these prices a truck that reacts to the rack does not pay at a station that balances itself:
+the bikes it brings in the morning are in the way in the evening, and the ones it takes are missed
+the next morning. A rule that looked at the hour as well as the rack might do better; a level's
+rule cannot say that yet. The prices are assumptions, so the finding is "tending by threshold costs
+more than it saves here", not a figure.
