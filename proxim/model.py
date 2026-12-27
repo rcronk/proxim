@@ -127,21 +127,21 @@ def read_level_resets(raw: Any) -> dict[str, float]:
     return _read_levels(raw)[1]
 
 
-def _read_levels(raw: Any) -> tuple[dict[str, float], dict[str, float]]:
+def _read_levels(raw: Any) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
     if raw is None:
-        return {}, {}
+        return {}, {}, {}
     if not isinstance(raw, dict):
         raise ModelError(f"levels: expected a mapping of names to starting amounts, got {raw!r}")
-    out, resets = {}, {}
+    out, resets, most = {}, {}, {}
     for name, v in raw.items():
         if not str(name).isidentifier():
             raise ModelError(f"levels: {name!r} is read in expressions as levels.<name>, so it must be a plain name "
                              f"(letters, digits and _)")
         if isinstance(v, dict):
-            extra = set(v) - {"start", "reset_every"}
+            extra = set(v) - {"start", "reset_every", "max"}
             if extra:
                 raise ModelError(f"levels.{name}: unknown key {sorted(extra)[0]!r} (a level is an amount, or "
-                                 f"{{start: 0, reset_every: 30 d}})")
+                                 f"{{start: 0, reset_every: 30 d, max: 40}})")
             every = v.get("reset_every")
             if every is not None:
                 if isinstance(every, (int, float)) and not isinstance(every, bool):
@@ -154,12 +154,20 @@ def _read_levels(raw: Any) -> tuple[dict[str, float], dict[str, float]]:
                 if resets[str(name)] <= 0:
                     raise ModelError(f"levels.{name}.reset_every: a period of {every!r} is none; leave it out for a "
                                      f"level that never goes back")
+            if v.get("max") is not None:
+                try:
+                    most[str(name)] = float(v["max"])
+                except (TypeError, ValueError):
+                    raise ModelError(f"levels.{name}.max: the most it holds must be a number, got {v['max']!r}") from None
             v = v.get("start", 0)
         try:
             out[str(name)] = float(parse_quantity(v).value) if isinstance(v, str) else float(v)
         except (TypeError, ValueError, UnitError):
             raise ModelError(f"levels.{name}: the starting amount must be a number, got {v!r}") from None
-    return out, resets
+    for name, top in most.items():
+        if top < out[name]:
+            raise ModelError(f"levels.{name}: it starts at {out[name]:g}, above the most it holds ({top:g})")
+    return out, resets, most
 
 
 class Levels:
@@ -175,10 +183,16 @@ class Levels:
         object.__setattr__(self, "_period", {})      # the period each resetting level was last seen in
         object.__setattr__(self, "_added", {})       # name -> {period: what was added in it}, since the warm-up
         object.__setattr__(self, "_since", 0.0)
+        object.__setattr__(self, "_max", {})         # name -> the most it holds
+        object.__setattr__(self, "_lost", {})        # name -> what was added beyond that, and so lost
         object.__setattr__(self, "_taken", {})       # name -> what a Take took from it, since the warm-up
         object.__setattr__(self, "_waiters", {})     # name -> events of those waiting for it to rise
 
-    def define(self, name: str, initial: float, now: float, reset_every: float | None = None) -> None:
+    def define(self, name: str, initial: float, now: float, reset_every: float | None = None,
+               most: float | None = None) -> None:
+        if most is not None:
+            self._max[name] = float(most)
+        self._lost[name] = 0.0
         self._m[name] = LevelMonitor(now, initial=float(initial))
         self._start[name] = float(initial)
         self._added[name] = {}
@@ -239,6 +253,10 @@ class Levels:
     def add(self, name: str, amount: float, now: float) -> None:
         k = self._roll(name, now)
         m = self._m[name]
+        top = self._max.get(name)
+        if top is not None and m.current + amount > top:        # no room for all of it: the rest is lost
+            self._lost[name] += m.current + amount - top
+            amount = top - m.current
         m.record(now, m.current + amount)
         self._added[name][k] = self._added[name].get(k, 0.0) + amount
         if amount > 0:
@@ -256,6 +274,7 @@ class Levels:
             m.reset(now)
             self._added[name] = {}
             self._taken[name] = 0.0
+            self._lost[name] = 0.0
         object.__setattr__(self, "_since", now)
 
     def stats(self, now: float) -> dict:
@@ -267,6 +286,9 @@ class Levels:
                  "series": downsample(m.series()), "added": sum(added.values())}
             if self._taken[name]:
                 d["taken"] = self._taken[name]
+            if name in self._max:
+                d["holds"] = self._max[name]
+                d["lost"] = self._lost[name]            # added when there was no room for it
             every = self._every.get(name)
             if every:
                 d["reset_every"] = every
@@ -431,6 +453,7 @@ class Model:
         self.resources: dict[str, dict[str, Any]] = {}
         self.levels: dict[str, float] = {}       # name -> the amount it starts at
         self.level_resets: dict[str, float] = {} # name -> the period after which it goes back to its start
+        self.level_max: dict[str, float] = {}    # name -> the most it holds; what is added beyond is lost
         self.library_dirs: list[str] = []
         self.library_base: str | None = None      # where relative library_dirs were resolved from
         self.costs: dict[str, Any] | None = None  # what things cost and items are worth (ANA-7, proxim/costing.py)
@@ -745,7 +768,7 @@ class Model:
             else:
                 ctx.resources[name] = CountedResource(engine, name, spec.get("capacity", 1), spec.get("preemptive", False))
         for name, initial in self.levels.items():
-            ctx.levels.define(name, initial, engine.now, self.level_resets.get(name))
+            ctx.levels.define(name, initial, engine.now, self.level_resets.get(name), self.level_max.get(name))
         fresh = {name: c.clone() for name, c in self.components.items()}
         flat, conns = self._flatten(fresh)
         for full, comp in flat.items():
@@ -834,7 +857,9 @@ class Model:
         if self.resources:
             d["resources"] = copy.deepcopy(self.resources)
         if self.levels:
-            d["levels"] = {name: ({"start": v, "reset_every": f"{self.level_resets[name]:g} s"} if name in self.level_resets else v)
+            d["levels"] = {name: ({"start": v, **({"reset_every": f"{self.level_resets[name]:g} s"} if name in self.level_resets else {}),
+                                   **({"max": self.level_max[name]} if name in self.level_max else {})}
+                                  if name in self.level_resets or name in self.level_max else v)
                            for name, v in self.levels.items()}
         d["components"] = [c.to_dict() for c in self.components.values()]
         d["connections"] = [c.to_dict() for c in self.connections]
@@ -871,7 +896,7 @@ class Model:
             spec = dict(spec)
             kind = spec.pop("kind", "counted")
             m.add_resource(name, kind=kind, **spec)
-        m.levels, m.level_resets = _read_levels(d.get("levels"))
+        m.levels, m.level_resets, m.level_max = _read_levels(d.get("levels"))
         m.costs = costing.read(d.get("costs"))
         for c in d.get("components") or []:
             m.add(component_from_dict(_replay_from_file(c, base_dir)))

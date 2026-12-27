@@ -136,3 +136,20 @@ def test_exp1_an_experiment_in_one_table(capsys):
     out = capsys.readouterr().out
     assert "| scenario | cost.per_hour | components.take.short |" in out
     assert out.count("\n| levels.q=") == 2 and len(out.splitlines()) < 12
+
+
+def test_cmp17_a_level_holds_only_so_much_and_the_rest_is_lost():
+    # a fridge of 5 with 2 in it; deliveries of 4 at 10 s and 20 s; a buyer of 1 at 15 s
+    d = shop([{"at": 15}], {"start": 2, "max": 5}, refills=(10, 20), amount=4)
+    m = Model.from_dict(d)
+    r = m.run(duration=30)
+    stock = r.levels["stock"]
+    # 10 s: 2 + 4 is 6, one is lost; 15 s: 4 left; 20 s: 4 + 4 is 8, three are lost
+    assert (stock["max"], stock["final"], stock["lost"], stock["added"], stock["holds"]) == (5, 5, 4, 4, 5)
+    assert r.metric("levels.stock.lost") == 4 and r.metrics_flat()["levels.stock.lost"] == 4
+    assert "stock holds 5, and 4 was added when there was no room for it" in analysis.report(r)
+    again = Model.from_yaml(m.to_yaml())
+    assert again.level_max == {"stock": 5} and again.run(duration=30).levels["stock"]["lost"] == 4
+    assert m.with_overrides({"levels.stock": 0}).run(duration=30).levels["stock"]["lost"] == 2, "the override keeps the ceiling"
+    with pytest.raises(ProximError, match="levels.stock: it starts at 9, above the most it holds .5."):
+        Model.from_dict(shop([{"at": 0}], {"start": 9, "max": 5}))

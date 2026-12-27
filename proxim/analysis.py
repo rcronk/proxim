@@ -704,6 +704,11 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                 for name, v in r.levels.items()]
         lines += [_table(["level", "final", "mean", "max"] + (["goes back to its start", "periods (whole or part)",
                                                                "added a period, mean", "least", "most"] if per else []), rows), ""]
+        lost = {name: v for name, v in r.levels.items() if v.get("holds") is not None}
+        if lost:
+            lines += ["Levels that hold only so much: " + "; ".join(
+                f"{name} holds {_f(v['holds'])}, and {_f(v.get('lost') or 0)} was added when there was no room for it"
+                for name, v in lost.items()) + ".", ""]
         if per:
             lines += ["A level that goes back to its start reads as this period's amount, so `final` is what the last "
                       "period had reached when the run ended (0 when it ended on a reset).", ""]

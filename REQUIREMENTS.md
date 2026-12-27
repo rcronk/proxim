@@ -2031,3 +2031,8 @@ that for q = 6, 8, 9, 10, 11, 12 and 14, and least at 10. With the delivery taki
 buyers of two hours in each ten wait, an hour and a half and half an hour, as worked by hand.
 
 Found on the way: an output named `no` is read by YAML as false; the message now says so.
+
+A level may hold only so much (`max`): what is added when there is no room is lost and reported
+as `lost` (`test_cmp17_a_level_holds_only_so_much_and_the_rest_is_lost`). Not modelled: an
+addition that waits for room (a delivery that queues at a full tank), and stock that goes off
+with age.
