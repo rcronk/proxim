@@ -267,6 +267,8 @@ def metric_dimension(path: str) -> str | None:
     if parts[0] == "cost":
         if last in ("server_hours", "busy_hours", "item_hours", "waiting_hours"):
             return "hours"
+        if len(parts) == 4 and parts[1] == "allowances" and last != "total":
+            return None                                   # units of the level, and counts of periods
         return None if last in ("completed", "in_time", "billed_units") else "money"
     if last in _STAT_KEYS and len(parts) >= 2 and parts[-2] in _TIME_BLOCKS:
         return "time"
@@ -534,6 +536,13 @@ def cost_lines(cost: dict | None) -> list[str]:
         lines += [_table(["where", "server-hours provided", "server-hours busy", "for being there", "for being busy",
                           "for items"] + (["for items that left"] if lost else []) + (["for polling"] if polled else []) + (["for billed units"] if billed else [])
                          + ["total"] + (["share of spend", "the price is"] if ledger else []), rows), ""]
+    if cost.get("allowances"):
+        lines += [_table(["allowance (level)", "used", "included", "over", "periods (whole or part)", "of which over", "paid for the excess"]
+                         + (["the price is"] if ledger else []),
+                         [[name, _count(c.get("used")), _count(c.get("included")), _count(c.get("over")),
+                           str(c.get("periods", 0)), str(c.get("periods_over", 0)), money(c.get("total"))]
+                          + ([source(f"allowances.{name}")] if ledger else [])
+                          for name, c in cost["allowances"].items()]), ""]
     timed = any("in_time" in c for c in (cost.get("items") or {}).values())
     rows = [[kind, _f(int(c.get("completed") or 0)), money(c.get("revenue")) if c.get("revenue") else "-"]
             + ([f"{100 * c['in_time']:.0f}%" if c.get("in_time") is not None else "-"] if timed else [])

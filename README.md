@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 610 tests).
+and each is traced to a test (`uv run pytest`, 619 tests).
 
 ## Install
 
@@ -603,6 +603,36 @@ it is done (`add: {stored: {expr: "item.attrs['chunks']"}}`), and any expression
 reported with its final, mean and highest value, and `levels.stored.final` is a metric. A level
 is state: a warm-up does not put it back. `--override levels.stored=500000` starts it part full.
 
+A level with `reset_every` goes back to its start at each multiple of that period, so
+`levels.minutes` reads as this period's amount: `levels: {minutes: {start: 0, reset_every: 30 d}}`.
+A rule can then stop work when a month's amount is used up
+(`rules: [{when: "levels.minutes >= 2000", to: skip}]`); FanOut rules read `levels` and `now` like
+any other expression. The run reports what was added in each period (`levels.minutes.periods`).
+
+### Allowances: an amount included in each period
+
+A plan that includes 2,000 minutes a month and charges for the rest is an allowance on a level:
+
+```yaml
+levels: {ci_minutes: {start: 0, reset_every: 30 d}}
+costs:
+  allowances:
+    ci_minutes: {included: 2000, over_per_unit: 0.008}
+```
+
+Only what is added beyond `included` in a period is paid for, at `over_per_unit`; it is part of
+`cost.spend`, so `advise` and `optimize` weigh it with everything else. A period the run covers in
+part has its share of the included amount, so two days cost what two days cost however the run is
+cut. On a level that never resets, the allowance is for the whole run. A Server or Delay fills
+the level with `add`; a Pipeline with `bill_by` fills it with `bill_to: ci_minutes` (each job's
+billed units). The report has a row per allowance (used, included, over, periods, periods over,
+paid), and `cost.allowances.<name>.over`, `.used`, `.periods_over` and `.total` are metrics.
+The amounts take a source and a range like any other cost
+(`over_per_unit: {amount: 0.008, source: assumed, low: 0.006, high: 0.008}`) and are overridden as
+`costs.allowances.<name>.included`. `examples/home_projects_ci_allowance.py` puts a real CI's
+billed minutes against its plan this way: one run of 40 months gives the share of months over and
+the excess a year, for each option.
+
 A level nothing adds to is a named figure of your own: declare `levels: {ink: 0.5}`, write
 `levels.ink` in any expression, and change it with `--override levels.ink=1` or
 `--sweep levels.ink=0,0.5,2`. A shared resource is changed the same way, as
@@ -1120,7 +1150,7 @@ What the model says (six replications of a week each):
 - **Four jobs tie for the critical path**: macOS Intel (longest in 22% of runs), iOS
   free-threading (19%), Windows free-threading x64 (14%) and arm64ec (12%). Making the first 20%
   faster buys 0.6 minutes of 33.0; making all four 20% faster buys 3.4.
-- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,610 USD a day
+- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,619 USD a day
   for 180 runs, which a public repository does not pay).
 - **The margin is thin.** Half again as many pushes takes the 90th percentile from 38 to 41 minutes;
   a macOS pool of 30 takes it to 41; both together, to an hour. The median hardly moves in
@@ -1175,7 +1205,7 @@ What it says:
   The example leaves out the 126 runs a newer push cancelled. Replaying all 294 at their real
   start times and branches with `supersede_by: branch` (nothing fitted), the model cancels 126
   runs, half of them within 5.1 minutes (measured: 126, and 6.1), and uses 34,900 runner-minutes
-  in the four days where 35,300 were measured, 8,610 of them in runs that were cancelled (8,200
+  in the four days where 35,300 were measured, 8,619 of them in runs that were cancelled (8,200
   measured). Had no run been cancelled, the same pushes would have used 43,000. The cancelled
   runs do not explain Monday's queue for macOS runners: with them the modelled waiting rises
   from 13.4 to 14.3 hours, against 43.6 measured. (The replay holds the project's run times and

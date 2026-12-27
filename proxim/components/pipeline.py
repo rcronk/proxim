@@ -79,6 +79,8 @@ class Pipeline(Component):
                                              "`billed_units`, priced by the cost `per_billed_unit`. A job's running "
                                              "time is from its first step starting work to its last one ending, "
                                              "without the wait for a worker"),
+        "bill_to": Param(kind="name", description="a level the billed units are added to as each job is billed, so an "
+                                                   "allowance (costs.allowances) can price them"),
         "max_jobs": Param("count", default=1000, description="kept job records for reporting"),
     }
 
@@ -391,7 +393,10 @@ class Pipeline(Component):
             last = max(st.finished[n] for n in ran)             # replaced between steps: nothing was running
         span = last - first
         self.billed_time += span
-        self.billed_units += max(1, math.ceil(span / unit - 1e-9))
+        units = max(1, math.ceil(span / unit - 1e-9))
+        self.billed_units += units
+        if self.param("bill_to"):
+            self.ctx.levels.add(self.param("bill_to"), units, self.now)
 
     def _finish(self, st: _JobState):
         job = st.job

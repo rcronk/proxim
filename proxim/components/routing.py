@@ -85,7 +85,8 @@ class FanOut(Component):
         if pol == "rules":
             for expr, to in self._rules:
                 try:
-                    if expr.evaluate({"item": item, "state": self.state, "params": self._params_ns}, rng=self.rng):
+                    if expr.evaluate({"item": item, "state": self.state, "params": self._params_ns, "now": self.now,
+                                      "levels": self.ctx.levels}, rng=self.rng):
                         return to
                 except ExpressionError as e:
                     raise ModelError(f"{self.full_name}: {e}") from None

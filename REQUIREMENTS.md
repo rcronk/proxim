@@ -138,6 +138,9 @@ else v2; "May" is later.
 - CMP-15 Should (added 2026-12-26): a model has levels, amounts that components add to (`add`) and
   expressions read (`levels.<name>`): how much is stored, how much of an allowance is used. A
   service time can depend on one, and each is reported (final, mean, max) and is a metric.
+- CMP-16 Should (added 2026-12-26): a level may go back to its start every period (`reset_every`),
+  so expressions and rules read this period's amount, and the run reports what was added in each
+  period.
 - CMP-9 Must validate a model before running: unconnected required ports,
   unit mismatches, unknown parameters, cycles where disallowed.
 
@@ -240,6 +243,10 @@ proposed spec via DST-3.
   server-hour provided, per server-hour busy and per item for components and resources; a
   value per completed item and a holding cost per item-hour for item kinds. Cost figures are
   metrics like any other.
+- ANA-8 Should (added 2026-12-26): price an allowance: an amount of a level included in each
+  period, with what is added beyond it paid for by the unit (`costs.allowances`). A period
+  covered in part has its share of the included amount. A Pipeline's billed units can fill the
+  level (`bill_to`).
 
 ### 5.9 Validation loop (VAL)
 
@@ -452,7 +459,7 @@ with one change: also fit a slowdown that levels off):
   left-out depth within 6.4% on average and the levelling form within 12.1%, so the line stays.
 ## 10. Implementation status
 
-Where it stands (2026-12-26, audited by requirement): of the 85 functional requirements 84 are
+Where it stands (2026-12-26, audited by requirement): of the 87 functional requirements 86 are
 done and one is not started by choice (SIL-8, hardware-in-the-loop, a May). Of the seven
 non-functional ones six are met and one is partly met (NFR-4). The NeXosim backend and a GUI
 are "Later" and not started. The table below names, for each requirement, tests that show it;
@@ -512,6 +519,7 @@ CPython and uv.
 | CMP-13 | Should | Done | `tests/test_seize_set.py::test_cmp13_a_slot_is_held_from_seize_to_release`; `tests/test_seize_set.py::test_cmp13_two_slots_share_the_resource_behind_them`; `tests/test_seize_set.py::test_cmp13_a_sink_gives_back_what_an_item_still_holds` | Asked for by the NOMAD embedding queue: a queue worker's slot held across extraction, embedding and a pause. |
 | CMP-14 | Should | Done | `tests/test_seize_set.py::test_cmp14_a_job_goes_round_a_counted_number_of_times`; `tests/test_seize_set.py::test_cmp14_jobs_that_rejoin_the_back_take_turns` | Asked for by the same: a job that does one batch and puts its continuation at the back of the queue. |
 | CMP-15 | Should | Done | `tests/test_seize_set.py::test_cmp15_a_level_fills_and_slows_the_work_that_fills_it`; `tests/test_seize_set.py::test_cmp15_a_level_can_start_part_full_and_be_overridden_and_survives_yaml` | Asked for by the same: the vector store slows as it grows past what memory holds. |
+| CMP-16 | Should | Done | `tests/test_allowances.py::test_cmp16_a_level_goes_back_to_its_start_every_period`; `tests/test_allowances.py::test_cmp16_a_rule_reads_this_periods_amount_so_work_stops_when_the_allowance_is_used` | The reset is applied when the level is next read or added to, so it adds no events and a model that runs to its end still does. FanOut rules now read `levels` and `now`. |
 | CMP-9 | Must | Done | `tests/test_model.py::test_validate_reports_problems`; `tests/test_components.py::test_unknown_param_and_unit_mismatch_rejected`; `tests/test_pipeline.py::test_pipeline_rejects_cyclic_or_unknown_deps` | Cycles are refused among a Pipeline's steps; a loop between components is allowed (retries, closed loops). |
 | CMP-10 | Should | Done | `tests/test_availability.py::test_cmp10_a_server_breaks_down_and_is_repaired`; `tests/test_availability.py::test_cmp10_the_job_in_service_resumes_or_restarts`; `tests/test_availability.py::test_cmp10_servers_break_each_on_their_own_or_all_together` |  |
 | CMP-11 | Should | Done | `tests/test_availability.py::test_cmp11_a_day_shift_spreads_a_batch_over_the_week`; `tests/test_availability.py::test_cmp11_the_job_in_hand_is_finished_or_paused_at_the_end_of_a_shift`; `tests/test_availability.py::test_cmp11_a_shift_may_staff_fewer_servers` |  |
@@ -550,6 +558,7 @@ CPython and uv.
 | ANA-5 | Must | Done | `tests/test_analysis.py::test_markdown_and_json_reports`; `tests/test_requirements_audit.py::test_ana5_charts_are_written_as_png` | The charts had no test until this audit. |
 | ANA-6 | Should | Done | `tests/test_analysis.py::test_stability_flags_overloaded_system` |  |
 | ANA-7 | Should | Done | `tests/test_costing.py::test_ana7_a_batch_is_priced_from_its_hours_items_and_waiting`; `tests/test_advise.py::test_ana7b_an_amount_carries_its_source_and_range`; `tests/test_advise.py::test_ana7c_value_falls_with_lateness`; `tests/test_billing.py::test_a_short_job_is_billed_a_whole_minute_and_a_long_one_rounds_up` |  |
+| ANA-8 | Should | Done | `tests/test_allowances.py::test_ana8_an_allowance_prices_only_what_goes_over_in_each_period`; `tests/test_allowances.py::test_ana8_a_period_covered_in_part_has_its_share_of_what_is_included`; `tests/test_allowances.py::test_ana8_a_pipelines_billed_units_go_to_a_level_and_an_allowance_prices_them`; `tests/test_allowances.py::test_ana8_the_ci_minutes_of_home_projects_as_an_allowance` | Figures worked by hand in the tests. |
 | VAL-1 | Must | Done | `tests/test_validation.py::test_compare_to_measurements_reports_errors_per_metric` |  |
 | VAL-2 | Must | Done | `tests/test_validation.py::test_calibrate_recovers_service_time_scale` |  |
 | VAL-3 | Must | Done | `tests/test_validation.py::test_prediction_record_and_check` |  |
@@ -1880,3 +1889,37 @@ wrong in the engine, because the machine was busy with other work (load average 
 a reference loop just before and after the engine and holds the engine to 0.05 events per
 reference operation (0.064 to 0.072 measured at that load); the 100,000 floor is held too when
 the machine is not busy. Still open under NFR-4: no comparison against the last run's figure.
+
+### Budgets and allowances (2026-12-26)
+
+Asked for by the user's direction ("set up costs and budgets"): a plan that includes an amount a
+month and charges for the rest could be priced only outside the model, by a script that ran 40
+separate months and counted those over 2,000 (`examples/home_projects_ci_minutes.py`).
+
+| Added | What it is |
+|---|---|
+| `levels: {name: {start: 0, reset_every: 30 d}}` (CMP-16) | A level that goes back to its start each period; `levels.<name>` is then this period's amount, which a rule can act on (stop when the month's amount is used). |
+| `costs.allowances.<level>: {included, over_per_unit}` (ANA-8) | Only the excess in each period is paid for; it is part of `cost.spend`. A part period has its share of the included amount. |
+| `bill_to` on a Pipeline | Each job's billed units go to a level. |
+
+Decisions: the reset is lazy (applied when the level is next read or added to), so no event is
+scheduled and a finite model still runs to its end. An allowance prices what is *added*, not the
+level's value, so a level that starts part full does not count its start as use. A part period is
+pro rata, not full: otherwise a six-day run against a monthly allowance would never go over, and
+`advise`, which scales a run's cost to a month, would be wrong by the whole allowance.
+
+Checked on the home-projects CI (`examples/home_projects_ci_allowance.py`; the model file itself
+is unchanged, the level, `bill_to` and allowance are added in memory). One run of 40 months:
+
+| Option | Minutes a month | Months over 2,000 | Excess a year | At 0.008 USD a minute |
+|---|---|---|---|---|
+| Before 23 December: every tap runs invariants | 2,629 | 98% | 7,617 | 60.93 |
+| Now: taps skip invariants | 1,835 | 28% | 739 | 5.91 |
+| Now, and tests on the pull request only | 1,178 | 0% | 0 | 0.00 |
+| Now, and invariants on pull requests and daily only | 1,396 | 2% | 4 | 0.04 |
+
+The months script gave 2,593 (98%) and 1,795 (25%) for the first two, from 40 separate months;
+the two agree within the spread between months. The price of a minute beyond the plan is an
+assumption with a range (0.006 to 0.008), marked as such in the ledger; the minutes are what the
+model is fitted to. What it shows: as things are now, going over costs about 6 USD a year, so no
+further cut to the workflows pays for itself on money alone.

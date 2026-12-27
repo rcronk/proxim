@@ -118,42 +118,94 @@ RESOURCE_FIELDS = {
 
 
 def read_levels(raw: Any) -> dict[str, float]:
-    """`levels: {stored: 0, allowance: 2000}`: each name with the amount it starts at."""
+    """`levels: {stored: 0, minutes: {start: 0, reset_every: 30 d}}`: each name with the amount it starts at."""
+    return _read_levels(raw)[0]
+
+
+def read_level_resets(raw: Any) -> dict[str, float]:
+    """The levels that go back to their start every so often (`reset_every`), with that period in seconds."""
+    return _read_levels(raw)[1]
+
+
+def _read_levels(raw: Any) -> tuple[dict[str, float], dict[str, float]]:
     if raw is None:
-        return {}
+        return {}, {}
     if not isinstance(raw, dict):
         raise ModelError(f"levels: expected a mapping of names to starting amounts, got {raw!r}")
-    out = {}
+    out, resets = {}, {}
     for name, v in raw.items():
         if not str(name).isidentifier():
             raise ModelError(f"levels: {name!r} is read in expressions as levels.<name>, so it must be a plain name "
                              f"(letters, digits and _)")
+        if isinstance(v, dict):
+            extra = set(v) - {"start", "reset_every"}
+            if extra:
+                raise ModelError(f"levels.{name}: unknown key {sorted(extra)[0]!r} (a level is an amount, or "
+                                 f"{{start: 0, reset_every: 30 d}})")
+            every = v.get("reset_every")
+            if every is not None:
+                try:
+                    resets[str(name)] = float(to_base(every, "time"))
+                except (TypeError, ValueError, UnitError):
+                    raise ModelError(f"levels.{name}.reset_every: {every!r} is not a length of time (like 30 d)") from None
+                if resets[str(name)] <= 0:
+                    raise ModelError(f"levels.{name}.reset_every: a period of {every!r} is none; leave it out for a "
+                                     f"level that never goes back")
+            v = v.get("start", 0)
         try:
             out[str(name)] = float(parse_quantity(v).value) if isinstance(v, str) else float(v)
         except (TypeError, ValueError, UnitError):
             raise ModelError(f"levels.{name}: the starting amount must be a number, got {v!r}") from None
-    return out
+    return out, resets
 
 
 class Levels:
     """The model's levels: amounts that components add to and expressions read as `levels.<name>` (how much is
-    stored, how much of an allowance is used). They are state, so a warm-up does not put them back."""
+    stored, how much of an allowance is used). They are state, so a warm-up does not put them back. A level with
+    `reset_every` goes back to its start at each multiple of that period, so it reads as this period's amount."""
 
-    def __init__(self):
+    def __init__(self, engine=None):
         object.__setattr__(self, "_m", {})
+        object.__setattr__(self, "_engine", engine)
+        object.__setattr__(self, "_start", {})
+        object.__setattr__(self, "_every", {})
+        object.__setattr__(self, "_period", {})      # the period each resetting level was last seen in
+        object.__setattr__(self, "_added", {})       # name -> {period: what was added in it}, since the warm-up
+        object.__setattr__(self, "_since", 0.0)
 
-    def define(self, name: str, initial: float, now: float) -> None:
+    def define(self, name: str, initial: float, now: float, reset_every: float | None = None) -> None:
         self._m[name] = LevelMonitor(now, initial=float(initial))
+        self._start[name] = float(initial)
+        self._added[name] = {}
+        if reset_every:
+            self._every[name] = float(reset_every)
+            self._period[name] = int(now // reset_every)
+
+    def _roll(self, name: str, now: float) -> int:
+        """Put a resetting level back to its start if a period has ended since it was last looked at."""
+        every = self._every.get(name)
+        if every is None:
+            return 0
+        k = int(now // every)
+        if k != self._period[name]:
+            self._m[name].record((self._period[name] + 1) * every, self._start[name])
+            self._period[name] = k
+        return k
 
     def __getattr__(self, name: str) -> float:
         m = object.__getattribute__(self, "_m")
         if name not in m:
             raise AttributeError(f"no level named {name!r}; the model's levels are {sorted(m) or 'none'}")
+        engine = object.__getattribute__(self, "_engine")
+        if engine is not None:
+            self._roll(name, engine.now)
         return m[name].current
 
     def add(self, name: str, amount: float, now: float) -> None:
+        k = self._roll(name, now)
         m = self._m[name]
         m.record(now, m.current + amount)
+        self._added[name][k] = self._added[name].get(k, 0.0) + amount
 
     def __contains__(self, name: str) -> bool:
         return name in self._m
@@ -162,12 +214,28 @@ class Levels:
         return sorted(self._m)
 
     def reset(self, now: float) -> None:
-        for m in self._m.values():
+        for name, m in self._m.items():
+            self._roll(name, now)
             m.reset(now)
+            self._added[name] = {}
+        object.__setattr__(self, "_since", now)
 
     def stats(self, now: float) -> dict:
-        return {name: {"final": m.current, "mean": m.time_weighted_mean(now), "max": m.max,
-                       "series": downsample(m.series())} for name, m in self._m.items()}
+        out = {}
+        for name, m in self._m.items():
+            self._roll(name, now)
+            added = self._added[name]
+            d = {"final": m.current, "mean": m.time_weighted_mean(now), "max": m.max,
+                 "series": downsample(m.series()), "added": sum(added.values())}
+            every = self._every.get(name)
+            if every:
+                d["reset_every"] = every
+                d["periods"] = [{"start": max(k * every, self._since), "end": min((k + 1) * every, now),
+                                 "added": added.get(k, 0.0)}
+                                for k in range(int(self._since // every), int(now // every) + 1)
+                                if min((k + 1) * every, now) > max(k * every, self._since)]
+            out[name] = d
+        return out
 
 
 class SimContext:
@@ -177,7 +245,7 @@ class SimContext:
         self.engine = engine
         self.model_name = model_name
         self.resources: dict[str, Any] = {}
-        self.levels = Levels()
+        self.levels = Levels(engine)
         self.components: dict[str, Component] = {}
         self._next_id = 0
         self.wip: dict[str, LevelMonitor] = {}
@@ -319,6 +387,7 @@ class Model:
         self.connections: list[Connection] = []
         self.resources: dict[str, dict[str, Any]] = {}
         self.levels: dict[str, float] = {}       # name -> the amount it starts at
+        self.level_resets: dict[str, float] = {} # name -> the period after which it goes back to its start
         self.library_dirs: list[str] = []
         self.library_base: str | None = None      # where relative library_dirs were resolved from
         self.costs: dict[str, Any] | None = None  # what things cost and items are worth (ANA-7, proxim/costing.py)
@@ -478,7 +547,7 @@ class Model:
         problems += self._held_and_level_problems(flat)
         shared = {full: comp.values["resource"] for full, comp in flat.items()
                   if "resource" in comp.param_specs and comp.values.get("resource")}
-        for text in costing.check_names(self.costs, flat, self.resources, shared):
+        for text in costing.check_names(self.costs, flat, self.resources, shared, self.levels):
             problems.append(Problem("error", "costs", text))
         kinds = {str(c.values.get("kind").value if hasattr(c.values.get("kind"), "value") else c.values.get("kind"))
                  for c in flat.values() if "kind" in c.param_specs and c.values.get("kind") is not None}
@@ -523,6 +592,12 @@ class Model:
                 m = difflib.get_close_matches(name, list(self.levels), n=1)
                 return (f"; did you mean {m[0]!r}?" if m else "") + f" (levels: {', '.join(self.levels) or 'none declared'})"
 
+            to = c.raw_values.get("bill_to") if c.type_name == "Pipeline" else None
+            if to is not None and to not in self.levels:
+                out.append(Problem("error", full, f"bill_to names {to!r}, which is not one of the model's levels{near(str(to))}"))
+            elif to is not None and c.values.get("bill_by") is None:
+                out.append(Problem("error", full, "bill_to adds a job's billed units to a level, and nothing is billed: "
+                                                  "give bill_by, the unit a job's running time is billed in"))
             adds = c.raw_values.get("add")
             for name in (adds if isinstance(adds, dict) else {}):
                 if name not in self.levels:
@@ -620,7 +695,7 @@ class Model:
             else:
                 ctx.resources[name] = CountedResource(engine, name, spec.get("capacity", 1), spec.get("preemptive", False))
         for name, initial in self.levels.items():
-            ctx.levels.define(name, initial, engine.now)
+            ctx.levels.define(name, initial, engine.now, self.level_resets.get(name))
         fresh = {name: c.clone() for name, c in self.components.items()}
         flat, conns = self._flatten(fresh)
         for full, comp in flat.items():
@@ -685,8 +760,9 @@ class Model:
             wip[kind] = {"mean": m.time_weighted_mean(now), "max": m.max, "current": m.current,
                          "series": downsample(m.series())}
         total = sum(ctx.completed.values())
+        level_stats = ctx.levels.stats(now)
         cost = costing.compute(self.costs, components, resources, items, wip, measured,
-                               {kind: m.values for kind, m in ctx.latency.items()})
+                               {kind: m.values for kind, m in ctx.latency.items()}, levels=level_stats)
         try:
             model_dict = self.to_dict()
         except ModelError:
@@ -696,7 +772,7 @@ class Model:
                        end_time=now, measured_time=measured, components=components, resources=resources,
                        items=items, wip=wip, throughput=(total / measured) if measured > 0 else 0.0,
                        event_log=engine.event_log, last_completion=ctx.last_completion,
-                       random_streams=engine.streams.drawn(), cost=cost, levels=ctx.levels.stats(now))
+                       random_streams=engine.streams.drawn(), cost=cost, levels=level_stats)
 
     # -- serialization (CMP-8) -----------------------------------------------
     def to_dict(self) -> dict[str, Any]:
@@ -708,7 +784,8 @@ class Model:
         if self.resources:
             d["resources"] = copy.deepcopy(self.resources)
         if self.levels:
-            d["levels"] = dict(self.levels)
+            d["levels"] = {name: ({"start": v, "reset_every": self.level_resets[name]} if name in self.level_resets else v)
+                           for name, v in self.levels.items()}
         d["components"] = [c.to_dict() for c in self.components.values()]
         d["connections"] = [c.to_dict() for c in self.connections]
         if self.costs:
@@ -744,7 +821,7 @@ class Model:
             spec = dict(spec)
             kind = spec.pop("kind", "counted")
             m.add_resource(name, kind=kind, **spec)
-        m.levels = read_levels(d.get("levels"))
+        m.levels, m.level_resets = _read_levels(d.get("levels"))
         m.costs = costing.read(d.get("costs"))
         for c in d.get("components") or []:
             m.add(component_from_dict(_replay_from_file(c, base_dir)))
@@ -798,7 +875,9 @@ class Model:
                 if len(parts) != 2 or parts[1] not in (d.get("levels") or {}):
                     raise ModelError(f"override {path!r}: unknown level; the model's levels are "
                                      f"{sorted(d.get('levels') or {}) or 'none'}")
-                d["levels"] = {**d["levels"], **read_levels({parts[1]: value})}
+                was = d["levels"][parts[1]]
+                start = read_levels({parts[1]: value})[parts[1]]     # the amount it starts at; its period stays
+                d["levels"] = {**d["levels"], parts[1]: {**was, "start": start} if isinstance(was, dict) else start}
                 continue
             if parts[0] == "resources":
                 if len(parts) != 3 or parts[1] not in (d.get("resources") or {}):
