@@ -132,14 +132,18 @@ def _same_for_every_seed(result: dict) -> bool:
         c.get("type") == "ExternalCall" for c in (result.get("components") or {}).values())
 
 
-def _execute(jobs: list[tuple[dict, dict, int, dict]], parallel: bool, workers: int | None) -> list[dict]:
+def _execute(jobs: list[tuple[dict, dict, int, dict]], parallel: bool, workers: int | None,
+             draws_at_random: bool = False) -> list[dict]:
     """Run the jobs and return their results in order. Jobs that differ only in their seed are run once when
-    the first of them drew nothing at random: its result stands for the others."""
+    the first of them drew nothing at random: its result stands for the others. A caller that already knows the
+    model draws at random says so, and all the jobs then run together and not in two waves."""
     tell = on_progress
     out: list[dict | None] = [None] * len(jobs)
     groups: dict[tuple, list[int]] = {}
     for i, (model_dict, overrides, _seed, config) in enumerate(jobs):
         groups.setdefault((id(model_dict), id(overrides), json.dumps(config, sort_keys=True, default=str)), []).append(i)
+    if draws_at_random:
+        groups = {(i,): [i] for i in range(len(jobs))}
     first = [g[0] for g in groups.values()]
     rest = [i for g in groups.values() for i in g[1:]]
     done = 0

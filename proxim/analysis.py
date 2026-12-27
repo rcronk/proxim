@@ -75,6 +75,22 @@ def knobs_for(model: Model) -> list[dict[str, Any]]:
             continue
         out.append({"path": p["path"], "component": p["component"], "param": p["param"], "type": p["type"],
                     "kind": kind, "value": value})
+    # a part staffed by shifts: each window's number on duty is a knob of its own, and the plain capacity is one
+    # only where some window still takes its number from it
+    for name, c in model.components.items():
+        windows = c.raw_values.get("shifts") if hasattr(c, "raw_values") else None
+        if not isinstance(windows, list):
+            continue
+        plain = c.raw_values.get("capacity", 1)
+        own = [isinstance(w, dict) and w.get("capacity") is not None for w in windows]
+        if all(own):
+            out = [k for k in out if k["path"] != f"{name}.capacity"]
+        for i, w in enumerate(windows):
+            n = w.get("capacity", plain) if isinstance(w, dict) else plain
+            if isinstance(n, (int, float)) and not isinstance(n, bool):
+                out.append({"path": f"{name}.shifts.{i}.capacity", "component": name, "param": f"shifts.{i}.capacity",
+                            "type": c.type_name, "kind": "increment", "value": n,
+                            "within": (f"{name}.capacity", plain)})
     return out
 
 
@@ -87,7 +103,10 @@ def override_for(knob: dict[str, Any], speedup: float = 0.2, capacity_delta: int
     if kind == "increment":
         v = knob["value"]
         new = v + capacity_delta
-        return {knob["path"]: int(new) if float(new).is_integer() else new}
+        new = int(new) if float(new).is_integer() else new
+        if knob.get("within") and new > knob["within"][1]:          # a window may not have more than the part holds
+            return {knob["within"][0]: new, knob["path"]: new}
+        return {knob["path"]: new}
     raise ValueError(f"unknown knob kind {kind!r}")
 
 

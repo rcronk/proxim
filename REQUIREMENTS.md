@@ -2190,3 +2190,63 @@ the bikes it brings in the morning are in the way in the evening, and the ones i
 the next morning. A rule that looked at the hour as well as the rack might do better; a level's
 rule cannot say that yet. The prices are assumptions, so the finding is "tending by threshold costs
 more than it saves here", not a figure.
+
+### Hardware in the loop: a real disk as a part (SIL-8, 2026-12-27)
+
+The user's direction: a real piece of hardware should snap in where a simulated part is. Until now
+real calls were made one at a time, which is right for a function and wrong for a device, whose
+behaviour under several requests at once is the thing to learn.
+
+| Added | What it does | Test |
+|---|---|---|
+| `overlap: true` on a real part | Under wall-clock pacing each slot calls on its own thread (a `command` gets a process per slot) while the clock keeps going; the item leaves at the simulated moment the call came back. A reported `duration` is kept as the device's own time. | `tests/test_hardware.py` |
+| `device:` | A serial port or character device: a line out, a line back, `send` as the line's text, `baud`, `timeout`. Tested against a pseudo-terminal; no physical serial device was to hand. | `test_sil8_a_device_on_a_serial_line_stands_in_for_a_component` |
+| `examples/real_disk.py` | Each item is one direct read, or one write waited on until stored, on a test file in a directory that must be named. | `tests/test_disk_in_the_loop.py` |
+
+The study (`examples/disk_in_the_loop.py`, figures in `examples/data/disk_in_the_loop.json`): a
+file store reading 1 MiB objects from this machine's disk, up to 16 at once, arrivals at random.
+Time in the disk, mean and 95th percentile in ms:
+
+| Reads a second | First guess (16 slots, the time one read takes alone) | The real disk in the loop | Put right | In the real disk at once |
+|---|---|---|---|---|
+| 300 | 0.98, 1.37 | 1.58, 3.28 | 1.51, 2.17 | 0.5 |
+| 600 (fitted) | 0.99, 1.39 | 1.57, 3.35 | 1.68, 2.57 | 0.9 |
+| 1,200 | 0.99, 1.48 | 2.13, 4.72 | 2.17, 3.55 | 2.5 |
+| 1,800 (fitted) | 0.99, 1.39 | 2.92, 5.66 | 2.96, 4.97 | 5.2 |
+
+- The first guess is 38% to 66% too fast: a read is slower with others in the disk and slower
+  when reads come spaced out than back to back, and the guess has neither.
+- Put right is the same part with a read taking 1.1 + 0.30 for each read in the disk, times what
+  it takes alone; the two numbers were fitted at 600 and 1,800 a second. At the two rates it never
+  saw its mean is 4% under and 2% over the real disk. Its 95th percentile is still a quarter to a
+  third under: the real disk has a longer tail than the one-at-a-time times give.
+- The limit of the method, measured: the trip to the device and back (a thread, a process, a
+  pipe, and the paced engine itself) adds about 2.3 ms a read up to 600 a second, 4 ms at 1,200
+  and 20 ms at 1,800, where the engine is near what it can pace. An empty call through the same
+  path costs 0.3 ms. So this suits devices that take milliseconds, to about a thousand requests a
+  second; the times above are the device's own, taken inside the process that talks to it.
+- A first version called the disk from threads of the engine's own process; the times it gave
+  were inflated by the threads waiting on each other, and it showed the disk falling over at 800
+  a second, which it does not. One process per slot fixed that. The disk also varies from run to
+  run (0.9 to 1.6 ms for a read alone), being a virtual disk under another system.
+- The home server's spinning disk would be a better subject. This session may only read there;
+  running a test on it is the user's decision.
+
+### Cold-drive round 17: four kinds of system (2026-12-27)
+
+Four fresh agents each modelled a common kind of system from the README alone: an emergency
+department, a call centre, a warehouse, a web service under retries. The machine was rebooted
+part-way; the emergency department finished, the other three reported from what they had. Their
+hand calculations agreed with the runs where they made them (Erlang-A abandonment 6.94% against
+6.80%; warehouse pick hours 161.1 against 161.2; web-service mean latency 213 ms both ways). The
+retry model showed what it was built to show: retries turned a ten-minute slowdown into a storm
+that lasted to the end of the run; a retry budget or shedding at the gateway ended it.
+
+| Found | Fixed | Test |
+|---|---|---|
+| An item served once and back in the same Server's queue was taken out by the first visit's patience clock (181 of 181 leavers in the agent's probe). | Each wait has its own clock. | `test_cmp12_a_second_visit_has_its_own_patience` |
+| Seize had no patience: patients waited 14.7 days for a bed. | `patience` and a `left` port on Seize. | `test_cmp13_an_item_waits_for_a_unit_only_as_long_as_its_patience` |
+| 28,605 waiting at a Seize: 4.4M events took 366 s. SimPy's line sorts itself for every request that joins. | The line puts a newcomer in its place: 30,000 waiting took 37 s, now 1.5 s. | `test_nfr_a_long_line_for_a_resource_keeps_its_order_without_being_sorted_again` |
+| `optimize --method bayesian` and `advise` ran one setting at a time (4 to 12 minutes; `experiment` did as many runs in half a minute). | Settings go to the worker pool in batches, and seeds are checked for sameness once, not for every batch. A 32-trial search on the bike station: about 270 s before, 32 s now. | `tests/test_optimize.py`, `tests/test_advise.py` |
+| `sensitivity` tried only `capacity` on a part staffed by shifts and reported "no measurable effect". | Each window's number on duty is a knob (raising the part's capacity with it where needed). | `test_ana_sensitivity_tries_each_shift_windows_number_on_duty` |
+| `experiment`, `sensitivity` and `optimize` had no `--override`. | They have. | same test |

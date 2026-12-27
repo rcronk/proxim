@@ -7,8 +7,8 @@ and up to 16 are in the disk at once. Three versions of the disk part, the rest 
   first guess   a Server with 16 slots whose service time is what one read alone was measured to take
   the real disk examples/real_disk.py in the loop (`overlap: true`, the run paced to the wall clock),
                 so the disk itself decides how long 5 or 16 reads at once take
-  put right     a part that shares a fixed number of bytes a second among the reads in it, the number
-                fitted to the real disk at one rate and then checked at the rates it never saw
+  put right     the first guess with a read slowed by the number of reads in the disk with it, the two
+                numbers of that fitted to the real disk at two rates and checked at the two it never saw
 
     uv run python examples/disk_in_the_loop.py DIRECTORY [seconds at each rate, default 10]
 
@@ -25,8 +25,8 @@ from real_disk import RealDisk                                                  
 from proxim.model import Model                                                  # noqa: E402
 
 MIB = 1024 * 1024
-RATES = [200, 400, 600, 800]            # reads a second
-FIT_AT = 600
+RATES = [300, 600, 1200, 1800]          # reads a second
+FIT_AT = (600, 1800)
 SLOTS = 16
 
 
@@ -40,17 +40,23 @@ def store(rate: float, disk: dict) -> Model:
 
 
 def figures(r) -> dict:
-    lat = r.components["served"]["latency"]
-    return {"per_s": lat["count"] / r.end_time, "mean_ms": lat["mean"] * 1e3,
-            "p95_ms": lat["p95"] * 1e3, "in_disk_mean": (r.components["disk"].get("busy") or {}).get("mean")}
+    """Time in the disk: what the real disk itself reports, or for a simulated one the time through the model
+    (the disk is its only part). `through_ms` is arrival to departure, which for the real disk has the trip to
+    the device and back in it."""
+    lat, disk = r.components["served"]["latency"], r.components["disk"]
+    own = disk["service"] if disk.get("type") == "ExternalCall" else lat
+    return {"per_s": lat["count"] / r.end_time, "mean_ms": own["mean"] * 1e3, "p95_ms": own["p95"] * 1e3,
+            "through_ms": lat["mean"] * 1e3, "in_disk_mean": lat["count"] / r.end_time * own["mean"]}
 
 
 def first_guess(alone: list[float]) -> dict:
     return {"type": "Server", "params": {"capacity": SLOTS, "service_time": {"dist": "empirical", "samples": alone}}}
 
 
-def put_right(bytes_per_s: float) -> dict:
-    return {"type": "ProcessorSharingServer", "params": {"rate": bytes_per_s, "work_from": "size"}}
+def put_right(alone: list[float], base: float, per_read: float) -> dict:
+    """The same 16 slots, but a read takes `base + per_read * (reads in the disk)` times what it takes alone."""
+    return {"type": "Server", "params": {"capacity": SLOTS, "service_time": {"dist": "empirical", "samples": alone},
+                                         "load_factor": {"expr": f"{base} + {per_read} * state.busy"}}}
 
 
 def main() -> None:
@@ -63,27 +69,35 @@ def main() -> None:
           f"{SLOTS / statistics.mean(alone):,.0f} reads a second")
     real = {}
     for rate in RATES:
-        m = store(rate, {"type": "ExternalCall", "params": {"fn": disk, "concurrency": SLOTS, "overlap": True}})
+        m = store(rate, {"type": "ExternalCall", "params": {
+            "command": [sys.executable, str(Path(__file__).parent / "real_disk.py")], "env": {"PROXIM_DISK_DIR": directory},
+            "concurrency": SLOTS, "overlap": True}})
         real[rate] = figures(m.run(duration=seconds, seed=1, realtime_factor=1.0))
-    guess = {rate: figures(store(rate, first_guess(alone)).run(duration=120, seed=1)) for rate in RATES}
+    guess = {rate: figures(store(rate, first_guess(alone)).run(duration=30, seed=1)) for rate in RATES}
 
-    # one number to fit: the bytes a second the disk shares out, from the real run at one rate
-    def miss(b: float) -> float:
-        return abs(figures(store(FIT_AT, put_right(b)).run(duration=20, seed=1))["mean_ms"] - real[FIT_AT]["mean_ms"])
-    lo, hi = 0.3 * MIB / statistics.mean(alone), 3.0 * MIB / statistics.mean(alone)
-    grid = [lo + (hi - lo) * i / 40 for i in range(41)]
-    best = min(grid, key=miss)
-    right = {rate: figures(store(rate, put_right(best)).run(duration=120, seed=1)) for rate in RATES}
-    print(f"put right: the disk shares out {best / MIB:,.0f} MiB a second (fitted at {FIT_AT} reads a second)\n")
-    print("| reads a second | first guess: mean, p95 (ms) | real disk: mean, p95 (ms) | put right: mean, p95 (ms) | in the real disk at once |")
+    # two numbers to fit, on the real runs at two of the rates; the other two rates are then a check
+    def miss(pair: tuple[float, float]) -> float:
+        return sum(abs(figures(store(rate, put_right(alone, *pair)).run(duration=4, seed=1))["mean_ms"] / real[rate]["mean_ms"] - 1)
+                   for rate in FIT_AT)
+    grid = [(1.0 + 0.1 * i, 0.05 * j) for i in range(11) for j in range(13)]
+    base, per_read = min(grid, key=miss)
+    right = {rate: figures(store(rate, put_right(alone, base, per_read)).run(duration=30, seed=1)) for rate in RATES}
+    print(f"put right: a read takes {base:.1f} + {per_read:.2f} for each read in the disk, times what it takes alone "
+          f"(fitted at {FIT_AT[0]} and {FIT_AT[1]} reads a second)\n")
+    print("| reads a second | first guess: mean, p95 (ms in the disk) | real disk: mean, p95 | put right: mean, p95 | in the real disk at once |")
     print("|---|---|---|---|---|")
     for rate in RATES:
         g, h, p = guess[rate], real[rate], right[rate]
-        mark = " (fitted here)" if rate == FIT_AT else ""
+        mark = " (fitted here)" if rate in FIT_AT else ""
         print(f"| {rate}{mark} | {g['mean_ms']:.2f}, {g['p95_ms']:.2f} | {h['mean_ms']:.2f}, {h['p95_ms']:.2f} | "
               f"{p['mean_ms']:.2f}, {p['p95_ms']:.2f} | {h['in_disk_mean']:.1f} |")
-    out = {"one_read_alone_ms": statistics.mean(alone) * 1e3, "shared_mib_per_s": best / MIB, "seconds_each": seconds,
+    out = {"one_read_alone_ms": statistics.mean(alone) * 1e3, "base": base, "per_read_in_the_disk": per_read, "seconds_each": seconds,
            "rates": {str(k): {"first_guess": guess[k], "real": real[k], "put_right": right[k]} for k in RATES}}
+    trip = statistics.mean(real[k]["through_ms"] - real[k]["mean_ms"] for k in RATES)
+    print(f"\nThe trip to the device and back (a thread, a process and a pipe) added {trip:.2f} ms a read on top of "
+          f"these, more at the higher rates: this way of putting hardware in suits devices that take milliseconds, "
+          f"up to a couple of thousand requests a second.")
+    out["trip_ms"] = trip
     print("\n" + json.dumps(out))
 
 

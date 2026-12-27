@@ -521,3 +521,29 @@ def test_cmp12_a_second_visit_has_its_own_patience():
     r = m.run(duration=400)
     assert r.components["desk"]["left"] == 0
     assert r.components["done"]["in_count"] == 3
+
+
+def test_ana_sensitivity_tries_each_shift_windows_number_on_duty(capsys):
+    # round 17: a desk staffed by two windows; the busy morning is short of hands, the afternoon is not.
+    # Sensitivity used to try only `capacity`, which both windows override, and report "no measurable effect".
+    from proxim import analysis
+    from proxim.model import Model
+    m = Model.from_dict({"name": "desk", "components": [
+        {"name": "calls", "type": "Source", "params": {"interarrival": {"dist": "exponential", "mean": "2 min"},
+                                                         "profile": [0] * 8 + [3] * 4 + [1] * 4 + [0] * 8}},
+        {"name": "agents", "type": "Server", "params": {"service_time": {"dist": "exponential", "mean": "10 min"}, "capacity": 6,
+                                                         "shifts": [{"from": "08:00", "to": "12:00", "capacity": 6},
+                                                                    {"from": "12:00", "to": "16:00", "capacity": 6}]}},
+        {"name": "done", "type": "Sink"}],
+        "connections": [{"from": "calls", "to": "agents"}, {"from": "agents", "to": "done"}]})
+    paths = [k["path"] for k in analysis.knobs_for(m)]
+    assert "agents.shifts.0.capacity" in paths and "agents.shifts.1.capacity" in paths
+    assert "agents.capacity" not in paths                    # every window has its own number: this one does nothing
+    out = analysis.sensitivity(m, {"duration": "10 d"}, "components.agents.wait.mean", replications=3)
+    rank = {r["path"]: r for r in out["ranking"]}
+    assert rank["agents.shifts.0.capacity"]["improvement"] > 0 and rank["agents.shifts.1.capacity"]["improvement"] > 0
+    assert rank["agents.shifts.0.capacity"]["change"] == 7          # one more on duty in that window
+    from proxim.cli import main
+    assert main(["sensitivity", "examples/cafe_milk.yaml", "--duration", "1 d", "--replications", "1",
+                 "--objective", "cost.spend", "--override", "levels.milk.reorder.at=8"]) == 0
+    capsys.readouterr()

@@ -229,10 +229,27 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
     rng = np.random.default_rng(seed)
     seen: set[str] = set()
 
+    model_dict = model.to_dict()
+    random_seen: list[bool] = []
+    seeds = [base_seed + i for i in range(replications)]
+
+    def evaluate_many(many: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Several settings at once: all their runs go to the worker pool together, so a search uses every core
+        and not only as many as it has replications."""
+        from .experiments import ReplicationSet, Scenario, _execute
+        each = [ps.to_overrides(values) for values in many]
+        jobs = [(model_dict, overrides, s, cfg.to_dict()) for overrides in each for s in seeds]
+        got = _execute(jobs, parallel, workers, draws_at_random=bool(random_seen))
+        n = len(seeds)
+        if n > 1 and not any("stands_for_seed" in g for g in got):
+            random_seen.append(True)        # seeds give different runs: later batches need not find that out again
+        return [finish(values, overrides, ReplicationSet(Scenario("trial", overrides), seeds, got[i * n:(i + 1) * n]))
+                for i, (values, overrides) in enumerate(zip(many, each))]
+
     def evaluate(values: dict[str, Any]) -> dict[str, Any]:
-        overrides = ps.to_overrides(values)
-        reps = run_replications(model, replications, cfg, base_seed=base_seed, overrides=overrides, parallel=parallel,
-                                workers=workers)
+        return evaluate_many([values])[0]
+
+    def finish(values: dict[str, Any], overrides: dict[str, Any], reps) -> dict[str, Any]:
         per_rep = [obj(f) for f in reps.flat]
         from .experiments import _ci
         ci = _ci(np.asarray(per_rep, dtype=float))
@@ -254,18 +271,18 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
 
     tried: dict[str, dict] = {}
     if method == "grid":
-        for values in ps.grid():
-            evaluate(values)
+        evaluate_many(ps.grid())
     elif method == "random":
-        attempts = 0
-        while len(results) < trials and attempts < trials * 20:
+        attempts, picked = 0, []
+        while len(picked) < trials and attempts < trials * 20:
             attempts += 1
             values = ps.sample(rng)
             k = key(values)
             if k in seen and attempts < trials * 10:
                 continue
             seen.add(k)
-            evaluate(values)
+            picked.append(values)
+        evaluate_many(picked)
     elif method in ("bayesian", "optuna", "tpe"):
         try:
             import optuna
@@ -275,7 +292,7 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
         study = optuna.create_study(direction="minimize" if minimize else "maximize",
                                     sampler=optuna.samplers.TPESampler(seed=seed))
 
-        def objective_fn(trial):
+        def suggested(trial):
             values = {}
             for p in ps.params:
                 if p.type == "int":
@@ -286,16 +303,29 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
                     values[p.path] = trial.suggest_categorical(p.path, list(p.values))
                 else:
                     values[p.path] = trial.suggest_categorical(p.path, [False, True])
-            k = key(values)
-            if k not in tried:                  # a setting it comes back to is not run again
-                tried[k] = evaluate(values)
-            t = tried[k]
-            v = t["objective"]["mean"]
-            if not t["feasible"]:
-                v = v + sign * abs(v) * 10 + sign * 1e6
-            return v
+            return values
 
-        study.optimize(objective_fn, n_trials=trials)
+        # asked a batch at a time, so the batch's runs share the worker pool: the search learns a little less from
+        # each trial than one at a time would, and takes a fraction of the time
+        import os
+        batch = max(1, min(8, (workers or os.cpu_count() or 1) // max(1, replications))) if parallel else 1
+        left = trials
+        while left > 0:
+            asked = [study.ask() for _ in range(min(batch, left))]
+            left -= len(asked)
+            proposals = [suggested(t) for t in asked]
+            new = {}
+            for values in proposals:
+                if key(values) not in tried:          # a setting it comes back to is not run again
+                    new.setdefault(key(values), values)
+            for k, t in zip(new, evaluate_many(list(new.values()))):
+                tried[k] = t
+            for trial, values in zip(asked, proposals):
+                t = tried[key(values)]
+                v = t["objective"]["mean"]
+                if not t["feasible"]:
+                    v = v + sign * abs(v) * 10 + sign * 1e6
+                study.tell(trial, v)
     else:
         raise OptimizeError(f"unknown method {method!r}; use random, grid or bayesian")
 

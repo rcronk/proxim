@@ -1090,6 +1090,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("experiment", help="replications, sweeps and scenario comparison")
     p.add_argument("model")
+    p.add_argument("--override", action="append", help="path=value (repeatable): the model as it is before anything is tried")
     p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     run_args(p)
     p.add_argument("--replications", type=int, default=5)
@@ -1105,6 +1106,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("swap-compare", help="run the model with a component's stub and with the real code on the same seeds")
     p.add_argument("model")
+    p.add_argument("--override", action="append", help="path=value (repeatable): the model as it is before anything is tried")
     run_args(p)
     p.add_argument("--swap", required=True, metavar="NAME=IMPL", help="component and its real implementation (see run --swap)")
     p.add_argument("--replications", type=int, default=3)
@@ -1116,6 +1118,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("sensitivity", help="rank components by effect on an objective")
     p.add_argument("model")
+    p.add_argument("--override", action="append", help="path=value (repeatable): the model as it is before anything is tried")
     p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     run_args(p)
     p.add_argument("--objective", required=True)
@@ -1129,6 +1132,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("optimize", help="search a parameter space")
     p.add_argument("model")
+    p.add_argument("--override", action="append", help="path=value (repeatable): the model as it is before anything is tried")
     p.add_argument("--swap", action="append", metavar="NAME=IMPL", help="real code in place of a component (see run --swap)")
     run_args(p)
     p.add_argument("--objective", required=True, help="metric path or {expr: ...}")

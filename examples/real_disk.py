@@ -23,6 +23,7 @@ import mmap
 import os
 import random
 import sys
+import threading
 import time
 
 BLOCK = 4096
@@ -39,6 +40,7 @@ class RealDisk:
         self.fd = os.open(self.path, os.O_RDWR | os.O_DIRECT)
         self.rng = random.Random(seed)
         self.written = 0
+        self._local = threading.local()
         self.max_write = max_write_mb * 1024 * 1024
 
     def _make(self) -> None:
@@ -51,24 +53,28 @@ class RealDisk:
             os.fsync(f.fileno())
         os.replace(tmp, self.path)                 # several processes may start at once: the last one wins
 
+    def _buffer(self, size: int):
+        """Memory that starts on a page, as direct I/O wants; one for each size and thread, made once."""
+        mine = self._local.__dict__.setdefault("buffers", {})
+        if size not in mine:
+            mine[size] = mmap.mmap(-1, size)
+        return mine[size]
+
     def io(self, kind: str, size: int) -> dict:
         size = max(BLOCK, (int(size) + BLOCK - 1) // BLOCK * BLOCK)
         offset = self.rng.randrange(0, (self.size - size) // BLOCK + 1) * BLOCK
-        buf = mmap.mmap(-1, size)                  # direct I/O wants memory that starts on a page
-        try:
-            if kind == "write":
-                if self.written + size > self.max_write:
-                    return {"fail": True, "attrs": {"error": "write budget used up"}}
-                self.written += size
-                start = time.perf_counter()
-                os.pwritev(self.fd, [buf], offset)
-                os.fdatasync(self.fd)
-            else:
-                start = time.perf_counter()
-                os.preadv(self.fd, [buf], offset)
-            took = time.perf_counter() - start
-        finally:
-            buf.close()
+        buf = self._buffer(size)
+        if kind == "write":
+            if self.written + size > self.max_write:
+                return {"fail": True, "attrs": {"error": "write budget used up"}}
+            self.written += size
+            start = time.perf_counter()
+            os.pwritev(self.fd, [buf], offset)
+            os.fdatasync(self.fd)
+        else:
+            start = time.perf_counter()
+            os.preadv(self.fd, [buf], offset)
+        took = time.perf_counter() - start
         return {"duration": took, "attrs": {"disk_s": took}}
 
     def __call__(self, item) -> dict:               # as a Python callable: the Item itself

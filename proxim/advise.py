@@ -156,9 +156,21 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
 
     unsteady: list[tuple[dict, list[str]]] = []                 # settings whose run was not in a steady state
 
-    def measure(overrides: dict, extra: dict | None = None) -> dict:
-        reps = run_replications(model, replications, cfg, base_seed=base_seed, overrides={**overrides, **(extra or {})},
-                                parallel=parallel, workers=workers)
+    model_dict = model.to_dict()
+    seeds = [base_seed + i for i in range(replications)]
+
+    def run_all(many: list[dict]) -> list:
+        """Every setting's runs in the worker pool together, and not one setting after another."""
+        from .experiments import ReplicationSet, Scenario, _execute
+        jobs = [(model_dict, ov, s, cfg.to_dict()) for ov in many for s in seeds]
+        got = _execute(jobs, parallel, workers)
+        n = len(seeds)
+        return [ReplicationSet(Scenario("setting", ov), seeds, got[i * n:(i + 1) * n]) for i, ov in enumerate(many)]
+
+    def measure(overrides: dict, extra: dict | None = None, reps=None) -> dict:
+        if reps is None:
+            reps = run_replications(model, replications, cfg, base_seed=base_seed, overrides={**overrides, **(extra or {})},
+                                    parallel=parallel, workers=workers)
         c = reps.metric(cost)
         b = reps.metric(benefit)
         if np.all(np.isnan(c)):
@@ -200,11 +212,12 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
                     for k in ("value", "holding_per_hour", "waiting_per_hour"))
 
     def survey(extra: dict | None = None) -> tuple[dict, list[dict]]:
-        base = {"params": dict(now_params), "overrides": {}, "now": True, **measure({}, extra)}
+        each = [ps.to_overrides(v) for v in values]
+        ran = run_all([{**ov, **(extra or {})} for ov in [{}] + each])
+        base = {"params": dict(now_params), "overrides": {}, "now": True, **measure({}, extra, ran[0])}
         pts = []
-        for v in values:
-            ov = ps.to_overrides(v)
-            p = {"params": v, "overrides": ov, **measure(ov, extra)}
+        for v, ov, reps in zip(values, each, ran[1:]):
+            p = {"params": v, "overrides": ov, **measure(ov, extra, reps)}
             if p["allowed"]:
                 pts.append(p)
             elif extra is None:
