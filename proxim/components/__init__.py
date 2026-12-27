@@ -8,7 +8,7 @@ __all__ = ["Component", "Item", "Param", "ParamRef", "QueueSpec", "PortQueue", "
 
 def load_standard_components() -> None:
     """Import the built-in component modules so they register themselves."""
-    from . import basic, routing, composite, pipeline, resources  # noqa: F401
+    from . import basic, routing, composite, pipeline, resources, turns  # noqa: F401
 
 
 load_standard_components()

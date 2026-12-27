@@ -148,6 +148,10 @@ else v2; "May" is later.
 - CMP-19 Should (added 2026-12-27): a level has some taken away when it runs high (`collect`):
   when it, less what is already to go, is at or above a figure, a collection comes after a lead
   time and takes an amount or leaves a figure. A level may have both this and `reorder`.
+- CMP-20 Should (added 2026-12-27): a server shared between groups of items serves one group at a
+  time (`TurnServer`): it stays with a group while that group has work, loses a `switch_time` at
+  each change, and passes the turn at a limit on another group's wait, on the turn's length or on
+  the items served in it.
 - CMP-9 Must validate a model before running: unconnected required ports,
   unit mismatches, unknown parameters, cycles where disallowed.
 
@@ -470,8 +474,8 @@ with one change: also fit a slowdown that levels off):
   left-out depth within 6.4% on average and the levelling form within 12.1%, so the line stays.
 ## 10. Implementation status
 
-Where it stands (2026-12-27, audited by requirement): of the 91 functional requirements all are
-done (SIL-8, hardware-in-the-loop, on 2026-12-27). Of the seven
+Where it stands (2026-12-27, audited by requirement): of the 92 functional requirements all are
+done (SIL-8, hardware-in-the-loop, and CMP-20 on 2026-12-27). Of the seven
 non-functional ones six are met and one is partly met (NFR-4). The NeXosim backend and a GUI
 are "Later" and not started. The table below names, for each requirement, tests that show it;
 `tests/test_requirements_audit.py` fails when a requirement has no row or a row names a test
@@ -573,6 +577,7 @@ CPython and uv.
 | ANA-8 | Should | Done | `tests/test_allowances.py::test_ana8_an_allowance_prices_only_what_goes_over_in_each_period`; `tests/test_allowances.py::test_ana8_a_period_covered_in_part_has_its_share_of_what_is_included`; `tests/test_allowances.py::test_ana8_a_pipelines_billed_units_go_to_a_level_and_an_allowance_prices_them`; `tests/test_allowances.py::test_ana8_the_ci_minutes_of_home_projects_as_an_allowance` | Figures worked by hand in the tests. |
 | CMP-18 | Should | Done | `tests/test_reorder.py::test_cmp18_a_level_orders_more_when_it_runs_low`; `tests/test_reorder.py::test_cmp18_up_to_brings_the_level_and_what_is_on_its_way_to_a_figure`; `tests/test_reorder.py::test_cmp18_nothing_is_ordered_twice_while_an_order_is_on_its_way`; `tests/test_reorder.py::test_cmp18_a_reorder_rule_is_a_dial` | A fixed order or an order up to a figure; orders are counted and priced (`per_order`, `per_unit_ordered`, `per_unit_lost`). |
 | CMP-19 | Should | Done | `tests/test_collect.py::test_cmp19_a_level_has_some_taken_away_when_it_runs_high`; `tests/test_collect.py::test_cmp19_down_to_leaves_a_figure`; `tests/test_collect.py::test_cmp19_a_rack_is_filled_when_low_and_emptied_when_high` | `collect` on a level; priced by the collection and the unit. |
+| CMP-20 | Should | Done | `tests/test_turns.py::test_cmp20_it_stays_with_a_group_while_that_group_has_work`; `tests/test_turns.py::test_cmp20_a_waiting_limit_passes_the_turn_once_the_item_in_service_is_done`; `tests/test_turns.py::test_cmp20_a_turn_can_be_limited_in_time_or_in_items`; `tests/test_turns.py::test_cmp20_the_busy_disk_as_a_turn_server_matches_the_real_one_where_it_was_not_fitted` |
 | ANA-9 | Should | Done | `tests/test_take.py::test_ana9_keeping_a_level_costs_by_the_unit_hour_and_the_cheapest_order_is_the_textbook_one` | Checked against the economic order quantity: cost an hour within 0.2% of 50/q + q/2 + 1 for seven order sizes, least at 10. |
 | VAL-1 | Must | Done | `tests/test_validation.py::test_compare_to_measurements_reports_errors_per_metric` |  |
 | VAL-2 | Must | Done | `tests/test_validation.py::test_calibrate_recovers_service_time_scale` |  |
@@ -2329,3 +2334,38 @@ server shared between two places that stays with one until it is empty or the ot
 long. Left open: that part (serving in turns with a waiting limit), then the same check as for the
 development machine's disk. At 40 a second the 8 slots were full (990 ms from arrival to answer), so
 8 ssh sessions bound the method to about 40 requests a second on a disk this slow.
+
+### A server that works in turns (CMP-20), checked against the busy disk (2026-12-27)
+
+The part the real disk showed was missing. `TurnServer` holds a line for each group of items (`by`,
+the kind unless given), serves the group whose turn it is with `capacity` servers, and chooses again
+at each arrival and each end of service: the group in turn while it has work, unless another group's
+oldest item has waited `max_wait`, the turn has lasted `max_stay`, or `max_served` items have been
+served in it; then the group whose oldest item has waited longest. Items in service are finished
+before the turn passes, and `switch_time` is lost at each change. With nothing waiting it stays
+where it is. Hand checks in `tests/test_turns.py`: with no time lost the mean wait is that of one
+queue (33.3 ms for 4 a second at 0.1 s each); orders and times of small cases worked by hand.
+
+The busy disk (`examples/disk_in_turns.py`): the other workload is 8 readers that ask again as soon
+as they are answered, 1/300 s a read; ours arrive at a rate through 8 slots. Fitted at 5 and 20 reads
+a second on mean, median and 95th percentile; 2, 10 and 40 are the check
+(`examples/data/disk_in_turns.json`). The fit chose a limit on the turn's length (1.4 s) over a
+limit on the wait (miss 0.38 against 0.61), 4 ms for one of our reads and 20 ms to move over.
+
+| our reads a second | real disk: mean, median, p95 (ms) | TurnServer: mean, median, p95 |
+|---|---|---|
+| 2 | 696, 672, 1,508 | 698, 698, 1,369 |
+| 5 (fitted) | 687, 597, 1,505 | 697, 716, 1,374 |
+| 10 | 571, 439, 1,489 | 552, 481, 1,372 |
+| 20 (fitted) | 331, 34, 1,453 | 337, 32, 1,375 |
+| 40 | 197, 26, 1,397 | 184, 32, 1,375 |
+
+- Means at the three rates not fitted: 0%, -3%, -7%. The 95th percentile is 7 to 9% low throughout.
+- That the turn's length fits better than the wait says the disk leaves the busy place about every
+  second and a half whether or not anyone has waited that long: at 2 a second the real waits are
+  spread evenly from nothing to the limit, which a limit on the wait does not give.
+- Not matched: what our reads cost the other workload. Its reads went from 32 to 53 ms on the real
+  disk, 28 to 33 in the model. And at 40 a second the real arrival-to-answer time (990 ms) has the
+  full ssh slots in it, which the model's slots do not (727 ms).
+- Left open: a limit on how many wait in a group (they wait without bound now); a turn order other
+  than longest-waiting first (a fixed round); a server that keeps moving round when nothing waits.

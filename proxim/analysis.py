@@ -50,6 +50,7 @@ _KNOBS = {
     "Server": {"service_time": "scale", "capacity": "increment", "speed": "scale_up", "uptime": "scale_up",
                "downtime": "scale"},
     "ProcessorSharingServer": {"rate": "scale_up", "max_users": "increment"},
+    "TurnServer": {"service_time": "scale", "switch_time": "scale", "capacity": "increment"},
     "Delay": {"delay": "scale"},
     "Poller": {"period": "scale", "overhead": "scale"},
     "Step": {"duration": "scale"},

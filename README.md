@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 720 tests).
+and each is traced to a test (`uv run pytest`, 728 tests).
 
 ## Install
 
@@ -239,6 +239,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` for daily clock times. `burst` emits several items per arrival (a sync pushing many events); `profile` shapes arrivals over the day; `schedule` fires at clock times. `replay` is a list of the items themselves (work, size, priority, kind, attributes, and `at` for the time), in place of `interarrival`. |
 | Sink | in | Absorbs items, records end-to-end latency; a batch arriving here completes its members too, each measured from its own creation; can keep items for inspection. |
 | Server | in, out, failed | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart); `failure` probability or expression, failed items leave by `failed` (or `out` when unconnected). `shifts` for working hours and `uptime`/`downtime` for breakdowns: see Working hours and breakdowns below. |
+| TurnServer | in, out | One server shared between groups of items (`by`, the item's kind unless given) that works on one group at a time and stays with it while it has work: a disk head between two places, a lift, a machine with a changeover, a traffic light. `switch_time` is lost at each change; `max_wait` passes the turn to a group whose oldest item has waited that long, `max_stay` and `max_served` end a turn after a time or a number of items while another group waits. Reports `switches`, `switching_share`, and wait and time for each group. |
 | ProcessorSharingServer | in, out | A bus, link or shared CPU: `rate` divided among items in service, work from `item.work` or `item.size`. |
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
@@ -1142,6 +1143,11 @@ The disk can be on another machine. `examples/remote_disk_in_the_loop.py HOST FI
 here and makes each slot one `ssh HOST python3 -c <real_disk.py>`, timed on that machine, so the
 network is not in the disk's figures. With `PROXIM_DISK_FILE` the part reads a file that is already
 there and makes and writes nothing, so nothing is left on the other machine.
+
+A real part can show that the model lacks a part and not a number. A busy spinning disk served a
+second user's reads sooner the more of them there were, which no service time gives.
+`examples/disk_in_turns.py` models it as a `TurnServer` between the two users, fits it at two rates
+and comes within 7% of the real disk's mean at the three it was not fitted on.
 
 A device on a serial line (a microcontroller, an instrument) stands in for a part with
 `device: /dev/ttyUSB0`: one line is written per item and one line read back. `send: "R {size}"`

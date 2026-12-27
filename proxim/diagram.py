@@ -752,7 +752,7 @@ def _type_glyph(t: str, x: float, y: float) -> str:
         return f'<path d="M{x+2} {y+1} L{x+15} {y+8} L{x+2} {y+15} Z" fill="{c}"/>'
     if t == "Sink":
         return f'<rect x="{x+1}" y="{y+1}" width="14" height="14" fill="none" stroke="{c}" stroke-width="2"/><circle cx="{x+8}" cy="{y+8}" r="3" fill="{c}"/>'
-    if t in ("Server", "ExternalCall", "ProcessorSharingServer"):
+    if t in ("Server", "ExternalCall", "ProcessorSharingServer", "TurnServer"):
         g = f'<circle cx="{x+8}" cy="{y+8}" r="5" fill="none" stroke="{c}" stroke-width="2"/>'
         for a in range(0, 360, 60):
             dx, dy = math.cos(math.radians(a)), math.sin(math.radians(a))
