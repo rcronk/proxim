@@ -145,6 +145,9 @@ else v2; "May" is later.
   it (`Take`): stock, the tokens of a rate limit, a quota that comes back each period.
 - CMP-18 Should (added 2026-12-26): a level keeps itself stocked (`reorder`): when it and what is on
   its way are at or below a figure, more is ordered and arrives after a lead time.
+- CMP-19 Should (added 2026-12-27): a level has some taken away when it runs high (`collect`):
+  when it, less what is already to go, is at or above a figure, a collection comes after a lead
+  time and takes an amount or leaves a figure. A level may have both this and `reorder`.
 - CMP-9 Must validate a model before running: unconnected required ports,
   unit mismatches, unknown parameters, cycles where disallowed.
 
@@ -321,7 +324,9 @@ simulated rest. This refines ENG-7, which only named an "external adapter".
 - SIL-7 Should stop the run on an error or timeout in the real code with the
   item that triggered it, or on request route such items to `failed`.
 - SIL-8 May: hardware-in-the-loop (a device on a serial or USB link standing
-  in for a component) under wall-clock pacing. Not started.
+  in for a component) under wall-clock pacing. Done 2026-12-27: `device:` writes a line per
+  item to a serial port and reads one back; `overlap: true` makes real calls side by side in
+  real time under pacing, so a device's own behaviour under several requests is in the run.
 
 ### 5.13 Visualization (VIS)
 
@@ -414,7 +419,7 @@ up; an animation shows the flow and the pile-ups happening.
   animation, D2 rendering through an installed engine (VIS-8); live view of a
   paced run (VIS-7).
 - v1.4 (2026-12-22) blktrace importer (IMP-3 complete).
-- Later: NeXosim backend, hardware-in-the-loop (SIL-8), GUI.
+- Later: NeXosim backend, GUI. (Hardware-in-the-loop, SIL-8, was done on 2026-12-27.)
 
 ## 8. Open questions
 
@@ -465,8 +470,8 @@ with one change: also fit a slowdown that levels off):
   left-out depth within 6.4% on average and the levelling form within 12.1%, so the line stays.
 ## 10. Implementation status
 
-Where it stands (2026-12-26, audited by requirement): of the 90 functional requirements 89 are
-done and one is not started by choice (SIL-8, hardware-in-the-loop, a May). Of the seven
+Where it stands (2026-12-27, audited by requirement): of the 91 functional requirements all are
+done (SIL-8, hardware-in-the-loop, on 2026-12-27). Of the seven
 non-functional ones six are met and one is partly met (NFR-4). The NeXosim backend and a GUI
 are "Later" and not started. The table below names, for each requirement, tests that show it;
 `tests/test_requirements_audit.py` fails when a requirement has no row or a row names a test
@@ -567,6 +572,7 @@ CPython and uv.
 | ANA-7 | Should | Done | `tests/test_costing.py::test_ana7_a_batch_is_priced_from_its_hours_items_and_waiting`; `tests/test_advise.py::test_ana7b_an_amount_carries_its_source_and_range`; `tests/test_advise.py::test_ana7c_value_falls_with_lateness`; `tests/test_billing.py::test_a_short_job_is_billed_a_whole_minute_and_a_long_one_rounds_up` |  |
 | ANA-8 | Should | Done | `tests/test_allowances.py::test_ana8_an_allowance_prices_only_what_goes_over_in_each_period`; `tests/test_allowances.py::test_ana8_a_period_covered_in_part_has_its_share_of_what_is_included`; `tests/test_allowances.py::test_ana8_a_pipelines_billed_units_go_to_a_level_and_an_allowance_prices_them`; `tests/test_allowances.py::test_ana8_the_ci_minutes_of_home_projects_as_an_allowance` | Figures worked by hand in the tests. |
 | CMP-18 | Should | Done | `tests/test_reorder.py::test_cmp18_a_level_orders_more_when_it_runs_low`; `tests/test_reorder.py::test_cmp18_up_to_brings_the_level_and_what_is_on_its_way_to_a_figure`; `tests/test_reorder.py::test_cmp18_nothing_is_ordered_twice_while_an_order_is_on_its_way`; `tests/test_reorder.py::test_cmp18_a_reorder_rule_is_a_dial` | A fixed order or an order up to a figure; orders are counted and priced (`per_order`, `per_unit_ordered`, `per_unit_lost`). |
+| CMP-19 | Should | Done | `tests/test_collect.py::test_cmp19_a_level_has_some_taken_away_when_it_runs_high`; `tests/test_collect.py::test_cmp19_down_to_leaves_a_figure`; `tests/test_collect.py::test_cmp19_a_rack_is_filled_when_low_and_emptied_when_high` | `collect` on a level; priced by the collection and the unit. |
 | ANA-9 | Should | Done | `tests/test_take.py::test_ana9_keeping_a_level_costs_by_the_unit_hour_and_the_cheapest_order_is_the_textbook_one` | Checked against the economic order quantity: cost an hour within 0.2% of 50/q + q/2 + 1 for seven order sizes, least at 10. |
 | VAL-1 | Must | Done | `tests/test_validation.py::test_compare_to_measurements_reports_errors_per_metric` |  |
 | VAL-2 | Must | Done | `tests/test_validation.py::test_calibrate_recovers_service_time_scale` |  |
@@ -586,7 +592,7 @@ CPython and uv.
 | SIL-5 | Must | Done | `tests/test_sil.py::test_sil5_swap_comparison_and_report`; `tests/test_sil.py::test_sil5_cli_swap_compare`; `tests/test_sil.py::test_sil5_mcp_swap_component_and_compare_swap` |  |
 | SIL-6 | Must | Done | `tests/test_sil.py::test_sil5_record_real_calls_then_compare_the_stub`; `tests/test_sil.py::test_round_record_has_seed_column_and_cli_notes_appends` |  |
 | SIL-7 | Should | Done | `tests/test_sil.py::test_sil2_errors_in_the_real_code_are_findings`; `tests/test_sil.py::test_sil3_timeout` |  |
-| SIL-8 | May | Not started |  | Hardware-in-the-loop. |
+| SIL-8 | May | Done | `tests/test_hardware.py::test_sil8_real_calls_overlap_in_real_time_under_pacing`; `tests/test_hardware.py::test_sil8_a_device_on_a_serial_line_stands_in_for_a_component`; `tests/test_hardware.py::test_sil8_a_shared_resource_still_limits_overlapping_calls` | Hardware-in-the-loop: overlapping real calls under pacing; a serial device (tested against a pseudo-terminal, not a physical port). |
 | VIS-1 | Must | Done | `tests/test_diagram.py::test_vis1_svg_has_every_component_and_connection`; `tests/test_diagram.py::test_vis1_layout_is_layered_left_to_right_and_breaks_cycles`; `tests/test_diagram.py::test_vis1_composites_are_drawn_as_groups`; `tests/test_diagram.py::test_vis1_dot_export` |  |
 | VIS-2 | Must | Done | `tests/test_diagram.py::test_vis2_results_color_utilization_and_mark_bottlenecks` |  |
 | VIS-3 | Must | Done | `tests/test_diagram.py::test_vis3_static_notes_show_specs_profiles_and_distribution_shapes`; `tests/test_diagram.py::test_vis3_run_notes_carry_warnings_bottlenecks_and_latency`; `tests/test_diagram.py::test_vis3_real_code_is_called_out` |  |
@@ -1613,7 +1619,7 @@ slider feel), which screenshots cannot.
 | SIL-5 stub vs real | Done. `proxim.sil.swap_comparison`, `proxim swap-compare`, MCP `compare_swap`. On the loop model the template stub was +77% on `brain_run` service mean with no significant system-level change. |
 | SIL-6 record and refit | Done. `record: file.csv`, `proxim import csv`, `calibrate --space brain_run.service_time=scale:0.2:2` took the stub from +66% to -14% on the recorded mean. |
 | SIL-7 errors | Done. `on_error: raise|fail`, `timeout`; components gained a `finish()` hook so the subprocess is closed when the run ends. |
-| SIL-8 hardware-in-the-loop | Not started (May). |
+| SIL-8 hardware-in-the-loop | Done 2026-12-27 (`overlap`, `device`). |
 
 ### Changes from the cold-drive agent round on software-in-the-loop (2026-12-22)
 

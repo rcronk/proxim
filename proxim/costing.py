@@ -32,7 +32,7 @@ PER_MINUTE = {"per_minute": "per_hour", "per_busy_minute": "per_busy_hour", "hol
 NO_SERVERS = ("Source", "Sink")
 COMPONENT_KEYS = PLACE_KEYS + ("per_left", "per_tick", "per_billed_unit")
 ALLOWANCE_KEYS = ("included", "over_per_unit", "per_period")
-LEVEL_KEYS = ("per_unit_hour", "per_order", "per_unit_ordered", "per_unit_lost")
+LEVEL_KEYS = ("per_unit_hour", "per_order", "per_unit_ordered", "per_unit_lost", "per_collection", "per_unit_collected")
 SECTIONS = {"components": COMPONENT_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS, "allowances": ALLOWANCE_KEYS,
             "levels": LEVEL_KEYS}
 SOURCES = ("measured", "list", "assumed")          # where an amount comes from: records, a price list, a guess
@@ -407,7 +407,8 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
         row = {"unit_hours": unit_hours, "keeping": amounts.get("per_unit_hour", 0.0) * unit_hours}
         row["total"] = row["keeping"]
         for key, count, label in (("per_order", "orders", "ordering"), ("per_unit_ordered", "ordered", "bought"),
-                                  ("per_unit_lost", "lost", "losing")):
+                                  ("per_unit_lost", "lost", "losing"), ("per_collection", "collections", "collecting"),
+                                  ("per_unit_collected", "collected", "taking_away")):
             if key in amounts:                   # an order placed, a unit ordered, a unit there was no room for
                 row[count] = float(st.get(count) or 0.0)
                 row[label] = amounts[key] * row[count]

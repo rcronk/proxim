@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time as _time
+from typing import Any, Callable
 
 from ..distributions import Constant
 from ..engine import CountedResource
@@ -1479,6 +1480,16 @@ class ExternalCall(Component):
       reads one JSON request per line on stdin and writes one JSON response per line on stdout;
       with ``per_item: true`` a fresh process per item (request on stdin, response on stdout).
     - ``url``: an HTTP endpoint; the request JSON is POSTed and the response body is JSON.
+    - ``device``: a serial port or other character device (hardware in the loop). One line is written
+      per item and one line read back; ``send`` is the line's text with ``{size}``, ``{kind}``, ``{id}``,
+      ``{seq}``, ``{now}`` and the item's attributes filled in (the JSON request when not given), and
+      ``baud`` sets the line speed of a serial port. A reply that is not JSON is kept as text.
+
+    ``overlap: true`` (with wall-clock pacing) makes the calls side by side in real time: each of the
+    ``concurrency`` slots calls on its own thread (a ``command`` gets one process per slot) while the
+    paced clock keeps going, and the item leaves at the simulated moment the call really came back.
+    That is what a real device needs: its own queueing under several requests at once is then in the
+    run. Without ``overlap`` real calls are made one at a time, whatever the model's concurrency.
 
     Request JSON: ``{"component", "seq", "now", "item": {"id", "kind", "created", "priority",
     "size", "attrs", "path", "count", "children"}}``: path is the components visited, ending with
@@ -1507,6 +1518,12 @@ class ExternalCall(Component):
         "python": Param(kind="string", description="'package.module:function' imported at run time; called with the Item"),
         "command": Param(kind="any", description="subprocess, list or shell string; JSON lines on stdin/stdout"),
         "url": Param(kind="string", description="HTTP endpoint; the request is POSTed as JSON, the reply is JSON"),
+        "device": Param(kind="string", description="serial port or character device; one line out and one line back per item"),
+        "baud": Param("count", default=115200, description="device: line speed when it is a serial port"),
+        "send": Param(kind="string", description="device: the line to write, e.g. 'R {size}' (item fields and attributes); "
+                                                   "the JSON request when not given"),
+        "overlap": Param(kind="bool", default=False, description="under wall-clock pacing, make real calls side by side: "
+                                                                  "the item leaves when its call really comes back"),
         "per_item": Param(kind="bool", default=False, description="command: start a fresh process for every item"),
         "timing": Param(kind="string", default="auto", choices=["auto", "wall", "reported", "model"],
                         description="where the simulated service time comes from"),
@@ -1523,9 +1540,13 @@ class ExternalCall(Component):
 
     def __init__(self, name, **kw):
         super().__init__(name, **kw)
-        chosen = [k for k in ("fn", "python", "command", "url") if self.raw_values.get(k) is not None]
+        chosen = [k for k in ("fn", "python", "command", "url", "device") if self.raw_values.get(k) is not None]
         if len(chosen) != 1:
-            raise ModelError(f"{name} (ExternalCall): give exactly one of fn, python, command or url; got {chosen or 'none'}")
+            raise ModelError(f"{name} (ExternalCall): give exactly one of fn, python, command, url or device; "
+                             f"got {chosen or 'none'}")
+        if self.raw_values.get("overlap") and self.raw_values.get("timing") in ("model", "reported"):
+            raise ModelError(f"{name} (ExternalCall): overlap: true takes the time the call really took; "
+                             f"it cannot go with timing: {self.raw_values.get('timing')}")
         if self.raw_values.get("timing") == "model" and self.raw_values.get("duration") is None:
             raise ModelError(f"{name} (ExternalCall): timing=model needs a duration")
 
@@ -1538,7 +1559,11 @@ class ExternalCall(Component):
         self.dropped = 0
         self.errors = 0
         self._seq = 0
-        self._proc = None
+        self._procs = {}
+        self._dev = None
+        self._dev_buf = b""
+        import threading
+        self._dev_lock = threading.Lock()
         self._callable = None
         self._wants_request = False
         self._record_fh = None
@@ -1571,14 +1596,21 @@ class ExternalCall(Component):
         self.timed_by = {"reported": 0, "wall": 0, "model": 0}
 
     def finish(self):
-        if self._proc is not None:
+        for proc in self._procs.values():
             try:
-                if self._proc.stdin:
-                    self._proc.stdin.close()
-                self._proc.wait(timeout=5)
+                if proc.stdin:
+                    proc.stdin.close()
+                proc.wait(timeout=5)
             except Exception:
-                self._proc.kill()
-            self._proc = None
+                proc.kill()
+        self._procs = {}
+        if self._dev is not None:
+            import os
+            try:
+                os.close(self._dev)
+            except OSError:
+                pass
+            self._dev = None
         if self._record_fh is not None:
             self._record_fh.close()
             self._record_fh = None
@@ -1596,19 +1628,95 @@ class ExternalCall(Component):
 
     def call(self, item: Item) -> Any:
         """Invoke the real implementation once and return its raw response."""
+        return self.prepared(item)()
+
+    def prepared(self, item: Item, slot: int = 0) -> Callable[[], Any]:
+        """The call for this item as a function of no arguments, safe to run on another thread."""
         self._seq += 1
         if self._callable is not None:
-            return self._callable(item, self.request_for(item)) if self._wants_request else self._callable(item)
+            if self._wants_request:
+                req = self.request_for(item)
+                return lambda: self._callable(item, req)
+            return lambda: self._callable(item)
         req = self.request_for(item)
         if self.param("command") is not None:
-            return self._call_command(req)
-        return self._call_http(req)
+            return lambda: self._call_command(req, slot)
+        if self.param("device") is not None:
+            line = self._device_line(item, req)
+            return lambda: self._call_device(line)
+        return lambda: self._call_http(req)
+
+    def _device_line(self, item: Item, req: dict) -> str:
+        import json as _json
+        text = self.param("send")
+        if text is None:
+            return _json.dumps(req, default=str)
+        fields = {**item.attrs, "id": item.id, "kind": item.kind, "size": req["item"]["size"],
+                  "seq": req["seq"], "now": req["now"]}
+        try:
+            return str(text).format_map(fields)
+        except (KeyError, IndexError, ValueError) as e:
+            raise ModelError(f"{self.full_name}: send {text!r} cannot be filled in for item {item.id} ({e!r}); "
+                             f"it can use {sorted(fields)}") from None
+
+    def _open_device(self) -> int:
+        import os
+        path = self.param("device")
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+        except OSError as e:
+            raise RuntimeError(f"could not open the device {path!r}: {e.strerror}") from None
+        if os.isatty(fd):
+            import termios
+            baud = int(self.param("baud") or 115200)
+            speed = getattr(termios, f"B{baud}", None)
+            if speed is None:
+                os.close(fd)
+                raise RuntimeError(f"baud {baud} is not a speed this system's serial ports take")
+            attrs = termios.tcgetattr(fd)
+            attrs[0] = 0                                                   # input: raw
+            attrs[1] = 0                                                   # output: raw
+            attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL        # 8 bits, no parity, one stop bit
+            attrs[3] = 0                                                   # no echo, no line editing
+            attrs[4] = attrs[5] = speed
+            attrs[6][termios.VMIN], attrs[6][termios.VTIME] = 1, 0
+            termios.tcsetattr(fd, termios.TCSANOW, attrs)
+            termios.tcflush(fd, termios.TCIOFLUSH)
+        return fd
+
+    def _call_device(self, line: str) -> Any:
+        import os
+        import select
+        with self._dev_lock:                       # one line out, one line back: a device answers in turn
+            if self._dev is None:
+                self._dev = self._open_device()
+                self._dev_buf = b""
+            os.write(self._dev, line.rstrip("\n").encode("utf-8") + b"\n")
+            limit = self._timeout_s()
+            end = None if limit is None else _time.monotonic() + limit
+            while b"\n" not in self._dev_buf:
+                left = None if end is None else end - _time.monotonic()
+                if left is not None and left <= 0:
+                    raise TimeoutError(f"the device {self.param('device')} gave no answer within {limit} s")
+                ready, _, _ = select.select([self._dev], [], [], left)
+                if not ready:
+                    continue
+                got = os.read(self._dev, 4096)
+                if not got:
+                    raise RuntimeError(f"the device {self.param('device')} closed before answering")
+                self._dev_buf += got
+            reply, _, self._dev_buf = self._dev_buf.partition(b"\n")
+        text = reply.decode("utf-8", "replace").strip()
+        try:
+            return _parse_response(text, str(self.param("device")))
+        except RuntimeError:
+            return text
 
     def _timeout_s(self) -> float | None:
         t = self.param("timeout")
         return float(t) if t is not None else None
 
-    def _call_command(self, req: dict) -> Any:
+    def _call_command(self, req: dict, slot: int = 0) -> Any:
         import json as _json
         import shlex
         import subprocess
@@ -1627,29 +1735,30 @@ class ExternalCall(Component):
                 if r.returncode != 0:
                     raise RuntimeError(f"{cmd[0]} exited {r.returncode}: {r.stderr.strip()[-500:]}")
                 return _parse_response(r.stdout, cmd[0])
-            if self._proc is None or self._proc.poll() is not None:
-                self._proc = subprocess.Popen(list(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            proc = self._procs.get(slot)
+            if proc is None or proc.poll() is not None:
+                proc = self._procs[slot] = subprocess.Popen(list(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                               bufsize=1, env=env, cwd=self.param("cwd"))
         except FileNotFoundError as e:
             raise RuntimeError(f"could not start {cmd[0]!r} ({e.strerror}); is it on PATH? "
                                f"Use an absolute path or 'python3' rather than 'python'") from None
-        self._proc.stdin.write(line + "\n")
-        self._proc.stdin.flush()
+        proc.stdin.write(line + "\n")
+        proc.stdin.flush()
         t = self._timeout_s()
         if t is not None:
             import select
-            ready, _, _ = select.select([self._proc.stdout], [], [], t)
+            ready, _, _ = select.select([proc.stdout], [], [], t)
             if not ready:
-                self._proc.kill()
-                self._proc = None
+                proc.kill()
+                self._procs.pop(slot, None)
                 raise TimeoutError(f"{cmd[0]} gave no answer within {t} s")
-        out = self._proc.stdout.readline()
+        out = proc.stdout.readline()
         if not out:
             try:
-                code = self._proc.wait(timeout=2)
+                code = proc.wait(timeout=2)
             except Exception:
-                code = self._proc.poll()
-            self._proc = None
+                code = proc.poll()
+            self._procs.pop(slot, None)
             raise RuntimeError(f"{cmd[0]} closed its output (exit {code}) before answering; its stderr is above")
         return _parse_response(out, cmd[0])
 
@@ -1665,9 +1774,63 @@ class ExternalCall(Component):
 
     # -- the process -----------------------------------------------------------------------------
     def process(self):
-        for _ in range(int(self.param("concurrency") or 1)):
-            self.engine.process(self._worker())
+        overlap = bool(self.param("overlap"))
+        if overlap and not self.engine.realtime_factor:
+            raise ModelError(f"{self.full_name}: overlap: true makes real calls side by side in real time, so the run "
+                             f"must be paced to the wall clock: --realtime-factor 1 (or `proxim live --speed 1`)")
+        for slot in range(int(self.param("concurrency") or 1)):
+            self.engine.process(self._overlapping(slot) if overlap else self._worker())
         yield from ()
+
+    def _overlapping(self, slot: int):
+        """One slot of a part whose real calls run side by side in real time (hardware in the loop)."""
+        factor = self.engine.realtime_factor
+        while True:
+            item = yield self.receive("in")
+            held = None
+            if self._res is not None:
+                held = self._res.request(priority=item.priority).event
+                yield held
+            start = self.now
+            self.busy.increment(start)
+            ok, value, elapsed = yield self.engine.external(self.prepared(item, slot))
+            self.busy.decrement(self.now)
+            if held is not None:
+                self._res.release(held)
+            error = None
+            if not ok:
+                if self.param("on_error") != "fail" or not isinstance(value, Exception):
+                    raise ModelError(f"{self.full_name}: the real implementation failed on item {item.id}: {value}") from value
+                self.errors += 1
+                value, error = {"fail": True}, str(value)
+            self.calls += 1
+            self.wall.add(elapsed)
+            _, port, drop = self._apply_response(item, value)
+            if error is not None:
+                item.attrs["error"] = error
+            duration = elapsed / factor
+            self.timed_by["wall"] += 1
+            self.service.add(duration)
+            item.meta["service_time"] = item.meta.get("service_time", 0.0) + duration
+            self._record(item, duration, elapsed, start)
+            yield from self._leave(item, port, drop)
+
+    def _leave(self, item: Item, port: str, drop: bool):
+        if drop:
+            self.dropped += 1
+            self.log("drop", item, level="info")
+            return
+        if port == "failed":
+            self.failed += 1
+            item.meta["failures"] = item.meta.get("failures", 0) + 1
+            item.attrs["tries"] = item.attrs.get("tries", 0) + 1
+            self.log("fail", item, level="info")
+            if self.out_ports["failed"].target is None:
+                port = "out"
+        elif port not in self.out_ports:
+            raise ModelError(f"{self.full_name}: the response asked for unknown port {port!r}; "
+                             f"ports: {list(self.out_ports)}")
+        yield self.send(port, item)
 
     def _worker(self):
         factor = self.engine.realtime_factor
@@ -1712,21 +1875,7 @@ class ExternalCall(Component):
             else:
                 yield self.timeout(duration)
             self.busy.decrement(self.now)
-            if drop:
-                self.dropped += 1
-                self.log("drop", item, level="info")
-                continue
-            if port == "failed":
-                self.failed += 1
-                item.meta["failures"] = item.meta.get("failures", 0) + 1
-                item.attrs["tries"] = item.attrs.get("tries", 0) + 1
-                self.log("fail", item, level="info")
-                if self.out_ports["failed"].target is None:
-                    port = "out"
-            elif port not in self.out_ports:
-                raise ModelError(f"{self.full_name}: the response asked for unknown port {port!r}; "
-                                 f"ports: {list(self.out_ports)}")
-            yield self.send(port, item)
+            yield from self._leave(item, port, drop)
 
     def _apply_response(self, item: Item, response: Any) -> tuple[float | None, str, bool]:
         if not isinstance(response, dict):
@@ -1746,7 +1895,7 @@ class ExternalCall(Component):
         port = str(response.get("port") or ("failed" if response.get("fail") else "out"))
         return reported, port, bool(response.get("drop"))
 
-    def _record(self, item: Item, duration: float, elapsed: float) -> None:
+    def _record(self, item: Item, duration: float, elapsed: float, start: float | None = None) -> None:
         path = self.param("record")
         if not path:
             return
@@ -1756,7 +1905,8 @@ class ExternalCall(Component):
             self._record_fh = open(path, "a", encoding="utf-8")
             if new:
                 self._record_fh.write("component,kind,start,end,duration,wall,item_kind,item_id,seed\n")
-        self._record_fh.write(f"{self.full_name},service,{self.now},{self.now + duration},{duration},{elapsed},"
+        start = self.now if start is None else start
+        self._record_fh.write(f"{self.full_name},service,{start},{start + duration},{duration},{elapsed},"
                               f"{item.kind},{item.id},{self.engine.seed}\n")
         self._record_fh.flush()
 
@@ -1765,14 +1915,14 @@ class ExternalCall(Component):
         d = {"calls": self.calls, "failed": self.failed, "dropped": self.dropped, "errors": self.errors,
              "service": self.service.summary(), "wall": self.wall.summary(), "busy": self.busy.summary(now),
              "utilization": self.busy.time_weighted_mean(now) / cap, "capacity": cap,
-             "resource": self.param("resource"), "timed_by": dict(self.timed_by),
+             "resource": self.param("resource"), "timed_by": dict(self.timed_by), "overlap": bool(self.param("overlap")),
              "implementation": self._implementation()}
         if now > self.busy.start:
             d["throughput"] = self.out_count / (now - self.busy.start)
         return d
 
     def _implementation(self) -> str:
-        for k in ("python", "command", "url"):
+        for k in ("python", "command", "url", "device"):
             v = self.raw_values.get(k)
             if v is not None:
                 return f"{k}: {v if isinstance(v, str) else ' '.join(map(str, v))}"

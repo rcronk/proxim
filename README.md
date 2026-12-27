@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 672 tests).
+and each is traced to a test (`uv run pytest`, 697 tests).
 
 ## Install
 
@@ -647,6 +647,14 @@ costs:
 the order, the unit ordered and the unit lost for want of room (`per_unit_lost`). The rule's figures
 are dials: `--sweep levels.milk.reorder.at=8,12,16`. `examples/cafe_milk.yaml` is the whole of it.
 
+The other way round, `collect` takes some away when the level runs high: a full dock, bin or rack.
+`collect: {at: 36, down_to: 20, lead: 30 min}` calls a collection when the level, less what is
+already to go, is at or above 36; it comes 30 minutes later and leaves 20 (`amount: 16` takes a
+fixed amount instead; only what is there can go). Collections are reported
+(`levels.rack.collections`, `.collected`) and priced (`per_collection`, `per_unit_collected`), and
+the figures are dials like the others. A level may have both rules, as a rack that a truck fills
+when it is low and empties when it is high; two rules that would set each other off are refused.
+
 An item whose amount the level can never hold would wait for good, with every item behind it.
 `validate` says so when the model's text shows it; otherwise the report's Stability section names
 the item stuck at the head of the line. Such items are in no latency figure and no waiting cost.
@@ -1080,6 +1088,33 @@ rejected. The run report gains a "Real code in the loop" section (calls, failure
 service and wall times, how each call was timed), the real component has a utilization and
 takes part in bottleneck and stability analysis, and a run warns when the real code reported
 no `duration` so its service time came from a sub-millisecond wall clock.
+
+### Hardware in the loop
+
+By default real calls are made one at a time, whatever the model's concurrency: right for a
+function, wrong for a device, whose behaviour under several requests at once is the thing to
+learn. `overlap: true` makes the calls side by side in real time. The run must be paced to the
+wall clock (`--realtime-factor 1`); each of the part's `concurrency` slots then calls on its own
+thread (a `command` gets one process per slot) while the clock keeps going, and an item leaves at
+the simulated moment its call really came back. The device's own queueing is then in the run.
+
+```bash
+# a real disk in place of the modelled one, up to 16 requests in it at once
+PROXIM_DISK_DIR=/somewhere/with/room uv run proxim run model.yaml --duration "20 s" --realtime-factor 1 \
+    --swap 'disk={command: [python3, examples/real_disk.py], overlap: true, concurrency: 16}'
+```
+
+`examples/real_disk.py` turns each item into one direct read or one safely stored write on a test
+file. `examples/disk_in_the_loop.py` is the whole method on one page: a first-guess simulated
+disk, the real disk in its place showing where the guess is wrong, and the simulated disk put
+right from what the real one did and checked at loads it was not fitted on.
+
+A device on a serial line (a microcontroller, an instrument) stands in for a part with
+`device: /dev/ttyUSB0`: one line is written per item and one line read back. `send: "R {size}"`
+is the line's text, with the item's `size`, `kind`, `id` and attributes filled in (the JSON request
+when not given); `baud` sets the line speed; `timeout` bounds the wait. A JSON reply is read like
+any other real part's (`duration`, `attrs`, `fail`); any other reply is kept as text in
+`attrs.result`.
 
 `record:` appends one CSV row per real call (component, kind, start, end, duration, wall,
 item kind, item id, seed) in the format `proxim import csv` reads, which closes the loop at

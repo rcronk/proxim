@@ -338,7 +338,7 @@ def warnings(results: Results | dict) -> list[dict[str, Any]]:
                                    f"had not arrived when the run ended at {_f(r.end_time, 'time')}"})
         if c.get("type") == "ExternalCall" and (c.get("timed_by") or {}).get("wall", 0) and c.get("calls"):
             mean = (c.get("service") or {}).get("mean")
-            if mean is not None and mean < 0.01:
+            if mean is not None and mean < 0.01 and not c.get("overlap"):
                 out.append({"kind": "wall_clock_timing", "component": name, "severity": "warning",
                             "message": f"{name}: {c['timed_by']['wall']} of {c['calls']} real calls took their service time from "
                                        f"the wall clock (mean {_f(mean, 'time')}) because the response had no 'duration'; "
@@ -551,7 +551,9 @@ def cost_lines(cost: dict | None) -> list[str]:
                          + ["total"] + (["share of spend", "the price is"] if ledger else []), rows), ""]
     if cost.get("levels"):
         more = [(k, n, h) for k, n, h in (("ordering", "orders", "orders"), ("bought", "ordered", "units ordered"),
-                                          ("losing", "lost", "units lost")) if any(k in c for c in cost["levels"].values())]
+                                          ("losing", "lost", "units lost"), ("collecting", "collections", "collections"),
+                                          ("taking_away", "collected", "units collected"))
+                if any(k in c for c in cost["levels"].values())]
         lines += [_table(["level kept", "unit-hours", "for keeping it"]
                          + [x for _k, _n, h in more for x in (h, f"for {h}")] + (["total"] if more else [])
                          + (["the price is"] if ledger else []),
@@ -721,15 +723,19 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                 for name, v in r.levels.items()]
         lines += [_table(["level", "final", "mean", "max"] + (["goes back to its start", "periods (whole or part)",
                                                                "added a period, mean", "least", "most"] if per else []), rows), ""]
-        used = {name: v for name, v in r.levels.items() if v.get("taken") or v.get("orders") is not None}
+        used = {name: v for name, v in r.levels.items()
+                if v.get("taken") or v.get("orders") is not None or v.get("collections") is not None}
         if used:
             any_per = any(v.get("period_taken_mean") is not None for v in used.values())
             any_ord = any(v.get("orders") is not None for v in used.values())
+            any_col = any(v.get("collections") is not None for v in used.values())
             lines += [_table(["level", "taken"] + (["taken a period, mean", "most"] if any_per else [])
-                             + (["orders", "ordered", "on its way at the end"] if any_ord else []),
+                             + (["orders", "ordered", "on its way at the end"] if any_ord else [])
+                             + (["collections", "collected", "still to go at the end"] if any_col else []),
                              [[name, _f(v.get("taken") or 0.0)]
                               + ([_f(v.get("period_taken_mean")), _f(v.get("period_taken_max"))] if any_per else [])
                               + ([_f(v.get("orders")), _f(v.get("ordered")), _f(v.get("on_order"))] if any_ord else [])
+                              + ([_f(v.get("collections")), _f(v.get("collected")), _f(v.get("to_collect"))] if any_col else [])
                               for name, v in used.items()]), ""]
         takes = {name: c for name, c in r.components.items() if c.get("type") == "Take"}
         if takes:

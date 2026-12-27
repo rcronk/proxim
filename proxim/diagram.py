@@ -33,7 +33,7 @@ MAX_LINE = 46
 # parameters worth a line on the node, in the order shown (required parameters are always shown)
 SHOWN_PARAMS = ("interarrival", "schedule", "burst", "service_time", "duration", "delay", "period", "overhead",
                 "rate", "work", "max_users", "capacity", "concurrency", "size", "timeout", "failure", "mode",
-                "policy", "attr", "weights", "default", "uptime", "downtime", "command", "url", "python", "kind")
+                "policy", "attr", "weights", "default", "uptime", "downtime", "command", "url", "python", "device", "kind")
 HIDDEN_PARAMS = ("steps", "outputs", "rules", "profile", "start", "first_at_start", "priority", "keep_items",
                  "max_jobs", "preempt", "preempt_mode", "load_factor", "speed", "resource", "work_from", "fn",
                  "per_item", "env", "cwd", "record", "on_error", "timing", "attrs")

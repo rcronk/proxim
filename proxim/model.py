@@ -174,22 +174,78 @@ def _read_reorder(name: str, raw: Any, start: float, top: float | None, resets: 
     return out
 
 
-def _read_levels(raw: Any) -> tuple[dict[str, float], dict[str, float], dict[str, float], dict[str, dict]]:
+COLLECT_KEYS = ("at", "amount", "down_to", "lead")
+
+
+def _read_collect(name: str, raw: Any, resets: bool, reorder: dict | None) -> dict:
+    """`collect: {at: 36, down_to: 20, lead: 30 min}`: when the level, less what is already to be taken away, is
+    at or above `at`, `amount` is taken away `lead` later (or what brings it `down_to` a figure)."""
+    where = f"levels.{name}.collect"
+    if not isinstance(raw, dict):
+        raise ModelError(f"{where}: expected {{at: 36, down_to: 20, lead: 30 min}}, got {raw!r}")
+    extra = set(raw) - set(COLLECT_KEYS)
+    if extra:
+        import difflib
+        near = difflib.get_close_matches(sorted(extra)[0], COLLECT_KEYS, n=1)
+        raise ModelError(f"{where}: unknown key {sorted(extra)[0]!r}" + (f"; did you mean {near[0]!r}?" if near else "")
+                         + f" (it has {', '.join(COLLECT_KEYS)})")
+    if resets:
+        raise ModelError(f"{where}: a level that goes back to its start (reset_every) is emptied by the calendar; "
+                         f"give one or the other")
+    if "at" not in raw:
+        raise ModelError(f"{where}: give `at`, the amount at or above which some is taken away")
+    if ("amount" in raw) == ("down_to" in raw):
+        raise ModelError(f"{where}: give `amount` (how much is taken away each time) or `down_to` (the amount a "
+                         f"collection leaves), one of the two")
+    out: dict[str, Any] = {}
+    for k in ("at", "amount", "down_to"):
+        if k in raw:
+            try:
+                out[k] = float(raw[k])
+            except (TypeError, ValueError):
+                raise ModelError(f"{where}.{k}: must be a number, got {raw[k]!r}") from None
+    if out.get("amount", 1) <= 0:
+        raise ModelError(f"{where}.amount: a collection of {out['amount']:g} is none")
+    if "down_to" in out and out["down_to"] >= out["at"]:
+        raise ModelError(f"{where}: down_to ({out['down_to']:g}) must be below at ({out['at']:g}), or nothing is taken away")
+    if reorder is not None:
+        left = out["down_to"] if "down_to" in out else out["at"] - out["amount"]
+        filled = reorder["up_to"] if "up_to" in reorder else reorder["at"] + reorder["amount"]
+        if out["at"] <= reorder["at"] or left <= reorder["at"] or filled >= out["at"]:
+            raise ModelError(f"{where}: with levels.{name}.reorder the two rules would set each other off: an order "
+                             f"is placed at {reorder['at']:g} and fills to about {filled:g}, a collection starts at "
+                             f"{out['at']:g} and leaves about {left:g}. Keep what an order fills to below the "
+                             f"collection's `at`, and what a collection leaves above the order's `at`")
+    lead = raw.get("lead", 0)
+    if isinstance(lead, (int, float)) and not isinstance(lead, bool) and lead != 0:
+        raise ModelError(f"{where}.lead: {lead!r} has no unit, and a bare number would be seconds; write the time a "
+                         f"collection takes to come with its unit, like 30 min or 2 d")
+    from .distributions import from_spec, DistributionError
+    try:
+        from_spec(lead, "time")
+    except DistributionError as e:
+        raise ModelError(f"{where}.lead: {e}") from None
+    out["lead"] = lead
+    return out
+
+
+def _read_levels(raw: Any) -> tuple[dict[str, float], dict[str, float], dict[str, float], dict[str, dict], dict[str, dict]]:
     if raw is None:
-        return {}, {}, {}, {}
+        return {}, {}, {}, {}, {}
     if not isinstance(raw, dict):
         raise ModelError(f"levels: expected a mapping of names to starting amounts, got {raw!r}")
-    out, resets, most, reorders = {}, {}, {}, {}
+    out, resets, most, reorders, collects = {}, {}, {}, {}, {}
     for name, v in raw.items():
         if not str(name).isidentifier():
             raise ModelError(f"levels: {name!r} is read in expressions as levels.<name>, so it must be a plain name "
                              f"(letters, digits and _)")
         if isinstance(v, dict):
-            extra = set(v) - {"start", "reset_every", "max", "reorder"}
+            extra = set(v) - {"start", "reset_every", "max", "reorder", "collect"}
             if extra:
                 raise ModelError(f"levels.{name}: unknown key {sorted(extra)[0]!r} (a level is an amount, or "
-                                 f"{{start: 0, reset_every: 30 d, max: 40, reorder: {{at: 12, amount: 36, lead: 90 min}}}})")
-            raw_reorder = v.get("reorder")
+                                 f"{{start: 0, reset_every: 30 d, max: 40, reorder: {{at: 12, amount: 36, lead: 90 min}}, "
+                                 f"collect: {{at: 36, down_to: 20, lead: 30 min}}}})")
+            raw_reorder, raw_collect = v.get("reorder"), v.get("collect")
             every = v.get("reset_every")
             if every is not None:
                 if isinstance(every, (int, float)) and not isinstance(every, bool):
@@ -209,7 +265,7 @@ def _read_levels(raw: Any) -> tuple[dict[str, float], dict[str, float], dict[str
                     raise ModelError(f"levels.{name}.max: the most it holds must be a number, got {v['max']!r}") from None
             v = v.get("start", 0)
         else:
-            raw_reorder = None
+            raw_reorder = raw_collect = None
         try:
             out[str(name)] = float(parse_quantity(v).value) if isinstance(v, str) else float(v)
         except (TypeError, ValueError, UnitError):
@@ -217,10 +273,12 @@ def _read_levels(raw: Any) -> tuple[dict[str, float], dict[str, float], dict[str
         if raw_reorder is not None:
             reorders[str(name)] = _read_reorder(str(name), raw_reorder, out[str(name)], most.get(str(name)),
                                                 str(name) in resets)
+        if raw_collect is not None:
+            collects[str(name)] = _read_collect(str(name), raw_collect, str(name) in resets, reorders.get(str(name)))
     for name, top in most.items():
         if top < out[name]:
             raise ModelError(f"levels.{name}: it starts at {out[name]:g}, above the most it holds ({top:g})")
-    return out, resets, most, reorders
+    return out, resets, most, reorders, collects
 
 
 def _largest(raw: Any) -> float | None:
@@ -263,6 +321,8 @@ class Levels:
         object.__setattr__(self, "_took", {})        # name -> {period: what was taken in it}
         object.__setattr__(self, "_watch", {})       # name -> the event its reorder rule waits on
         object.__setattr__(self, "_orders", {})      # name -> {orders, ordered, on_order, arrived}
+        object.__setattr__(self, "_high", {})        # name -> the event its collect rule waits on
+        object.__setattr__(self, "_collects", {})    # name -> {collections, collected, due}
 
     def define(self, name: str, initial: float, now: float, reset_every: float | None = None,
                most: float | None = None) -> None:
@@ -358,6 +418,39 @@ class Levels:
 
         self._engine.process(watch())
 
+    def collect(self, name: str, rule: dict) -> None:
+        """Keep the level from filling: when it, less what is already to go, is at or above `at`, some is taken away."""
+        from .distributions import from_spec
+        lead = from_spec(rule.get("lead", 0), "time")
+        rng = self._engine.rng(f"levels.{name}.collect")
+        st = self._collects[name] = {"collections": 0, "collected": 0.0, "due": 0.0}
+
+        def carry(amount: float, after: float):
+            yield self._engine.timeout(after)
+            st["due"] -= amount
+            now = self._engine.now
+            self._roll(name, now)
+            m = self._m[name]
+            got = max(0.0, min(amount, m.current))         # only what is there can go
+            m.record(now, m.current - got)
+            st["collected"] += got
+            self._look(name)                               # a reorder rule may have something to say now
+
+        def watch():
+            while True:
+                while True:
+                    position = getattr(self, name) - st["due"]
+                    if position < rule["at"]:
+                        break
+                    amount = rule["amount"] if "amount" in rule else position - rule["down_to"]
+                    st["collections"] += 1
+                    st["due"] += amount
+                    self._engine.process(carry(amount, max(0.0, float(lead.sample(rng)))))
+                self._high[name] = self._engine.event()
+                yield self._high[name]
+
+        self._engine.process(watch())
+
     def __getattr__(self, name: str) -> float:
         m = object.__getattribute__(self, "_m")
         if name not in m:
@@ -378,6 +471,9 @@ class Levels:
         self._added[name][k] = self._added[name].get(k, 0.0) + amount
         if amount > 0:
             self._wake(name)
+            e = self._high.get(name)
+            if e is not None and not e.triggered:
+                e.succeed()
         else:
             self._look(name)
 
@@ -397,6 +493,8 @@ class Levels:
             self._lost[name] = 0.0
             if name in self._orders:
                 self._orders[name].update({"orders": 0, "ordered": 0.0, "arrived": 0.0})
+            if name in self._collects:
+                self._collects[name].update({"collections": 0, "collected": 0.0})
         object.__setattr__(self, "_since", now)
 
     def stats(self, now: float) -> dict:
@@ -414,6 +512,9 @@ class Levels:
             if name in self._orders:
                 o = self._orders[name]
                 d.update({"orders": o["orders"], "ordered": o["ordered"], "on_order": o["on_order"]})
+            if name in self._collects:
+                o = self._collects[name]
+                d.update({"collections": o["collections"], "collected": o["collected"], "to_collect": o["due"]})
             every = self._every.get(name)
             if every:
                 d["reset_every"] = every
@@ -583,6 +684,7 @@ class Model:
         self.level_resets: dict[str, float] = {} # name -> the period after which it goes back to its start
         self.level_max: dict[str, float] = {}    # name -> the most it holds; what is added beyond is lost
         self.level_reorder: dict[str, dict] = {} # name -> {at, amount | up_to, lead}: more is ordered when it runs low
+        self.level_collect: dict[str, dict] = {} # name -> {at, amount | down_to, lead}: some is taken away when it runs high
         self.library_dirs: list[str] = []
         self.library_base: str | None = None      # where relative library_dirs were resolved from
         self.costs: dict[str, Any] | None = None  # what things cost and items are worth (ANA-7, proxim/costing.py)
@@ -921,6 +1023,8 @@ class Model:
             ctx.levels.define(name, initial, engine.now, self.level_resets.get(name), self.level_max.get(name))
         for name, ro in self.level_reorder.items():
             ctx.levels.reorder(name, ro)
+        for name, co in self.level_collect.items():
+            ctx.levels.collect(name, co)
         fresh = {name: c.clone() for name, c in self.components.items()}
         flat, conns = self._flatten(fresh)
         for full, comp in flat.items():
@@ -1011,8 +1115,10 @@ class Model:
         if self.levels:
             d["levels"] = {name: ({"start": v, **({"reset_every": f"{self.level_resets[name]:g} s"} if name in self.level_resets else {}),
                                    **({"max": self.level_max[name]} if name in self.level_max else {}),
-                                   **({"reorder": dict(self.level_reorder[name])} if name in self.level_reorder else {})}
-                                  if name in self.level_resets or name in self.level_max or name in self.level_reorder else v)
+                                   **({"reorder": dict(self.level_reorder[name])} if name in self.level_reorder else {}),
+                                   **({"collect": dict(self.level_collect[name])} if name in self.level_collect else {})}
+                                  if name in self.level_resets or name in self.level_max or name in self.level_reorder
+                                  or name in self.level_collect else v)
                            for name, v in self.levels.items()}
         d["components"] = [c.to_dict() for c in self.components.values()]
         d["connections"] = [c.to_dict() for c in self.connections]
@@ -1049,7 +1155,7 @@ class Model:
             spec = dict(spec)
             kind = spec.pop("kind", "counted")
             m.add_resource(name, kind=kind, **spec)
-        m.levels, m.level_resets, m.level_max, m.level_reorder = _read_levels(d.get("levels"))
+        m.levels, m.level_resets, m.level_max, m.level_reorder, m.level_collect = _read_levels(d.get("levels"))
         m.costs = costing.read(d.get("costs"))
         for c in d.get("components") or []:
             m.add(component_from_dict(_replay_from_file(c, base_dir)))
@@ -1106,7 +1212,7 @@ class Model:
                 was = d["levels"][parts[1]]
                 if len(parts) > 2:              # one figure of it: levels.milk.max, levels.milk.reorder.at
                     was = dict(was) if isinstance(was, dict) else {"start": was}
-                    if len(parts) == 3 and parts[2] in ("start", "max", "reset_every", "reorder"):
+                    if len(parts) == 3 and parts[2] in ("start", "max", "reset_every", "reorder", "collect"):
                         was[parts[2]] = value
                     elif len(parts) == 4 and parts[2] == "reorder" and parts[3] in REORDER_KEYS:
                         if not isinstance(was.get("reorder"), dict):
@@ -1114,10 +1220,17 @@ class Model:
                                              f"the whole of it, levels.{parts[1]}.reorder={{at: .., amount: .., lead: ..}}")
                         other = {"amount": "up_to", "up_to": "amount"}.get(parts[3])
                         was["reorder"] = {k: x for k, x in was["reorder"].items() if k != other} | {parts[3]: value}
+                    elif len(parts) == 4 and parts[2] == "collect" and parts[3] in COLLECT_KEYS:
+                        if not isinstance(was.get("collect"), dict):
+                            raise ModelError(f"override {path!r}: {parts[1]!r} has no collect rule to change; give "
+                                             f"the whole of it, levels.{parts[1]}.collect={{at: .., down_to: .., lead: ..}}")
+                        other = {"amount": "down_to", "down_to": "amount"}.get(parts[3])
+                        was["collect"] = {k: x for k, x in was["collect"].items() if k != other} | {parts[3]: value}
                     else:
                         raise ModelError(f"override {path!r}: a level's figures are levels.{parts[1]} (the amount it "
                                          f"starts at), .max, .reset_every, and .reorder.at, .reorder.amount, "
-                                         f".reorder.up_to, .reorder.lead")
+                                         f".reorder.up_to, .reorder.lead, and .collect.at, .collect.amount, .collect.down_to, "
+                                         f".collect.lead")
                     d["levels"] = {**d["levels"], parts[1]: was}
                     continue
                 start = read_levels({parts[1]: value})[parts[1]]     # the amount it starts at; its period stays
@@ -1133,7 +1246,7 @@ class Model:
                 res[parts[2]] = value
                 continue
             if isinstance(value, dict) and (
-                    "type" in value or {"command", "url", "python"} & set(value)):
+                    "type" in value or {"command", "url", "python", "device"} & set(value)):
                 # swap the component for another implementation; its connections stay (SIL-4)
                 comp = self._find_component_dict(d["components"], parts, path)
                 self._swap_component(comp, value, path, d["connections"] if len(parts) == 1 else None)
@@ -1220,7 +1333,7 @@ class Model:
     def _swap_component(comp: dict, replacement: dict, full: str, connections: list[dict] | None) -> None:
         """Replace a component's type and parameters in place, keeping its name and connections.
 
-        `replacement` is `{type: ..., params: {...}}`, or a shorthand `{command|url|python: ...}` that
+        `replacement` is `{type: ..., params: {...}}`, or a shorthand `{command|url|python|device: ...}` that
         means an ExternalCall with those parameters (a real implementation standing in for the model).
         An ExternalCall inherits the original's `resource` and its `capacity` (as `concurrency`) unless
         the replacement sets them, so the system around the real code stays the modelled one. The
@@ -1370,6 +1483,14 @@ class Model:
                                 "description": {"at": "more is ordered when the level and what is on its way are at or below this",
                                                 "amount": "how much each order is",
                                                 "up_to": "an order brings the level and what is on its way to this"}[k]})
+            for k, v in (self.level_collect.get(name) or {}).items():
+                if k != "lead":
+                    out.append({"path": f"levels.{name}.collect.{k}", "component": "levels", "param": f"{name}.collect.{k}",
+                                "type": "level", "dimension": "dimensionless", "kind": "quantity", "value": v,
+                                "default": None,
+                                "description": {"at": "some is taken away when the level, less what is already to go, is at or above this",
+                                                "amount": "how much each collection takes",
+                                                "down_to": "a collection leaves this much"}[k]})
         return out
 
     def __repr__(self) -> str:

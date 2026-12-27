@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import queue as _queue
 import time as _time
 from enum import Enum
 from typing import Any, Callable
@@ -100,6 +101,9 @@ class Engine:
         self._warmup_callbacks: list[Callable[[float], None]] = []
         self._warmup_scheduled = False
         self._wall_start: float | None = None
+        self._ext_done: _queue.SimpleQueue = _queue.SimpleQueue()
+        self._ext_pending = 0
+        self._ext_pool = None
 
     # -- time and events -------------------------------------------------
     @property
@@ -116,6 +120,52 @@ class Engine:
 
     def event(self) -> Event:
         return self._env.event()
+
+    def external(self, fn: Callable[[], Any]) -> Event:
+        """Run `fn()` on a thread while the paced clock keeps going (hardware in the loop).
+
+        The event fires at the simulated time that matches the moment the call really came back, with
+        `(ok, value_or_exception, wall_seconds)`. Needs wall-clock pacing: without it simulated time has
+        no relation to real time and calls that overlap in the model would not overlap in reality.
+        """
+        if not self.realtime_factor:
+            raise ValueError("a call that overlaps others in real time needs wall-clock pacing (realtime_factor)")
+        if self._ext_pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            self._ext_pool = ThreadPoolExecutor(max_workers=256, thread_name_prefix="proxim-external")
+        evt = Event(self._env)
+        done = self._ext_done
+
+        def work():
+            t0 = _time.perf_counter()
+            try:
+                ok, value = True, fn()
+            except BaseException as e:  # handed to the waiting process, which decides
+                ok, value = False, e
+            done.put((evt, ok, value, _time.perf_counter() - t0, _time.monotonic()))
+
+        self._ext_pending += 1
+        self._ext_pool.submit(work)
+        return evt
+
+    def _take_external(self, t_next: float) -> bool:
+        """Wait for a call made with `external` until the real time of `t_next`; True if one came back."""
+        env = self._env
+        try:
+            if t_next == math.inf:
+                got = self._ext_done.get()
+            else:
+                wait = env.real_start + (t_next - env.env_start) * env.factor - _time.monotonic()
+                got = self._ext_done.get(timeout=wait) if wait > 0 else self._ext_done.get_nowait()
+        except _queue.Empty:
+            return False
+        evt, ok, value, elapsed, at = got
+        self._ext_pending -= 1
+        when = env.env_start + (at - env.real_start) / env.factor
+        evt._ok = True
+        evt._value = (ok, value, elapsed)
+        env.schedule(evt, delay=max(0.0, when - env.now))
+        return True
 
     def all_of(self, events) -> Event:
         return self._env.all_of(events)
@@ -185,6 +235,8 @@ class Engine:
         env = self._env
         if until is not None and until < env.now:
             raise ValueError(f"until={until} is before now={env.now}")
+        if self.realtime_factor and env.now == env.env_start:
+            env.sync()                       # building the model took real time: the paced clock starts here
         wall_start = _time.perf_counter()
         n = 0
         queue, step = env._queue, env.step
@@ -209,6 +261,8 @@ class Engine:
                 if elapsed >= due:
                     due = tell(self, elapsed)
             t = queue[0][0] if queue else math.inf
+            if self._ext_pending and self._take_external(t if until is None else min(t, until)):
+                continue
             if t == math.inf and until is None:
                 self.stop_reason = StopReason.EXHAUSTED
                 break
