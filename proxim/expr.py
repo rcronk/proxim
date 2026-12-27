@@ -117,6 +117,16 @@ class Expression:
             return eval(self._code, env)  # noqa: S307 - AST has been whitelisted above
         except ExpressionError:
             raise
+        except KeyError as e:
+            item = context.get("item")
+            attrs = getattr(item, "attrs", None)
+            if isinstance(attrs, dict) and e.args and e.args[0] not in attrs:
+                import difflib
+                near = difflib.get_close_matches(str(e.args[0]), [str(k) for k in attrs], n=1)
+                raise ExpressionError(f"error evaluating {self.source!r}: the item has no attribute {e.args[0]!r}"
+                                      + (f"; did you mean {near[0]!r}?" if near else "")
+                                      + f" (it has: {', '.join(sorted(map(str, attrs))) or 'none'})") from e
+            raise ExpressionError(f"error evaluating {self.source!r}: no key {e}") from e
         except Exception as e:  # noqa: BLE001
             raise ExpressionError(f"error evaluating {self.source!r}: {e}") from e
 

@@ -1846,3 +1846,25 @@ Not known, and said so: whether two jobs at once gain anything over one (both sl
 busy, and the embedding server takes one request at a time); how much of the 0.15 s per section
 is the embedding and how much the store; what sending 8 sections per call, which the code
 allows and ZIMs do not use, would save. The last two need the real parts timed.
+
+### Cold-drive round 14: a held resource, a job that goes round and a level (2026-12-26)
+
+A fresh agent with the README and the command line only built a print shop: an operator kept
+from prep to packing, posters printed one at a time, a printer that slows as its ink runs down.
+Its model is now `examples/print_shop.yaml`. Its hand check held (3.5 posters of 90 s against an
+arrival every 4 minutes is more than the printer can do, and the run said so).
+
+| Friction | Fix (tests in `tests/test_seize_set.py`) |
+|---|---|
+| The report had no levels, though the README said they are reported | A Levels table: final, mean, max (`test_cmp15_the_report_has_the_levels`) |
+| Time waiting for a unit at a Seize counted as time in it, so an item's `wait` left it out; those waiting showed as a time, and the queue as 0 | The wait is a wait in the item's stages; those waiting are the Seize's `queue_length` (`test_cmp13_waiting_at_a_seize_is_a_wait_and_a_queue`) |
+| A missing attribute in an expression gave only the bare key | "the item has no attribute 'don'; did you mean 'done'? (it has: done, posters)" (`test_cmp14_a_missing_attribute_says_what_the_item_has`) |
+| `validate` passed a Release with no Seize, an `add` to a misspelt level and `levels.<misspelt>` | All three are errors with the near name; a Seize nothing releases is a warning (`test_cmp13_cmp15_validate_finds_the_mistakes_a_run_would_stop_on`) |
+| `operators.capacity` as an override said only "unknown component" | The message lists the components and gives `resources.<name>.capacity` and `levels.<name>` (`test_cmp13_an_override_of_a_resource_by_its_bare_name_says_the_path`) |
+| No named constant for an expression; the level-as-dial way was not written down | README: a level nothing adds to is a figure of your own, swept as `levels.<name>` |
+| No complete example of a loop; no word on whole-number attributes | README points to the example, the Merge the loop comes back through, and `choice` |
+
+Left open from this round: `optimize` and `advise` do not warn that a model is saturated as
+`experiment` does; the diagram does not show a FanOut's rule and cuts a long expression; the
+sensitivity table's rank numbers skip the knobs it lists as having no effect; `advise` needs
+costs in the model before it says anything.

@@ -665,6 +665,10 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
                  _f((res.get("queue") or res.get("waiting") or {}).get("mean")), _f((res.get("wait") or {}).get("mean"), "time")]
                 for name, res in r.resources.items()]
         lines += [_table(["resource", "kind", "capacity/rate", "utilization", "waiting mean", "wait mean"], rows), ""]
+    if getattr(r, "levels", None):
+        lines += ["## Levels", ""]
+        lines += [_table(["level", "final", "mean", "max"],
+                         [[name, _f(v.get("final")), _f(v.get("mean")), _f(v.get("max"))] for name, v in r.levels.items()]), ""]
     lines += ["## Bottlenecks", ""]
     if bn:
         lines += [_table(["rank", "component", "utilization", "queue mean", "wait p95", "saturated"],

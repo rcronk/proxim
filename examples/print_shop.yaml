@@ -1,0 +1,51 @@
+# A print shop: an operator stays with a job from prep to packing (Seize ... Release), the posters
+# of a job are printed one at a time and take turns with other jobs' posters (set + FanOut rules),
+# and the printer slows as its ink runs down (a level). `levels.ink` is a dial nothing adds to.
+#   uv run proxim run examples/print_shop.yaml --duration '8 h'
+#   uv run proxim experiment examples/print_shop.yaml --duration '8 h' \
+#       --sweep resources.operators.capacity=2,3,4 --sweep levels.ink=0,0.5
+name: print-shop
+resources:
+  operators: {kind: counted, capacity: 3}
+levels: {printed: 0, ink: 0.5}
+components:
+  - name: jobs
+    type: Source
+    params:
+      interarrival: {dist: exponential, mean: 6 min}
+      kind: job
+      attrs:
+        posters: {dist: choice, values: [1, 2, 3, 4, 5, 6]}     # a whole number, 1 to 6
+        done: 0
+  - {name: take_operator, type: Seize, params: {resource: operators}}
+  - name: prep
+    type: Delay
+    params: {delay: {dist: normal, mean: 2 min, std: 20 s, min: 1 min}}
+  - {name: to_printer, type: Merge, params: {inputs: [new, again]}}
+  - name: printer
+    type: Server
+    params:
+      service_time: {expr: "90 * (1 + levels.ink * levels.printed / 1000)"}
+      set: {done: {expr: "item.attrs['done'] + 1"}}
+      add: {printed: 1}
+  - name: more
+    type: FanOut
+    params:
+      outputs: [again, finished]
+      policy: rules
+      rules:
+        - {when: "item.attrs['done'] < item.attrs['posters']", to: again}
+      default: finished
+  - {name: pack, type: Delay, params: {delay: 1 min}}
+  - {name: free_operator, type: Release, params: {resource: operators}}
+  - {name: out, type: Sink}
+connections:
+  - {from: jobs, to: take_operator}
+  - {from: take_operator, to: prep}
+  - {from: prep, to: to_printer.new}
+  - {from: more.again, to: to_printer.again}
+  - {from: to_printer, to: printer}
+  - {from: printer, to: more}
+  - {from: more.finished, to: pack}
+  - {from: pack, to: free_operator}
+  - {from: free_operator, to: out}

@@ -54,8 +54,13 @@ def test_cmp13_a_release_of_what_is_not_held_says_where_the_item_came_from():
     m["connections"] = [c for c in m["connections"] if c["from"] != "jobs" and c["to"] != "read"] \
         + [{"from": "jobs", "to": "read"}]
     m["components"] = [c for c in m["components"] if c["name"] != "slot"]
-    with pytest.raises(ProximError, match="holds no unit of 'workers'.*jobs > read > embed > free"):
-        Model.from_dict(m).run()
+    with pytest.raises(ProximError, match="free: gives back 'workers', but no Seize in the model takes it"):
+        Model.from_dict(m).run()                      # nothing seizes it at all: the model's text shows that
+    late = held()                                     # some items come round the Seize: only a run shows that
+    late["components"].append({"name": "side", "type": "Source", "params": {"count": 1, "interarrival": 1, "kind": "side"}})
+    late["connections"].append({"from": "side", "to": "read"})
+    with pytest.raises(ProximError, match="holds no unit of 'workers'.*side > read > embed > free"):
+        Model.from_dict(late).run()
     for c in m["components"]:
         if c["name"] == "free":
             c["params"]["if_not_held"] = "pass"
@@ -152,11 +157,11 @@ def test_cmp15_a_level_can_start_part_full_and_be_overridden_and_survives_yaml()
 def test_cmp15_mistakes_with_levels_are_named():
     m = filling()
     m["components"][1]["params"]["add"] = {"kept": 1}
-    with pytest.raises(ProximError, match="add names 'kept', which is not one of the model's levels \\(stored\\)"):
+    with pytest.raises(ProximError, match="add names 'kept', which is not one of the model's levels \\(levels: stored\\)"):
         Model.from_dict(m).run()
     m = filling()
     m["components"][1]["params"]["service_time"] = {"expr": "1 + levels.kept"}
-    with pytest.raises(ProximError, match="no level named 'kept'"):
+    with pytest.raises(ProximError, match="an expression reads levels.kept, which is not one of the model's levels"):
         Model.from_dict(m).run()
     with pytest.raises(ProximError, match="must be a plain name"):
         Model.from_dict(filling({"levels": {"a-b": 0}}))
@@ -175,3 +180,66 @@ def test_the_nomad_embedding_model_follows_the_six_days_it_was_measured_on():
     still = m.with_overrides({"levels.growth": 0, "levels.read_growth": 0}).run(duration=135.7 * 3600)
     assert still.levels["stored"]["final"] > 1.4 * r.levels["stored"]["final"]
     assert any(p["path"] == "levels.growth" for p in m.parameters())
+
+
+# --- cold-drive round 14: a newcomer builds a print shop with a held operator, a loop and a level ---
+
+def _shop(**changes):
+    import yaml
+    d = yaml.safe_load(open("examples/print_shop.yaml"))
+    for comp, params in changes.items():
+        if comp in ("levels",):
+            d[comp] = params
+            continue
+        c = next(c for c in d["components"] if c["name"] == comp)
+        c.setdefault("params", {}).update(params)
+    return d
+
+
+def test_cmp15_the_report_has_the_levels():
+    from proxim import analysis
+    r = Model.from_dict(_shop()).run(duration=8 * 3600, seed=0)
+    text = analysis.report(r) if hasattr(analysis, "report") else analysis.to_markdown(r)
+    assert "## Levels" in text and "| printed |" in text and "| ink |" in text
+
+
+def test_cmp13_waiting_at_a_seize_is_a_wait_and_a_queue():
+    r = Model.from_dict(_shop(jobs={"interarrival": 120})).run(duration=8 * 3600, seed=0)
+    seize = r.components["take_operator"]
+    assert seize["wait"]["mean"] > 600, "three operators cannot keep up: jobs wait for one"
+    assert seize["queue_length"]["mean"] > 1 and "waiting" not in seize, "those waiting are its queue, a count"
+    assert r.items["job"]["wait"]["mean"] > seize["wait"]["mean"] * 0.9, "the item's own wait includes it"
+    stage = r.components["out"]["stage_totals"]["job"]["stages"]["take_operator"]
+    assert stage["wait"] / stage["n"] > 600 and stage["in"] == 0
+
+
+def test_cmp14_a_missing_attribute_says_what_the_item_has():
+    m = Model.from_dict(_shop(printer={"set": {"done": {"expr": "item.attrs['don'] + 1"}}}))
+    with pytest.raises(Exception, match=r"the item has no attribute 'don'; did you mean 'done'\? \(it has: done, posters\)"):
+        m.run(duration=3600)
+
+
+def test_cmp13_cmp15_validate_finds_the_mistakes_a_run_would_stop_on():
+    def messages(d):
+        return [f"{p.severity} {p.component}: {p.message}" for p in Model.from_dict(d).validate()]
+
+    assert messages(_shop()) == []
+    d = _shop()
+    d["components"] = [c for c in d["components"] if c["name"] != "take_operator"]
+    d["connections"] = [c for c in d["connections"] if "take_operator" not in (c["from"], c["to"])] + [{"from": "jobs", "to": "prep"}]
+    assert any(m.startswith("error free_operator: gives back 'operators', but no Seize") for m in messages(d))
+    d = _shop()
+    d["components"] = [c for c in d["components"] if c["name"] != "free_operator"]
+    d["connections"] = [c for c in d["connections"] if "free_operator" not in (c["from"], c["to"])] + [{"from": "pack", "to": "out"}]
+    assert any(m.startswith("warning take_operator: no Release gives 'operators' back") for m in messages(d))
+    assert any("error printer: add names 'printd', which is not one of the model's levels; did you mean 'printed'?" in m
+               for m in messages(_shop(printer={"add": {"printd": 1}})))
+    bad = messages(_shop(printer={"service_time": {"expr": "90 * (1 + levels.inc)"}}))
+    assert any("error printer: an expression reads levels.inc" in m and "did you mean 'ink'?" in m for m in bad)
+
+
+def test_cmp13_an_override_of_a_resource_by_its_bare_name_says_the_path():
+    m = Model.from_dict(_shop())
+    with pytest.raises(Exception, match=r"resources\.operators\.capacity"):
+        m.with_overrides({"operators.capacity": 2})
+    assert m.with_overrides({"resources.operators.capacity": 2, "levels.ink": 0}).levels["ink"] == 0

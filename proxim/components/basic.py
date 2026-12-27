@@ -1021,12 +1021,15 @@ class Seize(Component):
         self.waiting.decrement(self.now)
         self.wait.add(self.now - asked)
         self.seized += 1
+        if item.history and item.history[-1][2] is None:
+            item.history[-1][1] = self.now          # the time spent waiting for the unit is a wait, not work here
         held_by(item).setdefault(self._res.name, [self._res, []])[1].append(grant)
         yield self.send("out", item)
 
     def extra_stats(self, now):
+        w = self.waiting.summary(now)               # items waiting here for a unit: this component's queue
         return {"resource": self.param("resource"), "seized": self.seized, "wait": self.wait.summary(),
-                "waiting": self.waiting.summary(now)}
+                "queue_length": {"mean": w["mean"], "max": w["max"], "current": w["current"]}}
 
 
 @registry.register

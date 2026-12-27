@@ -475,6 +475,7 @@ class Model:
             res = comp.values.get("resource") if "resource" in comp.param_specs else None
             if res and res not in self.resources:
                 problems.append(Problem("error", full, f"references unknown resource {res!r}"))
+        problems += self._held_and_level_problems(flat)
         shared = {full: comp.values["resource"] for full, comp in flat.items()
                   if "resource" in comp.param_specs and comp.values.get("resource")}
         for text in costing.check_names(self.costs, flat, self.resources, shared):
@@ -499,6 +500,50 @@ class Model:
                 problems.append(Problem("warning", d, f"input {dp!r} has conflicting queue specs; the first wins"))
             seen.setdefault((d, dp), q)
         return problems
+
+    def _held_and_level_problems(self, flat: dict) -> list[Problem]:
+        """Mistakes with Seize, Release and levels that the model's text alone shows."""
+        import difflib
+        import re
+        out: list[Problem] = []
+        seized = {c.values.get("resource") for c in flat.values() if c.type_name == "Seize"}
+        released = {c.values.get("resource") for c in flat.values() if c.type_name == "Release"}
+        for full, c in flat.items():
+            res = c.values.get("resource") if c.type_name in ("Seize", "Release") else None
+            if c.type_name == "Release" and res in self.resources and res not in seized \
+                    and c.values.get("if_not_held") != "pass":
+                out.append(Problem("error", full, f"gives back {res!r}, but no Seize in the model takes it: every item "
+                                                  f"would stop the run here. Add a Seize of {res!r} upstream, or "
+                                                  f"`if_not_held: pass`"))
+            if c.type_name == "Seize" and res in self.resources and res not in released:
+                out.append(Problem("warning", full, f"no Release gives {res!r} back, so an item keeps its unit until it "
+                                                    f"reaches a Sink"))
+
+            def near(name: str) -> str:
+                m = difflib.get_close_matches(name, list(self.levels), n=1)
+                return (f"; did you mean {m[0]!r}?" if m else "") + f" (levels: {', '.join(self.levels) or 'none declared'})"
+
+            adds = c.raw_values.get("add")
+            for name in (adds if isinstance(adds, dict) else {}):
+                if name not in self.levels:
+                    out.append(Problem("error", full, f"add names {name!r}, which is not one of the model's levels{near(name)}"))
+
+            def texts(v):
+                if isinstance(v, str):
+                    yield v
+                elif isinstance(v, dict):
+                    for x in v.values():
+                        yield from texts(x)
+                elif isinstance(v, (list, tuple)):
+                    for x in v:
+                        yield from texts(x)
+
+            for text in texts(c.raw_values):
+                for name in re.findall(r"\blevels\.([A-Za-z_]\w*)", text):
+                    if name not in self.levels and not any(p.component == full and repr(name) in p.message for p in out):
+                        out.append(Problem("error", full, f"an expression reads levels.{name}, which is not one of the "
+                                                          f"model's levels{near(name)}"))
+        return out
 
     def is_finite(self) -> bool:
         """Every Source hands out a fixed number of items and nothing circulates: the run ends by itself."""
@@ -919,10 +964,16 @@ class Model:
     def _find_component_dict(components: list[dict], path: list[str], full: str) -> dict:
         cur_list = components
         comp = None
+
+        def hint(name: str) -> str:
+            return f"; components are {', '.join(str(c.get('name')) for c in components[:12])}" \
+                   f"{' ...' if len(components) > 12 else ''}. A shared resource is resources.<name>.<setting> " \
+                   f"(e.g. resources.{name}.capacity) and a level is levels.<name>"
+
         for i, name in enumerate(path):
             comp = next((c for c in cur_list if c.get("name") == name), None)
             if comp is None:
-                raise ModelError(f"override {full!r}: unknown component {'.'.join(path[:i + 1])!r}")
+                raise ModelError(f"override {full!r}: unknown component {'.'.join(path[:i + 1])!r}" + hint(name))
             if i < len(path) - 1:
                 if "components" not in comp:
                     raise ModelError(f"override {full!r}: {name!r} has no addressable children")
