@@ -1,0 +1,56 @@
+# A slow spell at a dependency, and what retries make of it.
+#
+# 20 requests a second go to a payment service of 8 workers (0.3 s a request: 6 of the 8 busy). Callers
+# wait 2 s for an answer, then ask again, up to `levels.retries` times, backing off with jitter. From
+# 10 to 20 minutes into the run the service is five times slower. The service does not know a caller
+# has given up: it still works through every request in its queue.
+#
+#   uv run proxim run examples/retry_storm.yaml --duration "60 min"
+#   uv run python examples/retry_storm.py          # the four settings side by side
+name: retry-storm
+levels:
+  retries: 3          # how many times a caller asks again
+  ok_late: 0          # answered in time during the last 20 minutes of the hour, long after the slow spell
+components:
+  - name: clients
+    type: Source
+    params: {interarrival: {dist: exponential, mean: 50 ms}, kind: request, attrs: {tries: 0}}
+  - name: calls
+    type: Merge
+    params: {inputs: [new, again]}
+  - name: payment
+    type: Server
+    params:
+      capacity: 8
+      service_time: {dist: lognormal, mean: 300 ms, std: 150 ms}
+      load_factor: {expr: "5 if 600 <= now < 1200 else 1"}
+      timeout: 2 s
+  - name: answered
+    type: Delay
+    params: {delay: 0, add: {ok_late: {expr: "1 if now >= 2400 else 0"}}}
+  - name: ok
+    type: Sink
+  - name: again
+    type: FanOut
+    params:
+      outputs: [retry, give_up]
+      policy: rules
+      rules: [{when: "item.attrs['tries'] < levels.retries", to: retry}]
+      default: give_up
+  - name: backoff
+    type: Delay
+    params:
+      delay: {expr: "uniform(0, 0.2 * 2 ** item.attrs['tries'])"}
+      set: {tries: {expr: "item.attrs['tries'] + 1"}}
+  - name: failed
+    type: Sink
+    params: {counts_as: lost}
+connections:
+  - {from: clients, to: calls.new}
+  - {from: calls, to: payment}
+  - {from: payment, to: answered}
+  - {from: answered, to: ok}
+  - {from: payment.timed_out, to: again}
+  - {from: again.retry, to: backoff}
+  - {from: backoff, to: calls.again}
+  - {from: again.give_up, to: failed}

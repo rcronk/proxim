@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 716 tests).
+and each is traced to a test (`uv run pytest`, 718 tests).
 
 ## Install
 
@@ -358,6 +358,10 @@ give up and ask again while the callee is still busy with requests nobody waits 
   type: Server
   params: {capacity: 8, service_time: {dist: lognormal, mean: 300 ms, std: 200 ms}, timeout: 2 s}
 ```
+
+`examples/retry_storm.yaml` is that story whole: a ten-minute slow spell that the callers' retries
+turn into a storm lasting to the end of the hour, and a short queue in front that ends it
+(`uv run python examples/retry_storm.py`).
 
 A Source makes a mix of kinds with `kinds: {urgent: 0.1, standard: 0.6, minor: 0.3}` in place of
 `kind`, and its `priority`, `work` and `size` may be written from the item's own kind and

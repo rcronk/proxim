@@ -2268,3 +2268,24 @@ the week; a time series in the report; a retry as one part; a breaker with a hal
 the agent's model went with the reboot); progress lines without a total. The four agents ran at
 once, each with runs on all 24 cores; the machine had to be rebooted while they ran, cause not
 established. Agents are run one at a time from here on.
+
+### A retry storm, with the timeout that round 17 added (2026-12-27)
+
+The agent's web-service model went with the reboot, so the heart of it was rebuilt as an example
+(`examples/retry_storm.yaml`, `examples/retry_storm.py`): 20 requests a second to a payment
+service of 8 workers (0.3 s each), callers that wait 2 s and ask again with backoff and jitter, and
+the service five times slower from minute 10 to minute 20 of an hour. One hour, one seed:
+
+| Retries | Queue in front of the service | Answered in time | Refused at the door | Gave up after waiting | Worker-hours on requests nobody waited for | Answered in the last 20 minutes |
+|---|---|---|---|---|---|---|
+| 3 | no limit | 12,207 | 0 | 59,627 | 6.7 | 0% |
+| 0 | no limit | 34,098 | 0 | 37,887 | 4.2 | 91% |
+| 3 | 16 | 59,969 | 11,982 | 32 | 1.3 | 100% |
+| 0 | 16 | 59,964 | 8,831 | 3,189 | 1.3 | 100% |
+
+With retries and no limit the service never comes back: forty minutes after the slow spell it is
+still working through requests whose callers left long ago, and every new one times out behind
+them. Without retries it comes back, slowly. A queue of 16 in front, refusing what does not fit,
+ends it either way, and with it retries help (32 give up, against 3,189). The figures are the
+model's own (all numbers chosen, none measured); the test is
+`test_ex_retries_turn_a_slow_spell_into_a_storm_and_a_short_queue_ends_it`.

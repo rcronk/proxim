@@ -160,3 +160,23 @@ def test_mod_a_saved_model_keeps_the_values_as_they_were_written(tmp_path):
     m.save(tmp_path / "m.yaml")
     assert "5 min" in (tmp_path / "m.yaml").read_text()
     assert Model.load(tmp_path / "m.yaml").run(duration="1 h", seed=1).metrics_flat() == m.run(duration="1 h", seed=1).metrics_flat()
+
+
+def test_ex_retries_turn_a_slow_spell_into_a_storm_and_a_short_queue_ends_it():
+    """examples/retry_storm.yaml, cut to 25 minutes with the slow spell from minute 5 to 10: fifteen minutes
+    after it, callers that retry are still getting nothing; with a short queue in front they are served."""
+    from pathlib import Path
+    d = Model.load(Path(__file__).parent.parent / "examples" / "retry_storm.yaml").to_dict()
+    for c in d["components"]:
+        if c["name"] == "payment":
+            c["params"]["load_factor"] = {"expr": "5 if 300 <= now < 600 else 1"}
+        if c["name"] == "answered":
+            c["params"]["add"] = {"ok_late": {"expr": "1 if now >= 1200 else 0"}}
+    storm = Model.from_dict(d).run(duration=1500, seed=1)
+    assert storm.levels["ok_late"]["final"] < 0.05 * 20 * 300          # of 6,000 asked in the last five minutes
+    assert storm.components["payment"]["timed_out_work"] > 3600        # over an hour of work for nobody
+    for c in d["connections"]:
+        if str(c["to"]).split(".")[0] == "payment":
+            c["queue"] = {"capacity": 16, "on_full": "drop"}
+    calm = Model.from_dict(d).run(duration=1500, seed=1)
+    assert calm.levels["ok_late"]["final"] > 0.95 * 20 * 300
