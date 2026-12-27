@@ -1077,6 +1077,70 @@ class Release(Component):
 
 
 @registry.register
+class Take(Component):
+    """An item waits here until a level holds the amount it needs, takes it, and goes on: stock, tokens of a rate
+    limit, what is left of a quota. Items are served in the order they came; the first waits for its amount
+    before any behind it is looked at."""
+    type_name = "Take"
+    inputs = ["in"]
+    outputs = ["out"]
+    params = {"level": Param(kind="name", required=True, description="the level to take from"),
+              "amount": Param(default=1, description="how much each item takes: a number, a distribution or an "
+                                                     "expression over the item")}
+
+    def setup(self):
+        name = self.param("level")
+        if name not in self.ctx.levels:
+            raise ModelError(f"{self.full_name}: takes from {name!r}, which is not one of the model's levels "
+                             f"({', '.join(self.ctx.levels.names()) or 'none declared'})")
+        self.waiting = LevelMonitor(self.now)
+        self.wait = SampleMonitor()
+        self.taken = 0.0
+        self.short = 0
+
+    def reset_extra(self, now):
+        self.waiting.reset(now)
+        self.wait.reset()
+        self.taken = 0.0
+        self.short = 0
+
+    def process(self):
+        name = self.param("level")
+        levels = self.ctx.levels
+        while True:
+            item = yield self.receive("in")
+            amount = float(self.sample("amount", item))
+            if amount < 0:
+                raise ModelError(f"{self.full_name}: an item cannot take {amount:g} of {name!r}; an amount is 0 or more")
+            # it has been waiting since it left the component before, in line behind those ahead of it
+            asked = item.history[-2][2] if len(item.history) >= 2 and item.history[-2][2] is not None else self.now
+            if getattr(levels, name) < amount:
+                self.waiting.increment(self.now)
+                while getattr(levels, name) < amount:
+                    left = levels.next_reset(name, self.now)
+                    if left is not None and levels.start_of(name) < amount:
+                        raise ModelError(f"{self.full_name}: item {item.id} needs {amount:g} of {name!r}, which goes "
+                                         f"back to {levels.start_of(name):g} each period: it can never have that much")
+                    change = levels.changed(name)
+                    yield change if left is None else self.engine.any_of([change, self.engine.timeout(left)])
+                self.waiting.decrement(self.now)
+                if item.history and item.history[-1][2] is None:
+                    item.history[-1][1] = self.now      # the time spent waiting for the amount is a wait
+            self.wait.add(self.now - asked)
+            if self.now > asked:
+                self.short += 1                         # it had to wait, at the head of the line or behind it
+            levels.take(name, amount, self.now)
+            self.taken += amount
+            yield self.send("out", item)
+
+    def extra_stats(self, now):
+        w, q = self.waiting.summary(now), self.queue_stats(now)["queue_length"]     # the first in line, and those behind
+        return {"level": self.param("level"), "taken": self.taken, "short": self.short, "wait": self.wait.summary(),
+                "queue_length": {"mean": w["mean"] + q["mean"], "max": w["max"] + q["max"],
+                                 "current": w["current"] + q["current"]}}
+
+
+@registry.register
 class Queue(Component):
     """An explicit buffer with its own capacity and discipline."""
     type_name = "Queue"

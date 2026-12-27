@@ -267,6 +267,8 @@ def metric_dimension(path: str) -> str | None:
     if parts[0] == "cost":
         if last in ("server_hours", "busy_hours", "item_hours", "waiting_hours"):
             return "hours"
+        if last == "unit_hours":
+            return None
         if len(parts) == 4 and parts[1] == "allowances" and last not in ("total", "excess", "flat"):
             return None                                   # units of the level, and counts of periods
         return None if last in ("completed", "in_time", "billed_units") else "money"
@@ -536,6 +538,10 @@ def cost_lines(cost: dict | None) -> list[str]:
         lines += [_table(["where", "server-hours provided", "server-hours busy", "for being there", "for being busy",
                           "for items"] + (["for items that left"] if lost else []) + (["for polling"] if polled else []) + (["for billed units"] if billed else [])
                          + ["total"] + (["share of spend", "the price is"] if ledger else []), rows), ""]
+    if cost.get("levels"):
+        lines += [_table(["level kept", "unit-hours", "for keeping it"] + (["the price is"] if ledger else []),
+                         [[name, _count(c.get("unit_hours")), money(c.get("total"))]
+                          + ([source(f"levels.{name}")] if ledger else []) for name, c in cost["levels"].items()]), ""]
     if cost.get("allowances"):
         lines += [_table(["allowance (level)", "used", "included", "over", "periods (whole or part)", "of which over", "paid for the excess"]
                          + (["flat fee"] if any("flat" in c for c in cost["allowances"].values()) else [])

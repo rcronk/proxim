@@ -175,11 +175,14 @@ class Levels:
         object.__setattr__(self, "_period", {})      # the period each resetting level was last seen in
         object.__setattr__(self, "_added", {})       # name -> {period: what was added in it}, since the warm-up
         object.__setattr__(self, "_since", 0.0)
+        object.__setattr__(self, "_taken", {})       # name -> what a Take took from it, since the warm-up
+        object.__setattr__(self, "_waiters", {})     # name -> events of those waiting for it to rise
 
     def define(self, name: str, initial: float, now: float, reset_every: float | None = None) -> None:
         self._m[name] = LevelMonitor(now, initial=float(initial))
         self._start[name] = float(initial)
         self._added[name] = {}
+        self._taken[name] = 0.0
         if reset_every:
             self._every[name] = float(reset_every)
             self._period[name] = int(now // reset_every)
@@ -193,7 +196,36 @@ class Levels:
         if k != self._period[name]:
             self._m[name].record((self._period[name] + 1) * every, self._start[name])
             self._period[name] = k
+            self._wake(name)
         return k
+
+    def _wake(self, name: str) -> None:
+        for e in self._waiters.pop(name, []):
+            if not e.triggered:
+                e.succeed()
+
+    def changed(self, name: str):
+        """An event that fires when the level is next added to or goes back to its start."""
+        e = self._engine.event()
+        self._waiters.setdefault(name, []).append(e)
+        return e
+
+    def next_reset(self, name: str, now: float) -> float | None:
+        """How long until a resetting level goes back to its start (None for one that never does)."""
+        every = self._every.get(name)
+        if every is None:
+            return None
+        left = (int(now // every) + 1) * every - now
+        return left if left > 0 else every
+
+    def start_of(self, name: str) -> float:
+        return self._start[name]
+
+    def take(self, name: str, amount: float, now: float) -> None:
+        self._roll(name, now)
+        m = self._m[name]
+        m.record(now, m.current - amount)
+        self._taken[name] += amount
 
     def __getattr__(self, name: str) -> float:
         m = object.__getattribute__(self, "_m")
@@ -209,6 +241,8 @@ class Levels:
         m = self._m[name]
         m.record(now, m.current + amount)
         self._added[name][k] = self._added[name].get(k, 0.0) + amount
+        if amount > 0:
+            self._wake(name)
 
     def __contains__(self, name: str) -> bool:
         return name in self._m
@@ -221,6 +255,7 @@ class Levels:
             self._roll(name, now)
             m.reset(now)
             self._added[name] = {}
+            self._taken[name] = 0.0
         object.__setattr__(self, "_since", now)
 
     def stats(self, now: float) -> dict:
@@ -230,6 +265,8 @@ class Levels:
             added = self._added[name]
             d = {"final": m.current, "mean": m.time_weighted_mean(now), "max": m.max,
                  "series": downsample(m.series()), "added": sum(added.values())}
+            if self._taken[name]:
+                d["taken"] = self._taken[name]
             every = self._every.get(name)
             if every:
                 d["reset_every"] = every
@@ -598,6 +635,13 @@ class Model:
                 m = difflib.get_close_matches(name, list(self.levels), n=1)
                 return (f"; did you mean {m[0]!r}?" if m else "") + f" (levels: {', '.join(self.levels) or 'none declared'})"
 
+            lv = c.raw_values.get("level") if c.type_name == "Take" else None
+            if lv is not None and lv not in self.levels:
+                out.append(Problem("error", full, f"takes from {lv!r}, which is not one of the model's levels{near(str(lv))}"))
+            elif lv is not None and not any(lv in (x.raw_values.get("add") or {}) or x.raw_values.get("bill_to") == lv
+                                            for x in flat.values()) and lv not in self.level_resets:
+                out.append(Problem("warning", full, f"nothing adds to {lv!r} and it never goes back to its start, so once "
+                                                    f"its {self.levels[lv]:g} are taken every item waits here for good"))
             to = c.raw_values.get("bill_to") if c.type_name == "Pipeline" else None
             if to is not None and to not in self.levels:
                 out.append(Problem("error", full, f"bill_to names {to!r}, which is not one of the model's levels{near(str(to))}"))

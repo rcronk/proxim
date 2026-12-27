@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 630 tests).
+and each is traced to a test (`uv run pytest`, 638 tests).
 
 ## Install
 
@@ -242,6 +242,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
 | Seize / Release | in, out | An item takes a unit of a shared resource at the Seize and keeps it through the components that follow until a Release of that resource (a Sink gives back what is still held): a worker slot held while the job uses other things in turn. The Seize reports the wait for the unit. |
+| Take | in, out | An item waits until a level holds the amount it needs, takes it and goes on: stock on a shelf, the tokens of a rate limit, what is left of a quota. `amount` is a number, a distribution or an expression over the item (default 1). First come, first served: the one at the head waits for its amount before those behind are looked at. Reports `taken`, `short` (items that had to wait), `wait` and `queue_length`. |
 | Batch / Unbatch | in, out | Collect N items (or a timeout) into one batch item and release them again. |
 | Poller | in, out | A cron job, sync timer or polling loop: releases what is waiting only at periodic ticks (fixed schedule, per-tick overhead), one by one or as a batch; optional `uptime`/`downtime` for a machine that is sometimes off; in batch mode reports `batch_size` and `batch_age` (how long the oldest item waited for its run). `take_late`: what arrives during the overhead goes with the tick. `min_age`: a tick releases only once the oldest waiting item is that old (hold events to batch them). `urgent_kinds` with `urgent_period`: a faster check between ticks that looks only for those kinds and, when one is waiting, releases everything waiting (a button that should not wait for a slow poll; a check pays the overhead when it finds one, and `urgent_ticks` counts the checks that did not fall on a tick); an urgent kind does not wait for `min_age` either. An item arriving at the `flush` input (a scheduled job that deals with whatever is pending) takes everything waiting with it as its children and leaves by `flushed`; an Unbatch with `carrier` connected sends that item its own way once the children have left (connect it: without it the carrier ends at the Unbatch and its kind never completes). A flush takes what is waiting even while a tick is in its overhead, and with nothing waiting the item still leaves by `flushed`, with no children. The Poller's `wait` and counts include the items that came by `flush`. |
 | FanOut | in, N outs | round_robin, random, weighted, least_loaded, broadcast, by_attr, rules (expressions). |
@@ -608,6 +609,23 @@ A level with `reset_every` goes back to its start at each multiple of that perio
 A rule can then stop work when a month's amount is used up
 (`rules: [{when: "levels.minutes >= 2000", to: skip}]`); FanOut rules read `levels` and `now` like
 any other expression. The run reports what was added in each period (`levels.minutes.periods`).
+
+### Stock, tokens and quotas: waiting for a level
+
+A level can also be taken from. A `Take` holds each item until the level has what it needs:
+
+```yaml
+levels: {stock: 6}
+components:
+  - {name: take, type: Take, params: {level: stock}}              # a buyer waits when the shelf is empty
+  - {name: lead, type: Delay, params: {delay: 3.5 h, add: {stock: 10}}}   # a delivery fills it
+```
+
+With `reset_every`, the level is a quota that comes back: `levels: {calls: {start: 5000, reset_every: 1 h}}`
+and a `Take` on `calls` is a client held to 5,000 requests an hour; those waiting go on when the hour
+turns. Keeping an amount is priced under `costs.levels`: `stock: {per_unit_hour: 1}` charges each unit
+for each hour it is there (reported as unit-hours, part of `cost.spend`). `examples/stockroom.yaml`
+is a reorder-point stockroom whose cheapest order size comes out at the textbook square-root figure.
 
 ### Allowances: an amount included in each period
 
@@ -1160,7 +1178,7 @@ What the model says (six replications of a week each):
 - **Four jobs tie for the critical path**: macOS Intel (longest in 22% of runs), iOS
   free-threading (19%), Windows free-threading x64 (14%) and arm64ec (12%). Making the first 20%
   faster buys 0.6 minutes of 33.0; making all four 20% faster buys 3.4.
-- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,630 USD a day
+- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,638 USD a day
   for 180 runs, which a public repository does not pay).
 - **The margin is thin.** Half again as many pushes takes the 90th percentile from 38 to 41 minutes;
   a macOS pool of 30 takes it to 41; both together, to an hour. The median hardly moves in
@@ -1215,7 +1233,7 @@ What it says:
   The example leaves out the 126 runs a newer push cancelled. Replaying all 294 at their real
   start times and branches with `supersede_by: branch` (nothing fitted), the model cancels 126
   runs, half of them within 5.1 minutes (measured: 126, and 6.1), and uses 34,900 runner-minutes
-  in the four days where 35,300 were measured, 8,630 of them in runs that were cancelled (8,200
+  in the four days where 35,300 were measured, 8,638 of them in runs that were cancelled (8,200
   measured). Had no run been cancelled, the same pushes would have used 43,000. The cancelled
   runs do not explain Monday's queue for macOS runners: with them the modelled waiting rises
   from 13.4 to 14.3 hours, against 43.6 measured. (The replay holds the project's run times and

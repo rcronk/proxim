@@ -32,7 +32,9 @@ PER_MINUTE = {"per_minute": "per_hour", "per_busy_minute": "per_busy_hour", "hol
 NO_SERVERS = ("Source", "Sink")
 COMPONENT_KEYS = PLACE_KEYS + ("per_left", "per_tick", "per_billed_unit")
 ALLOWANCE_KEYS = ("included", "over_per_unit", "per_period")
-SECTIONS = {"components": COMPONENT_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS, "allowances": ALLOWANCE_KEYS}
+LEVEL_KEYS = ("per_unit_hour",)
+SECTIONS = {"components": COMPONENT_KEYS, "resources": PLACE_KEYS, "items": ITEM_KEYS, "allowances": ALLOWANCE_KEYS,
+            "levels": LEVEL_KEYS}
 SOURCES = ("measured", "list", "assumed")          # where an amount comes from: records, a price list, a guess
 LEDGER_KEYS = ("source", "low", "high", "note")
 CURVE_KEYS = ("full", "until", "zero_at")
@@ -132,7 +134,7 @@ def read(costs: Any) -> dict | None:
             continue
         if key not in SECTIONS:
             raise ModelError(f"costs: unknown section {key!r}{_hint(key, [*SECTIONS, 'currency'])} "
-                             "(costs has components, resources, items, allowances and currency)")
+                             "(costs has components, resources, items, allowances, levels and currency)")
         if value is None:
             continue
         if not isinstance(value, dict):
@@ -197,7 +199,7 @@ def read(costs: Any) -> dict | None:
         parts = path.split(".")
         if len(parts) != 3 or parts[2] not in ((out.get(parts[0]) or {}).get(parts[1]) or {}):
             raise ModelError(f"costs.ledger names {path!r}, which is not an amount in costs "
-                             "(a path is <components|resources|items|allowances>.<name>.<amount>)")
+                             "(a path is <components|resources|items|allowances|levels>.<name>.<amount>)")
         cur = out[parts[0]][parts[1]][parts[2]]
         cur = cur["full"] if isinstance(cur, dict) else cur
         if prov.get("low", cur) > cur or prov.get("high", cur) < cur:
@@ -249,6 +251,11 @@ def check_names(costs: dict | None, components: dict, resources: dict, shared: d
         elif name in shared and ("per_hour" in amounts or "per_busy_hour" in amounts):
             problems.append(f"costs.components.{name}: {name} has no servers of its own, it draws on the resource "
                             f"{shared[name]!r}; put per_hour and per_busy_hour under costs.resources.{shared[name]}")
+    for name in costs.get("levels") or {}:
+        if name not in (levels or {}):
+            near = difflib.get_close_matches(name, list(levels or {}), n=1)
+            problems.append(f"costs.levels names {name!r}, which is not one of the model's levels"
+                            + (f"; did you mean {near[0]!r}?" if near else ""))
     for name, amounts in (costs.get("allowances") or {}).items():
         if name not in (levels or {}):
             near = difflib.get_close_matches(name, list(levels or {}), n=1)
@@ -292,7 +299,7 @@ def set_path(costs: dict | None, parts: list[str], value: Any) -> dict | None:
         c["currency"] = value
         return read(c)
     if len(parts) != 3 or parts[0] not in SECTIONS:
-        raise ModelError("a cost override is costs.<components|resources|items|allowances>.<name>.<amount>, like "
+        raise ModelError("a cost override is costs.<components|resources|items|allowances|levels>.<name>.<amount>, like "
                          "costs.components.machines.per_hour")
     entry = c.setdefault(parts[0], {}).setdefault(parts[1], {})
     if isinstance(entry.get(parts[2]), dict) and isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -391,6 +398,13 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
             row["total"] += row["flat"]
         spend += row["total"]
         out.setdefault("allowances", {})[name] = row
+    for name, amounts in (costs.get("levels") or {}).items():
+        # what it costs to keep an amount: each unit of the level for each hour it is there (stock on a shelf)
+        st = (levels or {}).get(name) or {}
+        unit_hours = float(st.get("mean") or 0.0) * hours
+        row = {"unit_hours": unit_hours, "total": amounts.get("per_unit_hour", 0.0) * unit_hours}
+        spend += row["total"]
+        out.setdefault("levels", {})[name] = row
     revenue = holding = 0.0
     for kind, amounts in (costs.get("items") or {}).items():
         done = float((items.get(kind) or {}).get("completed") or 0)

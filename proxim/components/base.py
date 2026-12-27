@@ -154,7 +154,9 @@ def resolve_value(param: Param, raw: Any, owner: str, name: str) -> Any:
         raise ModelError(f"{owner}.{name}: cannot interpret {raw!r} as a quantity")
     if param.kind == "string":
         if not isinstance(raw, str):
-            raise ModelError(f"{owner}.{name}: expected a string, got {raw!r}")
+            raise ModelError(f"{owner}.{name}: expected a string, got {raw!r}"
+                             + (" (YAML reads a bare yes, no, on, off, true or false as true or false: put the "
+                                "name in quotes, or choose another)" if isinstance(raw, bool) else ""))
         if param.choices and raw not in param.choices:
             raise ModelError(f"{owner}.{name}: must be one of {param.choices}, got {raw!r}")
         return raw

@@ -141,6 +141,8 @@ else v2; "May" is later.
 - CMP-16 Should (added 2026-12-26): a level may go back to its start every period (`reset_every`),
   so expressions and rules read this period's amount, and the run reports what was added in each
   period.
+- CMP-17 Should (added 2026-12-26): an item waits until a level holds the amount it needs, and takes
+  it (`Take`): stock, the tokens of a rate limit, a quota that comes back each period.
 - CMP-9 Must validate a model before running: unconnected required ports,
   unit mismatches, unknown parameters, cycles where disallowed.
 
@@ -247,6 +249,8 @@ proposed spec via DST-3.
   period, with what is added beyond it paid for by the unit (`costs.allowances`). A period
   covered in part has its share of the included amount. A Pipeline's billed units can fill the
   level (`bill_to`).
+- ANA-9 Should (added 2026-12-26): price keeping an amount: each unit of a level for each hour it
+  is there (`costs.levels.<name>.per_unit_hour`).
 
 ### 5.9 Validation loop (VAL)
 
@@ -459,7 +463,7 @@ with one change: also fit a slowdown that levels off):
   left-out depth within 6.4% on average and the levelling form within 12.1%, so the line stays.
 ## 10. Implementation status
 
-Where it stands (2026-12-26, audited by requirement): of the 87 functional requirements 86 are
+Where it stands (2026-12-26, audited by requirement): of the 89 functional requirements 88 are
 done and one is not started by choice (SIL-8, hardware-in-the-loop, a May). Of the seven
 non-functional ones six are met and one is partly met (NFR-4). The NeXosim backend and a GUI
 are "Later" and not started. The table below names, for each requirement, tests that show it;
@@ -520,6 +524,7 @@ CPython and uv.
 | CMP-14 | Should | Done | `tests/test_seize_set.py::test_cmp14_a_job_goes_round_a_counted_number_of_times`; `tests/test_seize_set.py::test_cmp14_jobs_that_rejoin_the_back_take_turns` | Asked for by the same: a job that does one batch and puts its continuation at the back of the queue. |
 | CMP-15 | Should | Done | `tests/test_seize_set.py::test_cmp15_a_level_fills_and_slows_the_work_that_fills_it`; `tests/test_seize_set.py::test_cmp15_a_level_can_start_part_full_and_be_overridden_and_survives_yaml` | Asked for by the same: the vector store slows as it grows past what memory holds. |
 | CMP-16 | Should | Done | `tests/test_allowances.py::test_cmp16_a_level_goes_back_to_its_start_every_period`; `tests/test_allowances.py::test_cmp16_a_rule_reads_this_periods_amount_so_work_stops_when_the_allowance_is_used` | The reset is applied when the level is next read or added to, so it adds no events and a model that runs to its end still does. FanOut rules now read `levels` and `now`. |
+| CMP-17 | Should | Done | `tests/test_take.py::test_cmp17_an_item_waits_for_stock_and_takes_it`; `tests/test_take.py::test_cmp17_a_quota_that_comes_back_each_period_lets_the_waiting_through`; `tests/test_take.py::test_cmp17_the_amount_is_the_items_own_and_the_first_in_line_is_served_first`; `tests/test_take.py::test_cmp17_reorder_point_and_quantity_by_hand` | First come, first served; an item that can never have its amount stops the run with the reason. |
 | CMP-9 | Must | Done | `tests/test_model.py::test_validate_reports_problems`; `tests/test_components.py::test_unknown_param_and_unit_mismatch_rejected`; `tests/test_pipeline.py::test_pipeline_rejects_cyclic_or_unknown_deps` | Cycles are refused among a Pipeline's steps; a loop between components is allowed (retries, closed loops). |
 | CMP-10 | Should | Done | `tests/test_availability.py::test_cmp10_a_server_breaks_down_and_is_repaired`; `tests/test_availability.py::test_cmp10_the_job_in_service_resumes_or_restarts`; `tests/test_availability.py::test_cmp10_servers_break_each_on_their_own_or_all_together` |  |
 | CMP-11 | Should | Done | `tests/test_availability.py::test_cmp11_a_day_shift_spreads_a_batch_over_the_week`; `tests/test_availability.py::test_cmp11_the_job_in_hand_is_finished_or_paused_at_the_end_of_a_shift`; `tests/test_availability.py::test_cmp11_a_shift_may_staff_fewer_servers` |  |
@@ -559,6 +564,7 @@ CPython and uv.
 | ANA-6 | Should | Done | `tests/test_analysis.py::test_stability_flags_overloaded_system` |  |
 | ANA-7 | Should | Done | `tests/test_costing.py::test_ana7_a_batch_is_priced_from_its_hours_items_and_waiting`; `tests/test_advise.py::test_ana7b_an_amount_carries_its_source_and_range`; `tests/test_advise.py::test_ana7c_value_falls_with_lateness`; `tests/test_billing.py::test_a_short_job_is_billed_a_whole_minute_and_a_long_one_rounds_up` |  |
 | ANA-8 | Should | Done | `tests/test_allowances.py::test_ana8_an_allowance_prices_only_what_goes_over_in_each_period`; `tests/test_allowances.py::test_ana8_a_period_covered_in_part_has_its_share_of_what_is_included`; `tests/test_allowances.py::test_ana8_a_pipelines_billed_units_go_to_a_level_and_an_allowance_prices_them`; `tests/test_allowances.py::test_ana8_the_ci_minutes_of_home_projects_as_an_allowance` | Figures worked by hand in the tests. |
+| ANA-9 | Should | Done | `tests/test_take.py::test_ana9_keeping_a_level_costs_by_the_unit_hour_and_the_cheapest_order_is_the_textbook_one` | Checked against the economic order quantity: cost an hour within 0.2% of 50/q + q/2 + 1 for seven order sizes, least at 10. |
 | VAL-1 | Must | Done | `tests/test_validation.py::test_compare_to_measurements_reports_errors_per_metric` |  |
 | VAL-2 | Must | Done | `tests/test_validation.py::test_calibrate_recovers_service_time_scale` |  |
 | VAL-3 | Must | Done | `tests/test_validation.py::test_prediction_record_and_check` |  |
@@ -2003,3 +2009,23 @@ What it says: batching is worth having and about halves the wait for the smaller
 by itself it does not get Wikipedia done; the store's slowdown on the spinning disk is the
 larger of the two. Both together bring Wikipedia to about ten weeks. Still not measured: the
 store on a slow disk with a large collection, and the home server's own embedding path.
+
+### Material that is used up: Take, and the cost of keeping a level (2026-12-26)
+
+Levels could only build up and be read. Anything that is used up and must be waited for when it
+runs out (stock, a rate limit's tokens, a quota) could not be modelled: a shared resource has a
+fixed number of units and gives each back.
+
+| Added | What it is |
+|---|---|
+| `Take` (CMP-17) | An item waits until a level holds its amount, and takes it. With `reset_every` on the level it is a quota that comes back. |
+| `costs.levels.<name>.per_unit_hour` (ANA-9) | What it costs to keep an amount, by the unit-hour. |
+
+Checked against a result from outside the tool, the economic order quantity. A stockroom sells
+one an hour, an order costs 50, a unit on the shelf costs 1 an hour, a delivery takes 3.5 h
+(`examples/stockroom.yaml`). The textbook's cheapest order is sqrt(2 x 1 x 50 / 1) = 10, at a
+cost an hour of 50/q + q/2 + 1. Over 20,000 hours the model's cost an hour is within 0.2% of
+that for q = 6, 8, 9, 10, 11, 12 and 14, and least at 10. With the delivery taking 6.5 h, the
+buyers of two hours in each ten wait, an hour and a half and half an hour, as worked by hand.
+
+Found on the way: an output named `no` is read by YAML as false; the message now says so.

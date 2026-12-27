@@ -222,6 +222,10 @@ def _structure_callouts(g: Graph, model: Model, r: Results | None) -> None:
             ends = [m.name for m in g.nodes.values() if m.type == "Release" and m.resource == n.resource]
             until = f"until {' or '.join(ends)} gives it back" if ends else "until a Sink (nothing releases it)"
             _callout(g, n, "held", f"an item waits here for a unit of {n.resource} and keeps it {until}")
+        if c.type_name == "Take":
+            amt = c.raw_values.get("amount")
+            _callout(g, n, "takes", f"an item waits here until level {c.raw_values.get('level')} holds "
+                                    f"{_rule_text(amt) if amt is not None else 1}, and takes it")
         rules = c.raw_values.get("set")
         if isinstance(rules, dict) and rules:
             _callout(g, n, "writes", "sets on each item: " + "; ".join(f"{k} = {_rule_text(v)}" for k, v in rules.items()))

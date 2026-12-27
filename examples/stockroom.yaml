@@ -1,0 +1,41 @@
+# A stockroom kept by reorder point and quantity: one sold an hour, a review each hour orders `q` when what is on
+# the shelf and on order is `s` or less, a delivery takes 3.5 h. An order costs 50, a unit on the shelf 1 an hour,
+# a buyer kept waiting 20 an hour. The order size that costs least is the textbook one, sqrt(2 x 1 x 50 / 1) = 10:
+#   uv run proxim experiment examples/stockroom.yaml --duration '5000 h' --sweep levels.q=6,8,10,12,14 --metric cost.per_hour
+#   uv run proxim advise examples/stockroom.yaml --duration '5000 h' --benefit items.buyer.wait.mean \
+#       --space '{levels.q: {type: int, low: 6, high: 14}, levels.s: {type: int, low: 1, high: 6}}' --method grid
+name: stockroom
+levels: {stock: 6, on_order: 0, s: 4, q: 10}      # s and q are dials: nothing adds to them
+components:
+  - {name: buyers, type: Source, params: {kind: buyer, interarrival: 1 h}}
+  - {name: take, type: Take, params: {level: stock}}           # a buyer waits here when the shelf is empty
+  - {name: sold, type: Sink}
+  - {name: review, type: Source, params: {kind: review, interarrival: 1 h}}
+  - name: decide
+    type: FanOut
+    params:
+      outputs: [order, skip]
+      policy: rules
+      rules: [{when: "levels.stock + levels.on_order <= levels.s", to: order}]
+      default: skip
+  - {name: place, type: Delay, params: {delay: 0, add: {on_order: {expr: "levels.q"}}}}
+  - name: lead
+    type: Delay
+    params: {delay: 3.5 h, add: {stock: {expr: "levels.q"}, on_order: {expr: "-levels.q"}}}
+  - {name: delivered, type: Sink}
+  - {name: nothing, type: Sink}
+connections:
+  - {from: buyers, to: take}
+  - {from: take, to: sold}
+  - {from: review, to: decide}
+  - {from: decide.order, to: place}
+  - {from: place, to: lead}
+  - {from: lead, to: delivered}
+  - {from: decide.skip, to: nothing}
+costs:
+  components:
+    place: {per_item: 50}                 # each order placed
+  levels:
+    stock: {per_unit_hour: 1}             # each unit for each hour on the shelf
+  items:
+    buyer: {waiting_per_hour: 20}         # a buyer kept waiting
