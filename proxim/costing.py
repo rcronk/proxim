@@ -434,6 +434,8 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
                "item_hours": in_system, "waiting_hours": waited}
         if in_time is not None:
             row["in_time"] = (in_time / done) if done > 0 else None      # share done within the value's `until`
+        if (wip.get(kind) or {}).get("current"):
+            row["unfinished"] = float(wip[kind]["current"])               # still in the system at the end
         revenue += row["revenue"]
         holding += row["holding"]
         out["items"][kind] = row

@@ -43,6 +43,11 @@ class Item:
         self.children: list[Item] = []
         self.meta: dict[str, Any] = {}
 
+    @property
+    def count(self) -> int:
+        """How many items this is: the members of a batch, 1 otherwise."""
+        return len(self.children) or 1
+
     def enter(self, component: str, now: float) -> None:
         self.history.append([component, now, None])
 
@@ -643,6 +648,11 @@ class Component:
             # Compare the resolved value, so "0 s" and 0.0 both count as the default and round trips are stable.
             if spec.default is not None and (self.raw_values.get(k) == spec.default or sv == spec.default):
                 continue
+            raw = self.raw_values.get(k)
+            if isinstance(v, Constant) and isinstance(raw, (str, int, float)) and not isinstance(raw, bool):
+                sv = raw                        # as it was written: "5 min" stays "5 min", and 3 stays 3
+            elif isinstance(sv, float) and sv.is_integer() and spec.dimension == "count":
+                sv = int(sv)
             params[k] = sv
         if params:
             d["params"] = params

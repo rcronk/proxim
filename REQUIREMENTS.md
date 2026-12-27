@@ -2250,3 +2250,21 @@ that lasted to the end of the run; a retry budget or shedding at the gateway end
 | `optimize --method bayesian` and `advise` ran one setting at a time (4 to 12 minutes; `experiment` did as many runs in half a minute). | Settings go to the worker pool in batches, and seeds are checked for sameness once, not for every batch. A 32-trial search on the bike station: about 270 s before, 32 s now. | `tests/test_optimize.py`, `tests/test_advise.py` |
 | `sensitivity` tried only `capacity` on a part staffed by shifts and reported "no measurable effect". | Each window's number on duty is a knob (raising the part's capacity with it where needed). | `test_ana_sensitivity_tries_each_shift_windows_number_on_duty` |
 | `experiment`, `sensitivity` and `optimize` had no `--override`. | They have. | same test |
+| A priority written from the item's attributes passed `validate` and stopped the run with `'NoneType' object has no attribute 'attrs'`; a class could not be drawn at the Source. | The item is made before its priority, work and size are read; `kinds: {urgent: 0.1, ...}` draws a mix. | `test_cmp_priority_may_be_written_from_the_items_own_kind`, `test_cmp_a_source_makes_a_mix_of_kinds` |
+| No timeout while in service: the caller could only learn of it when the callee finished. | `timeout` on a Server and a `timed_out` port: the request goes on at that moment, the Server still does the work, reported as wasted. | `test_cmp_the_sender_stops_waiting_while_the_server_still_does_the_work` |
+| A failed request reaching a Sink counted as completed and earned its value. | `counts_as: lost` on a Sink. | `test_ana_what_reaches_a_sink_for_the_lost_is_not_completed_and_earns_nothing` |
+| A one-week run said "done in time 100%" while 15% of the orders had not finished. | The cost table has a column for those not finished at the end, and a sentence when they are more than a twentieth of the completed. | `test_ana_items_not_finished_at_the_end_are_said` |
+| The lines of all orders on a cart could not be added up (`disallowed construct GeneratorExp`); `item.count` did not exist and the message listed nothing. | `total(item, 'lines')`, `item.count`, and messages that say so. | `test_expr_an_attribute_is_added_up_over_a_batchs_members` |
+| A saved model turned `5 min` into 300.0 and a capacity of 3 into 3.0. | Values are written as they were given. | `test_mod_a_saved_model_keeps_the_values_as_they_were_written` |
+| `--charts` wrote nothing and said nothing without matplotlib; the optuna message gave a pip command in a uv project. | Both say which extra, and how under uv. | by hand |
+
+Left open from round 17: a price for waiting at some queues only (boarding a ward bed is priced
+like waiting to be seen); a Take that serves by priority or lets a later item past one that cannot
+be met; a Server that is both on shifts and a shared resource (wrap-up time, a doctor seen twice);
+`schedule` on some days of the week only; a Poller that only flushes; a metric expression in
+`experiment --metric`; paired differences in the compact experiment table; a breakdown by hour of
+the week; a time series in the report; a retry as one part; a breaker with a half-open state;
+`advise` saying "nothing does better" above a table row that reads as if one did (not reproduced:
+the agent's model went with the reboot); progress lines without a total. The four agents ran at
+once, each with runs on all 24 cores; the machine had to be rebooted while they ran, cause not
+established. Agents are run one at a time from here on.

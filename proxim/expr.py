@@ -34,6 +34,9 @@ _PURE_FUNCS: dict[str, Any] = {
     "sqrt": math.sqrt, "pow": math.pow, "floor": math.floor, "ceil": math.ceil,
     "clamp": lambda x, lo, hi: max(lo, min(hi, x)),
     "len": len, "sum": sum,
+    # over the members of a batch: total(item, 'lines') adds up their `lines` (the item's own when it is no batch)
+    "total": lambda item, name: (sum(c.attrs.get(name, 0) for c in item.children) if item.children
+                                 else item.attrs.get(name, 0)),
 }
 _CONSTANTS = {"pi": math.pi, "e": math.e, "inf": math.inf, "True": True, "False": False, "None": None}
 
@@ -85,7 +88,10 @@ class Expression:
         self.uses_sampling = False
         for node in ast.walk(tree):
             if not isinstance(node, _ALLOWED_NODES):
-                raise ExpressionError(f"disallowed construct {type(node).__name__} in {source!r}")
+                raise ExpressionError(
+                    f"disallowed construct {type(node).__name__} in {source!r}"
+                    + ("; to add up an attribute over the members of a batch write total(item, 'name')"
+                       if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.comprehension)) else ""))
             if isinstance(node, ast.Attribute) and node.attr.startswith("_"):
                 raise ExpressionError(f"private attribute access not allowed in {source!r}")
             if isinstance(node, ast.Call):
@@ -127,6 +133,11 @@ class Expression:
                                       + (f"; did you mean {near[0]!r}?" if near else "")
                                       + f" (it has: {', '.join(sorted(map(str, attrs))) or 'none'})") from e
             raise ExpressionError(f"error evaluating {self.source!r}: no key {e}") from e
+        except AttributeError as e:
+            if "'Item' object" in str(e):
+                raise ExpressionError(f"error evaluating {self.source!r}: {e}; an item has id, kind, created, priority, "
+                                      f"size, work, attrs, children and count (the members of a batch, 1 otherwise)") from e
+            raise ExpressionError(f"error evaluating {self.source!r}: {e}") from e
         except Exception as e:  # noqa: BLE001
             raise ExpressionError(f"error evaluating {self.source!r}: {e}") from e
 

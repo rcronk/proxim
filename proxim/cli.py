@@ -159,7 +159,11 @@ def cmd_run(a) -> int:
     if a.save:
         Path(a.save).write_text(r.to_json(include_model=True), encoding="utf-8")
     if a.charts:
-        for p in analysis.charts(r, a.charts):
+        written = analysis.charts(r, a.charts)
+        if not written:
+            print("note: --charts wrote nothing: charts need matplotlib, which is an extra (in this project "
+                  "`uv run --extra charts proxim run ...`; elsewhere pip install 'proxim[charts]')", file=sys.stderr)
+        for p in written:
             print(f"wrote {p}", file=sys.stderr)
     if a.format == "json":
         print(analysis.report(r, fmt="json"))

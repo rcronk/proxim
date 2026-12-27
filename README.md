@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 705 tests).
+and each is traced to a test (`uv run pytest`, 716 tests).
 
 ## Install
 
@@ -342,6 +342,28 @@ and `interarrival` is then the gap *while open*: the arrival clock stands still 
 
 A `profile` may have 168 weights, an hour-by-hour week from Monday 00:00, in place of 24; with a
 profile, `interarrival` is the mean over the whole day or week, open or not.
+
+A Seize has `patience` too: an item that has waited that long for a unit takes its request back
+and leaves by `left` (a patient who walks out before a bed is free). A wait's patience is its own:
+an item that is served and later comes back to the same queue starts a new one.
+
+A `timeout` on a Server is the other party's patience: how long whoever sent the item waits for the
+answer, queue and service together. At that moment the item goes on by `timed_out` (to a retry, a
+fallback, a Sink), while the Server still does the work, which is reported as wasted
+(`timed_out`, `timed_out_work`). That is what turns a slow dependency into a retry storm: callers
+give up and ask again while the callee is still busy with requests nobody waits for.
+
+```yaml
+- name: payment
+  type: Server
+  params: {capacity: 8, service_time: {dist: lognormal, mean: 300 ms, std: 200 ms}, timeout: 2 s}
+```
+
+A Source makes a mix of kinds with `kinds: {urgent: 0.1, standard: 0.6, minor: 0.3}` in place of
+`kind`, and its `priority`, `work` and `size` may be written from the item's own kind and
+attributes (`priority: {expr: "0 if item.kind == 'urgent' else 5"}`). A Sink with
+`counts_as: lost` is where what did not succeed ends up (failed requests, refused orders): those
+items have left, are not among the completed and earn no value.
 
 `examples/machine_shop.yaml` is a shop that takes orders round the clock and works shifts:
 
@@ -725,7 +747,10 @@ A time, data or count parameter takes a number (base units), a unit string (`"30
 Expressions see `item`, `state`, `params`, `now`, the math functions and the sampling
 functions `normal, lognormal, exponential, uniform, triangular, gamma, random, choice`.
 A `Server` exposes `state.queue`, `state.busy` and `state.in_system` while an item starts
-service, which is how `load_factor` models slowdown under load.
+service, which is how `load_factor` models slowdown under load; `state.busy` counts the item that
+is starting. An item has `id`, `kind`, `created`, `priority`, `size`, `work`, `attrs`, `children`
+and `count` (the members of a batch, 1 otherwise); `total(item, 'lines')` adds an attribute up over
+a batch's members.
 
 Scenario and override values use the same syntax: `--scenario "fast:brain_poll.period=60 s"`,
 `{scale: 0.8}` to scale whatever is there (a number, a distribution or an expression), and

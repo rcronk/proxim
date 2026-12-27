@@ -849,6 +849,7 @@ class Model:
         kinds = {str(c.values.get("kind").value if hasattr(c.values.get("kind"), "value") else c.values.get("kind"))
                  for c in flat.values() if "kind" in c.param_specs and c.values.get("kind") is not None}
         kinds |= {str(x["kind"]) for c in flat.values() for x in (getattr(c, "_replay", None) or []) if x.get("kind")}
+        kinds |= {str(k) for c in flat.values() for k in (c.raw_values.get("kinds") or {})}
         for text in costing.check_kinds(self.costs, kinds):
             problems.append(Problem("warning", "costs", text))
         for full, comp in flat.items():

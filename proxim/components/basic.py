@@ -35,6 +35,8 @@ class Source(Component):
         "interarrival": Param("time", required=True, description="time between items (may be left out with `count`: "
                                                                "the whole population is then released at the start)"),
         "kind": Param(kind="string", default="item", description="item kind label"),
+        "kinds": Param(kind="dict", description="a mix of kinds by weight in place of `kind`: "
+                                                 "{urgent: 0.1, standard: 0.6, minor: 0.3}"),
         "count": Param("count", description="stop after this many items"),
         "start": Param("time", default=0.0, description="time of first possible arrival"),
         "first_at_start": Param(kind="bool", default=False, description="emit the first item at `start`"),
@@ -62,6 +64,18 @@ class Source(Component):
     _REPLAY_FIELDS = {"at": "time", "work": "time", "size": "data", "priority": "dimensionless"}
 
     def __init__(self, name, **values):
+        if isinstance(values.get("kind"), dict):
+            raise ModelError(f"{name}.kind: expected one name, got {values['kind']!r}; for a mix of kinds give "
+                             f"`kinds` with a weight for each, like kinds: {{urgent: 0.1, standard: 0.6, minor: 0.3}}")
+        mix = values.get("kinds")
+        if mix is not None:
+            if values.get("kind") not in (None, "item"):
+                raise ModelError(f"{name}: give `kind` (one name) or `kinds` (a mix by weight), not both")
+            ok = isinstance(mix, dict) and mix and all(
+                isinstance(w, (int, float)) and not isinstance(w, bool) and w >= 0 for w in mix.values())
+            if not ok or sum(mix.values()) <= 0:
+                raise ModelError(f"{name}.kinds: expected names with weights, like {{urgent: 0.1, standard: 0.6, "
+                                 f"minor: 0.3}}, got {mix!r}")
         replay = values.get("replay")
         if values.get("replay_blocks") is not None and replay is None:
             raise ModelError(f"{name}: replay_blocks cuts a `replay` list into blocks; this Source has no replay list")
@@ -209,11 +223,21 @@ class Source(Component):
             item.enter(self.full_name, self.now)
             yield self.send("out", item)
 
+    def _kind(self) -> str:
+        mix = self.values.get("kinds")
+        if not mix:
+            return self.param("kind")
+        names = list(mix)
+        total = float(sum(mix.values()))
+        return str(names[int(self.rng_for("kinds").choice(len(names), p=[mix[n] / total for n in names]))])
+
     def make_item(self) -> Item:
         attrs = {k: self.evaluate(v) for k, v in self._attr_values.items()}
-        work = self.sample("work")
-        item = self.ctx.new_item(kind=self.param("kind"), created=self.now, priority=self.sample("priority"),
-                                 size=self.sample("size") or 0.0, work=work, attrs=attrs)
+        # made first, so that work, priority and size may be written from its kind and attributes
+        item = self.ctx.new_item(kind=self._kind(), created=self.now, priority=0.0, size=0.0, work=None, attrs=attrs)
+        item.work = self.sample("work", item)
+        item.priority = self.sample("priority", item)
+        item.size = self.sample("size", item) or 0.0
         self.log("create", item, item_kind=item.kind)
         return item
 
@@ -295,6 +319,9 @@ class Sink(Component):
     params = {
         "keep_items": Param(kind="bool", default=False, description="keep completed items for inspection"),
         "max_items": Param("count", default=10_000, description="cap on kept items"),
+        "counts_as": Param(kind="string", default="completed", choices=["completed", "lost"],
+                           description="lost: what arrives here did not succeed (a failed request, a refused order): "
+                                       "it has left, is not one of the completed and earns no value"),
     }
 
     def setup(self):
@@ -322,6 +349,8 @@ class Sink(Component):
         if item.meta.get("_held"):
             self.released_held += release_all(item)   # nothing leaves the model holding a unit of a resource
         item.completed_at = self.now
+        if self.param("counts_as") == "lost":
+            item.meta.setdefault("unserved", self.full_name)
         if item.meta.get("unserved"):
             self.unserved += 1                  # it arrived here without having been served: received, not completed
         else:
@@ -395,9 +424,12 @@ class Server(Component):
     """Serves items with `capacity` parallel servers, or via a shared resource."""
     type_name = "Server"
     inputs = ["in"]
-    outputs = ["out", "failed", "left"]
-    optional_outputs = ("failed", "left")  # failures leave by `out`, and items that gave up leave the model, when unconnected
+    outputs = ["out", "failed", "left", "timed_out"]
+    optional_outputs = ("failed", "left", "timed_out")  # failures leave by `out`; the others leave the model, when unconnected
     params = {
+        "timeout": Param("time", description="how long whoever sent the item waits for this Server, queue and service "
+                                             "together: at that moment the item goes on by `timed_out` (or leaves the "
+                                             "model), while the Server still does the work, which is then wasted"),
         "patience": Param("time", description="how long an item waits in this Server's queue before it gives up and "
                                               "leaves by `left` (or leaves the model, when `left` is unconnected)"),
         "balk_at": Param("count", description="an arriving item that finds this many already waiting in this "
@@ -515,6 +547,8 @@ class Server(Component):
         self.left = 0               # items that gave up waiting, turned away, or were sent away at a closing
         self.balked = 0             # of those, the ones that turned away on arrival
         self.left_wait = SampleMonitor()
+        self.timed_out = 0          # items whose sender stopped waiting (timeout)
+        self.timed_out_work = 0.0   # service given to them all the same
         self._units = []
         res_name = self.param("resource")
         if res_name:
@@ -545,6 +579,8 @@ class Server(Component):
         self.preempted = 0
         self.withdrawn = 0
         self.withdrawn_work = 0.0
+        self.timed_out = 0
+        self.timed_out_work = 0.0
         self.failed = 0
         self.breakdowns = 0
         self.interrupted = 0
@@ -597,13 +633,16 @@ class Server(Component):
         """Time each item's patience from the moment it joins the queue."""
         q = self.in_ports["in"].queue
         patient, balk = self.values.get("patience") is not None, self.values.get("balk_at")
-        if q is None or (not patient and balk is None) or self._shared:
+        timed = self.values.get("timeout") is not None
+        if q is None or (not patient and balk is None and not timed) or self._shared:
             return
         balk = None if balk is None else int(self.param("balk_at"))
 
         def joined(item):
             # the queue calls this only for an item that has to wait, with the item already counted in it
             # (a free server about to take one of them is not a queue: those are not counted)
+            if timed:
+                self._start_call(item)
             if balk is not None and len(q) - 1 - len(q._getters) >= balk:
                 # decided when the instant is over: a server that comes free at this very moment takes it first
                 look = self.engine.event()
@@ -626,7 +665,48 @@ class Server(Component):
             return                              # already being served, or already gone
         self._leave(item, waited, balked)
 
+    def _start_call(self, item) -> None:
+        """Whoever sent the item waits `timeout` from now and no longer."""
+        if "_call" in item.meta:
+            return
+        mine = item.meta["_call"] = object()
+        limit = max(0.0, float(self.sample("timeout", item)))
+        self.engine.timeout(limit).callbacks.append(
+            lambda _e, item=item, mine=mine: item.meta.get("_call") is mine and self._time_out(item))
+
+    def _time_out(self, item) -> None:
+        """The sender stops waiting: the request goes on as a copy, and what stays here is work nobody waits for."""
+        item.meta.pop("_call", None)
+        on = self.ctx.copy_item(item)
+        for k in ("_tired", "_waits", "_ghost"):
+            on.meta.pop(k, None)
+        item.meta.pop("_held", None)                # units it took at a Seize go on with the request
+        item.meta["_ghost"] = True
+        if item.history and item.history[-1][2] is None:
+            on.history.append(list(item.history[-1]))
+        self.timed_out += 1
+        self.log("timed_out", on, level="debug")
+        if self.out_ports["timed_out"].target is not None:
+            self.engine.process(self._send_timed_out(on))
+        else:
+            on.meta["unserved"] = self.full_name
+            on.exit(self.now)
+            self.ctx.item_left(on)
+
+    def _send_timed_out(self, item):
+        yield self.send("timed_out", item)
+        self.out_count -= 1                     # it was not served: `out` counts the served
+
+    def _forget(self, item) -> None:
+        """What is left here of a request that timed out goes no further."""
+        item.exit(self.now)
+        self.ctx.item_absorbed(item)
+
     def _leave(self, item, waited: float, balked: bool = False) -> None:
+        item.meta.pop("_call", None)
+        if item.meta.pop("_ghost", None):           # nobody waits for it any more: it has already been counted
+            self._forget(item)
+            return
         self.left += 1
         item.meta["unserved"] = self.full_name      # until a Server serves it: a Sink does not count it as completed
         if balked:
@@ -812,6 +892,8 @@ class Server(Component):
 
     def _do_service(self, item, unit=None):
         item.meta.pop("unserved", None)             # it left another Server's queue, and is served here after all
+        if self.values.get("timeout") is not None and not item.meta.get("_ghost"):
+            self._start_call(item)
         w = item.meta.get("withdraw")
         gone = w.event if w is not None else None
         if gone is not None and gone.triggered:     # called back on its way here: nothing to do
@@ -861,6 +943,11 @@ class Server(Component):
         if gone is not None and gone.triggered:
             self._withdrawn(item, served)
             return
+        item.meta.pop("_call", None)
+        if item.meta.pop("_ghost", None):           # its sender stopped waiting: the work was done for nobody
+            self.timed_out_work += served
+            self._forget(item)
+            return
         self.service.add(served)
         item.meta["service_time"] = item.meta.get("service_time", 0.0) + served
         self.apply_set(item)
@@ -896,6 +983,9 @@ class Server(Component):
         if self.withdrawn:
             d["withdrawn"] = self.withdrawn
             d["withdrawn_work"] = self.withdrawn_work
+        if self.values.get("timeout") is not None:
+            d["timed_out"] = self.timed_out
+            d["timed_out_work"] = self.timed_out_work
         if (self.values.get("patience") is not None or self.values.get("balk_at") is not None
                 or self.param("at_closing") == "clear"):
             d["left"] = self.left

@@ -138,6 +138,7 @@ def build_graph(model: Model, results: Results | dict | None = None, title: str 
         kind = comp.raw_values.get("kind")
         if isinstance(kind, str):
             n.kinds.append(kind)
+        n.kinds += [str(k) for k in (comp.raw_values.get("kinds") or {})]
         if comp.type_name == "Pipeline":
             n.steps = [dict(s) for s in (comp.raw_values.get("steps") or []) if isinstance(s, dict)]
             if "step" not in n.kinds:

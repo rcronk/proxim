@@ -287,7 +287,9 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
         try:
             import optuna
         except ImportError:  # pragma: no cover
-            raise OptimizeError("bayesian optimization needs optuna: pip install 'proxim[optimize]'") from None
+            raise OptimizeError("bayesian optimization needs optuna, which is an extra: in this project run it as "
+                                "`uv run --extra optimize proxim optimize ...` (elsewhere: pip install 'proxim[optimize]'); "
+                                "--method random or grid need nothing more") from None
         optuna.logging.set_verbosity(optuna.logging.WARNING)
         study = optuna.create_study(direction="minimize" if minimize else "maximize",
                                     sampler=optuna.samplers.TPESampler(seed=seed))

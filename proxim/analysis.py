@@ -591,15 +591,27 @@ def cost_lines(cost: dict | None) -> list[str]:
                           + ([source(f"allowances.{name}")] if ledger else [])
                           for name, c in cost["allowances"].items()]), ""]
     timed = any("in_time" in c for c in (cost.get("items") or {}).values())
-    rows = [[kind, _f(int(c.get("completed") or 0)), money(c.get("revenue")) if c.get("revenue") else "-"]
+    undone = any(c.get("unfinished") for c in (cost.get("items") or {}).values())
+    rows = [[kind, _f(int(c.get("completed") or 0))] + ([_f(int(c.get("unfinished") or 0))] if undone else [])
+            + [money(c.get("revenue")) if c.get("revenue") else "-"]
             + ([f"{100 * c['in_time']:.0f}%" if c.get("in_time") is not None else "-"] if timed else [])
             + [_count(c.get("item_hours")), _count(c.get("waiting_hours")), money(c.get("holding")) if c.get("holding") else "-"]
             + ([source(f"items.{kind}")] if ledger else [])
             for kind, c in (cost.get("items") or {}).items()]
     if rows:
-        lines += [_table(["kind", "completed", "value"] + (["done in time for full value"] if timed else [])
+        lines += [_table(["kind", "completed"] + (["not finished at the end"] if undone else []) + ["value"]
+                         + (["done in time for full value"] if timed else [])
                          + ["item-hours in the system", "of which waiting (completed items)",
                             "holding and waiting cost"] + (["the price is"] if ledger else []), rows), ""]
+        many = [(kind, c) for kind, c in cost["items"].items()
+                if (c.get("unfinished") or 0) > 0.05 * max(1.0, c.get("completed") or 0)]
+        if many:
+            kind, c = max(many, key=lambda x: x[1]["unfinished"])
+            lines += [f"Not finished when the run ended: {int(c['unfinished']):,} of kind {kind}"
+                      + (f" (and {len(many) - 1} more kind{'s' if len(many) > 2 else ''})" if len(many) > 1 else "")
+                      + f", against {int(c.get('completed') or 0):,} completed. They earned no value and their waiting is "
+                        "not priced" + (", and \"done in time\" is a share of the completed only" if timed else "")
+                      + ". A longer run, or a warm-up, makes them a smaller part.", ""]
     notes = [f"- costs.{path}: {p['note']}" for path, p in ledger.items() if p.get("note")]
     if notes:
         lines += ["Notes on the prices:", *notes, ""]
