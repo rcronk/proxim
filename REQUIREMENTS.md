@@ -1973,10 +1973,12 @@ level as a dial all worked first time from the README.
 first scenario and one of the last, and says nothing else was run
 (`test_exp1_a_misspelt_metric_is_refused_before_the_runs_not_after`).
 
-Left open: `advise` prints one value
-as `1e+09` and `1000000000`, and bundles a dial's small change into a step with a large one;
-"periods over" has no threshold (a week over by one credit counts); `experiment` has no compact
-output.
+Closed later the same day: `advise` writes a value one way (`1,000,000,000` both times;
+`test_cost_advise_writes_a_value_one_way`), and `experiment --compact` gives one table, a row a
+scenario and a column a metric (`test_exp1_an_experiment_in_one_table`).
+
+Left open: `advise` bundles a dial's small change into a step with a large one; "periods over"
+has no threshold (a week over by one credit counts).
 
 ### NOMAD: the real parts timed, and what that does to the forecast (2026-12-26)
 

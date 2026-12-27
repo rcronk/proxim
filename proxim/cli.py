@@ -418,7 +418,8 @@ def cmd_experiment(a) -> int:
                "table": {met: exp.table(met) for met in metrics},
                "comparisons": {met: c for met, c in comps.items() if c}}, "json")
     else:
-        print(analysis.experiment_report(exp, metrics, title=f"Experiment: {m.name}"))
+        make = analysis.experiment_compact if a.compact else analysis.experiment_report
+        print(make(exp, metrics, title=f"Experiment: {m.name}"))
     return 0
 
 
@@ -1076,6 +1077,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sweep", action="append", help="path=v1,v2,... (repeatable)")
     p.add_argument("--scenario", action="append", help="name:path=value;path=value (repeatable)")
     p.add_argument("--metric", action="append", help="metric path to tabulate (repeatable)")
+    p.add_argument("--compact", action="store_true", help="one table: a row a scenario, a column a metric")
     p.add_argument("--store", default=None, help="SQLite file to persist results")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.add_argument("--no-parallel", action="store_true")

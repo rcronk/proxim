@@ -34,7 +34,12 @@ def _changes(now: dict, then: dict) -> dict:
 
 
 def _fmt(v: Any) -> str:
-    return f"{v:.4g}" if isinstance(v, float) else str(v)
+    """A setting's value, written one way wherever it appears: a whole number in full, others to four figures."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return str(v)
+    if float(v).is_integer() and abs(v) < 1e15:
+        return f"{int(v):,}" if abs(v) >= 10000 else str(int(v))
+    return f"{v:.4g}"
 
 
 def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict, benefit: str,

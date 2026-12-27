@@ -121,3 +121,18 @@ def test_cmp9_a_name_yaml_reads_as_true_or_false_is_explained():
     text = open("examples/stockroom.yaml").read().replace("default: skip", "default: no")
     with pytest.raises(ProximError, match="decide.default: expected a string, got False .YAML reads a bare yes, no"):
         Model.from_yaml(text)
+
+
+def test_cost_advise_writes_a_value_one_way():
+    from proxim.advise import _fmt
+    assert (_fmt(1e9), _fmt(1000000000), _fmt(1500.0), _fmt(3), _fmt(0.35714), _fmt("lifo"), _fmt(True)) == \
+        ("1,000,000,000", "1,000,000,000", "1500", "3", "0.3571", "lifo", "True")
+
+
+def test_exp1_an_experiment_in_one_table(capsys):
+    from proxim.cli import main
+    assert main(["experiment", "examples/stockroom.yaml", "--duration", "500 h", "--replications", "2", "--no-parallel",
+                 "--sweep", "levels.q=6,10", "--metric", "cost.per_hour", "--metric", "components.take.short", "--compact"]) == 0
+    out = capsys.readouterr().out
+    assert "| scenario | cost.per_hour | components.take.short |" in out
+    assert out.count("\n| levels.q=") == 2 and len(out.splitlines()) < 12

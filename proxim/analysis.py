@@ -764,6 +764,24 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
     return "\n".join(lines)
 
 
+
+def _steady_notes(exp) -> list[str]:
+    lines: list[str] = []
+    unstable: dict[str, list[str]] = {}
+    for name, reps in exp.scenarios.items():
+        try:
+            found = stability(reps.results[0]) if reps.results else []
+        except Exception:
+            continue
+        for i in found:
+            if i.get("severity") == "error":
+                unstable.setdefault(name, []).append(f"{i['component']} {i['kind']}")
+    if unstable:
+        lines += ["Not in a steady state, so its figures depend on the length of the run: "
+                  + "; ".join(f"{n} ({', '.join(v)})" for n, v in unstable.items()) + ".", ""]
+    return lines
+
+
 def _experiment_notes(exp) -> list[str]:
     """What a reader of the tables must know about the runs behind them: runs that stand for others, and the
     warnings a single `run` would have printed about a run that was cut short or outlasted its work."""
@@ -789,18 +807,7 @@ def _experiment_notes(exp) -> list[str]:
     for message, where in said.items():
         scope = "" if len(where) == len(names) else f" ({', '.join(where)})"
         lines += [f"Note{scope}: {message}.", ""]
-    unstable: dict[str, list[str]] = {}
-    for name, reps in exp.scenarios.items():
-        try:
-            found = stability(reps.results[0]) if reps.results else []
-        except Exception:
-            continue
-        for i in found:
-            if i.get("severity") == "error":
-                unstable.setdefault(name, []).append(f"{i['component']} {i['kind']}")
-    if unstable:
-        lines += ["Not in a steady state, so its figures depend on the length of the run: "
-                  + "; ".join(f"{n} ({', '.join(v)})" for n, v in unstable.items()) + ".", ""]
+    lines += _steady_notes(exp)
     return lines
 
 
@@ -811,6 +818,24 @@ def unstable_parts(results: Results | dict) -> list[str]:
         return [f"{i['component']} {i['kind']}" for i in stability(results) if i.get("severity") == "error"]
     except Exception:  # noqa: BLE001
         return []
+
+
+def experiment_compact(exp, metrics: list[str], title: str = "Experiment") -> str:
+    """One table for the whole experiment: a row a scenario, a column a metric, the mean over the replications
+    with its 95% half-width when there is more than one."""
+    names = list(exp.scenarios)
+    n = len(exp.scenarios[names[0]].seeds)
+    rows = []
+    for name in names:
+        row = [name]
+        for met in metrics:
+            c = exp.scenarios[name].ci(met)
+            dim = metric_dimension(met)
+            row.append(_f(c.get("mean"), dim) + (f" ± {_f(c['half_width'], dim)}" if n > 1 and c.get("half_width") else ""))
+        rows.append(row)
+    return "\n".join([f"# {title}", "", f"{len(names)} scenarios, {n} replication{'s' if n != 1 else ''} each; "
+                      f"means{' ± the 95% half-width' if n > 1 else ''}. The first scenario is the base.", "",
+                      _table(["scenario"] + metrics, rows), "", *_steady_notes(exp)])
 
 
 def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str:
