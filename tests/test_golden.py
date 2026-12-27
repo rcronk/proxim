@@ -50,16 +50,41 @@ def bench_model(n_stages=200):
     return m
 
 
+def _reference_rate(n: int = 400_000) -> float:
+    """Operations a second of a fixed loop of heap pushes and pops in plain Python: what this machine gives a
+    single thread right now, whatever else is running on it."""
+    import heapq
+    h: list = []
+    push, pop = heapq.heappush, heapq.heappop
+    t0 = time.perf_counter()
+    for i in range(n):
+        push(h, ((i * 7919) % 1000, i))
+        if i & 1:
+            pop(h)
+    return n / (time.perf_counter() - t0)
+
+
 @pytest.mark.benchmark
 def test_performance_budget_hundreds_of_components():
     """ENG-8 / NFR-4: 200 components; the engine must sustain >= 100k events/s (10M events in under 2 minutes).
-    Measured 345k events/s on the reference laptop on 2026-12-21; a drop of more than 20 percent from the
-    budget below fails."""
+    Measured 345k events/s on the reference laptop on 2026-12-21.
+
+    A fixed floor fails on a busy machine with nothing wrong in the engine (2026-12-26: 47k to 77k events/s at a
+    load average of 40, the same before and after the change under test). So the engine is measured against a
+    reference loop run just before and just after it: 0.064 to 0.072 events per reference operation at that
+    load. Under 0.05 fails anywhere; the 100k floor is held as well when the machine is not busy."""
+    import os
+    before = _reference_rate()
     t0 = time.perf_counter()
     r = bench_model().run(duration=800, seed=1, log_level="off")
     rate = r.event_count / (time.perf_counter() - t0)
+    ratio = rate / ((before + _reference_rate()) / 2)
     assert r.event_count > 300_000
-    assert rate > 100_000, f"engine throughput {rate:,.0f} events/s is below the 100k budget"
+    assert ratio > 0.05, (f"engine throughput {rate:,.0f} events/s is {ratio:.3f} of the reference loop's rate, "
+                          f"below the 0.05 budget")
+    busy = os.getloadavg()[0] > (os.cpu_count() or 1) / 2 if hasattr(os, "getloadavg") else False
+    if not busy:
+        assert rate > 100_000, f"engine throughput {rate:,.0f} events/s is below the 100k budget"
 
 
 def _requirement_ids():

@@ -59,8 +59,15 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
     constraints: [{metric, min, max}], what a setting must keep to be considered at all ("no slower than")"""
     from .analysis import metric_dimension
     if not model.costs:
-        raise AdviseError("the model has no costs: say what its parts cost (a `costs:` section, or set_costs), "
-                          "advise sorts settings by what they cost and what they buy")
+        res = next(iter(model.resources), None)
+        comp = next((n for n, c in model.components.items() if c.type_name in ("Server", "Pipeline", "Poller")), None)
+        eg = (f"--override costs.resources.{res}.per_hour=25" if res else
+              f"--override costs.components.{comp}.per_hour=25" if comp else "--override costs.components.NAME.per_hour=25")
+        raise AdviseError("the model has no costs, and advise sorts settings by what they cost and what they buy. Say "
+                          "what one part costs and it has something to weigh: a `costs:` section in the model "
+                          "(costs: {resources: {NAME: {per_hour: 25}}, components: {NAME: {per_hour: 10, per_item: 0.8}}, "
+                          f"items: {{KIND: {{value: 30}}}}}}), or on the command line, for example {eg}. To compare "
+                          "settings on a metric alone, with no costs, use `proxim optimize` or `proxim experiment`")
     ps = ParameterSpace.from_dict(space)
     cfg = RunConfig.from_dict(config)
     if cfg.duration is None:
@@ -142,6 +149,8 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
                 pass
         now_params[p.path] = v if isinstance(v, (int, float, str, bool)) else None
 
+    unsteady: list[tuple[dict, list[str]]] = []                 # settings whose run was not in a steady state
+
     def measure(overrides: dict, extra: dict | None = None) -> dict:
         reps = run_replications(model, replications, cfg, base_seed=base_seed, overrides={**overrides, **(extra or {})},
                                 parallel=parallel, workers=workers)
@@ -170,6 +179,11 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
             seen_reps[w] = reps.metric(w)
         ok, details = _check_constraints(constraints, {x["metric"]: float(np.nanmean(reps.metric(x["metric"])))
                                                        for x in (constraints or [])})
+        if extra is None and reps.results:
+            from .analysis import unstable_parts
+            parts = unstable_parts(reps.results[0])
+            if parts:
+                unsteady.append((dict(overrides), parts))
         return {"allowed": ok, "limits": details, "watch": seen, "watch_reps": seen_reps, "cost_reps": c * scale, "benefit_reps": b, "net_reps": reps.metric("cost.net") * scale,
                 "cost": float(np.nanmean(c)) * scale, "benefit": float(np.nanmean(b)),
                 "count": float(np.nanmean(n)) * scale if count and not np.all(np.isnan(n)) else None,
@@ -383,6 +397,9 @@ def advise(model: Model, space: dict | ParameterSpace, config: RunConfig | dict,
         result["recommended"] = {**result["no_regret"], "why": "does better and costs no more"}
     else:
         result["recommended"] = None
+    if unsteady:
+        result["unsteady"] = {"settings": len(unsteady), "of": len(values) + 1, "now": any(not ov for ov, _ in unsteady),
+                              "parts": unsteady[0][1][:3]}
     result["text"] = report(result)
     return result
 
@@ -428,6 +445,13 @@ def report(r: dict) -> str:
              f"Now: {r['cost']} {m(r['now']['cost'])} per {per}, {r['benefit']} {b(r['now']['benefit'])}{seen(r['now'])}. "
              + (f"{r['tried']} settings tried" + (f", drawn at random from a space of {r['of']} grid points: a setting "
                                                    "not drawn is not in what follows" if r.get("of") else "") + "."), ""]
+    un = r.get("unsteady")
+    if un:
+        which = "every setting tried" if un["settings"] >= un["of"] else f"{un['settings']} of the {un['of']} settings tried"
+        lines += [f"Not in a steady state in {which}" + (", the model as it is now included" if un["now"] else "")
+                  + f" ({', '.join(un['parts'])}): work piles up there, so costs and benefits depend on the length of "
+                    "the run, and a time measured on finished items leaves out those still waiting. Judge such "
+                    "settings by what gets done (a completed count) as well.", ""]
     lim = r.get("constraints")
     if lim:
         def bound(x):

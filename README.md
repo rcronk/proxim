@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 606 tests).
+and each is traced to a test (`uv run pytest`, 610 tests).
 
 ## Install
 
@@ -1120,7 +1120,7 @@ What the model says (six replications of a week each):
 - **Four jobs tie for the critical path**: macOS Intel (longest in 22% of runs), iOS
   free-threading (19%), Windows free-threading x64 (14%) and arm64ec (12%). Making the first 20%
   faster buys 0.6 minutes of 33.0; making all four 20% faster buys 3.4.
-- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,606 USD a day
+- **macOS is two thirds of the bill**: 6 of the jobs, 67% of the list price (about 1,610 USD a day
   for 180 runs, which a public repository does not pay).
 - **The margin is thin.** Half again as many pushes takes the 90th percentile from 38 to 41 minutes;
   a macOS pool of 30 takes it to 41; both together, to an hour. The median hardly moves in
@@ -1175,7 +1175,7 @@ What it says:
   The example leaves out the 126 runs a newer push cancelled. Replaying all 294 at their real
   start times and branches with `supersede_by: branch` (nothing fitted), the model cancels 126
   runs, half of them within 5.1 minutes (measured: 126, and 6.1), and uses 34,900 runner-minutes
-  in the four days where 35,300 were measured, 8,606 of them in runs that were cancelled (8,200
+  in the four days where 35,300 were measured, 8,610 of them in runs that were cancelled (8,200
   measured). Had no run been cancelled, the same pushes would have used 43,000. The cancelled
   runs do not explain Monday's queue for macOS runners: with them the modelled waiting rises
   from 13.4 to 14.3 hours, against 43.6 measured. (The replay holds the project's run times and

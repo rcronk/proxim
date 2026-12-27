@@ -177,6 +177,16 @@ def stability(results: Results | dict) -> list[dict[str, Any]]:
         if c.get("dropped", 0) > 0:
             issues.append({"component": name, "kind": "drops", "severity": "warning",
                            "message": f"{c['dropped']} items dropped at a full queue"})
+    for name, res in r.resources.items():
+        util, q = res.get("utilization"), res.get("queue") or res.get("waiting") or {}
+        if util is None or util < 0.98 or batch or closed or weekly:
+            continue
+        # every unit taken throughout, and more waiting for one at the end than on average: those who hold it
+        # cannot keep up. (Held throughout with nobody waiting is a resource well used, not one overrun.)
+        if q.get("current", 0) > 10 and q.get("mean", 0) > 0 and q["current"] > 1.5 * q["mean"]:
+            issues.append({"component": f"resources.{name}", "kind": "saturated", "severity": "error",
+                           "message": f"utilization {util:.3f} and {q['current']} waiting for a unit at the end, "
+                                      f"against {q['mean']:.1f} on average: demand exceeds what it can serve"})
     if weekly:
         issues += _weekly_growth(r)
     for kind, w in r.wip.items():
@@ -764,6 +774,15 @@ def _experiment_notes(exp) -> list[str]:
         lines += ["Not in a steady state, so its figures depend on the length of the run: "
                   + "; ".join(f"{n} ({', '.join(v)})" for n, v in unstable.items()) + ".", ""]
     return lines
+
+
+def unstable_parts(results: Results | dict) -> list[str]:
+    """The parts of a run that were not in a steady state (saturated, or a queue that only grows): its figures
+    then depend on how long it ran. Empty when the run was steady or cannot be judged."""
+    try:
+        return [f"{i['component']} {i['kind']}" for i in stability(results) if i.get("severity") == "error"]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def experiment_report(exp, metrics: list[str], title: str = "Experiment") -> str:

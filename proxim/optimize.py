@@ -212,6 +212,11 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
         trial = {"params": values, "overrides": overrides, "objective": ci, "feasible": feasible,
                  "constraints": details, "replications": replications, "seeds": list(reps.seeds),
                  "metrics": {c["metric"]: means.get(c["metric"]) for c in (constraints or []) if c.get("metric")}}
+        if reps.results:
+            from .analysis import unstable_parts
+            parts = unstable_parts(reps.results[0])
+            if parts:
+                trial["unstable"] = parts
         results.append(trial)
         return trial
 
@@ -305,6 +310,22 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
     out = {"method": "bayesian" if method in ("optuna", "tpe") else method, "objective": objective_name or
            (objective if isinstance(objective, (str, dict)) else "custom"), "minimize": minimize, "space": ps.to_dict(),
            "config": cfg.to_dict(), "trials": results, "best": best, "n_feasible": len(feasible)}
+    notes = []
+    unstable = [t for t in results if t.get("unstable")]
+    if unstable:
+        which = "every setting tried" if len(unstable) == len(results) else f"{len(unstable)} of the {len(results)} settings tried"
+        notes.append(f"Not in a steady state in {which}"
+                     + (", the best one included" if best is not None and best.get("unstable") else "")
+                     + f" ({', '.join(unstable[0]['unstable'][:3])}): work piles up there, so the figures depend on the "
+                       "length of the run, and a time measured on finished items leaves out those still waiting.")
+    ranked = sorted((t for t in pool if t is not best), key=lambda t: sign * t["objective"]["mean"]) if best is not None else []
+    if ranked and replications < 3 and best["objective"]["mean"]:
+        gap = abs(ranked[0]["objective"]["mean"] - best["objective"]["mean"]) / abs(best["objective"]["mean"])
+        if gap < 0.05:
+            notes.append(f"The best setting beats the next by {gap:.1%} on {replications} run"
+                         f"{'s' if replications > 1 else ''} each: that may be chance. More replications "
+                         "(--replications 5) say whether it is.")
+    out["notes"] = notes
     if best is not None:
         out["model"] = model.with_overrides(best["overrides"]).to_dict()
     return out

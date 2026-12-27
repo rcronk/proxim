@@ -243,3 +243,49 @@ def test_cmp13_an_override_of_a_resource_by_its_bare_name_says_the_path():
     with pytest.raises(Exception, match=r"resources\.operators\.capacity"):
         m.with_overrides({"operators.capacity": 2})
     assert m.with_overrides({"resources.operators.capacity": 2, "levels.ink": 0}).levels["ink"] == 0
+
+
+# --- the four points round 14 left open ---
+
+SPACE = {"resources.operators.capacity": {"type": "int", "low": 2, "high": 4}}
+
+
+def test_opt1_optimize_says_when_the_settings_it_ranks_were_saturated():
+    from proxim.optimize import optimize
+    busy = Model.from_dict(_shop(jobs={"interarrival": "4 min"}))
+    res = optimize(busy, SPACE, "items.job.latency.mean", {"duration": "8 h"}, method="grid", parallel=False)
+    assert all(t.get("unstable") for t in res["trials"])
+    assert any(n.startswith("Not in a steady state in every setting tried, the best one included (") for n in res["notes"])
+    two = next(t for t in res["trials"] if t["params"]["resources.operators.capacity"] == 2)
+    assert two["unstable"] == ["resources.operators saturated"], "jobs pile up waiting for an operator: a resource overrun counts"
+    assert any("that may be chance" in n for n in res["notes"]), "3 and 4 operators differ by little on one run each"
+    quiet = Model.from_dict(_shop(jobs={"interarrival": "20 min"}))
+    res = optimize(quiet, SPACE, "items.job.latency.mean", {"duration": "8 h"}, method="grid", parallel=False)
+    assert not any("steady state" in n for n in res["notes"])
+
+
+def test_cost_advise_says_when_the_settings_it_weighs_were_saturated_and_what_to_add_with_no_costs():
+    from proxim.advise import advise, AdviseError
+    d = _shop(jobs={"interarrival": "4 min"})
+    with pytest.raises(AdviseError, match=r"--override costs\.resources\.operators\.per_hour=25.*proxim optimize"):
+        advise(Model.from_dict(d), SPACE, {"duration": "8 h"}, "items.job.latency.mean", method="grid", parallel=False)
+    d["costs"] = {"resources": {"operators": {"per_hour": 25}}}
+    res = advise(Model.from_dict(d), SPACE, {"duration": "8 h"}, "items.job.latency.mean", method="grid", parallel=False)
+    assert res["unsteady"]["now"] and res["unsteady"]["settings"] == 4
+    assert "Not in a steady state in every setting tried, the model as it is now included (printer saturated" in res["text"]
+    assert "Judge such settings by what gets done" in res["text"]
+
+
+def test_vis1_the_diagram_gives_a_fanouts_rule_and_a_long_expression_in_full():
+    from proxim.diagram import render_svg
+    svg = render_svg(Model.load("examples/print_shop.yaml"))
+    assert "more: goes to again when item.attrs[&#x27;done&#x27;] &lt; item.attrs[&#x27;posters&#x27;]; otherwise to finished" in svg
+    assert "printer: service_time = 90 * (1 + levels.ink * levels.printed / 1000)" in svg
+
+
+def test_ana3_the_sensitivity_table_numbers_the_rows_it_shows(capsys):
+    from proxim.cli import main
+    assert main(["sensitivity", "examples/print_shop.yaml", "--duration", "8 h", "--objective", "items.job.latency.mean"]) == 0
+    out = capsys.readouterr().out
+    ranks = [int(line.split("|")[1]) for line in out.splitlines() if line.startswith("| ") and line.split("|")[1].strip().isdigit()]
+    assert "had no measurable effect" in out and ranks == list(range(1, len(ranks) + 1))

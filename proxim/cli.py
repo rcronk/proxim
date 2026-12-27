@@ -443,6 +443,7 @@ def cmd_sensitivity(a) -> int:
         print("| rank | knob | change | improvement | relative | CI low | CI high | significant |")
         print("|---|---|---|---|---|---|---|---|")
         none = []
+        shown_rank = 0
         for r in res["ranking"]:
             if abs(r["improvement"]) < 1e-9 and abs(r["ci_high"] - r["ci_low"]) < 1e-9:
                 none.append(r["path"])
@@ -450,7 +451,8 @@ def cmd_sensitivity(a) -> int:
             rel = f"{r['relative_improvement']:.1%}" if r["relative_improvement"] is not None else "-"
             wide = abs(r["ci_high"] - r["ci_low"]) > 2 * abs(r["improvement"])
             sig = ("yes" if r["significant"] else "no") + (" (wide CI: more replications)" if wide else "")
-            print(f"| {r['rank']} | {r['path']} | {json.dumps(r['change'])} | {_f(r['improvement'], dim)} | {rel} | "
+            shown_rank += 1                 # the knobs with no effect are listed under the table, not numbered in it
+            print(f"| {shown_rank} | {r['path']} | {json.dumps(r['change'])} | {_f(r['improvement'], dim)} | {rel} | "
                   f"{_f(r['ci_low'], dim)} | {_f(r['ci_high'], dim)} | {sig} |")
         if none:
             print(f"\n{len(none)} knob(s) had no measurable effect: {', '.join(none)}")
@@ -494,6 +496,8 @@ def cmd_optimize(a) -> int:
                 for c in t.get("constraints") or [] if not c.get("satisfied"))
             print(f"| {json.dumps(t['params'])} | {_f(t['objective']['mean'], dim)} | "
                   f"{'yes' if t['feasible'] else 'no: ' + failed if failed else t['feasible']} |")
+        for note in res.get("notes") or []:
+            print(f"\nnote: {note}")
     return 0
 
 

@@ -225,6 +225,15 @@ def _structure_callouts(g: Graph, model: Model, r: Results | None) -> None:
         rules = c.raw_values.get("set")
         if isinstance(rules, dict) and rules:
             _callout(g, n, "writes", "sets on each item: " + "; ".join(f"{k} = {_rule_text(v)}" for k, v in rules.items()))
+        for pname in SHOWN_PARAMS:
+            src = getattr(c.values.get(pname), "source", None)
+            if isinstance(src, str) and len(f"{pname}: expr {src}") > MAX_LINE:
+                _callout(g, n, "in full", f"{pname} = {src}")       # the box cuts a long expression short
+        frules = c.raw_values.get("rules") if c.type_name == "FanOut" else None
+        if isinstance(frules, list) and frules:
+            said = "; ".join(f"to {x.get('to')} when {x.get('when')}" for x in frules if isinstance(x, dict))
+            other = c.raw_values.get("default")
+            _callout(g, n, "rules", f"goes {said}" + (f"; otherwise to {other}" if other else ""))
         adds = c.raw_values.get("add")
         if isinstance(adds, dict) and adds:
             _callout(g, n, "adds", "adds to level " + "; ".join(f"{k}: {_rule_text(v)}" for k, v in adds.items()))

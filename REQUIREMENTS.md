@@ -1864,7 +1864,19 @@ arrival every 4 minutes is more than the printer can do, and the run said so).
 | No named constant for an expression; the level-as-dial way was not written down | README: a level nothing adds to is a figure of your own, swept as `levels.<name>` |
 | No complete example of a loop; no word on whole-number attributes | README points to the example, the Merge the loop comes back through, and `choice` |
 
-Left open from this round: `optimize` and `advise` do not warn that a model is saturated as
-`experiment` does; the diagram does not show a FanOut's rule and cuts a long expression; the
-sensitivity table's rank numbers skip the knobs it lists as having no effect; `advise` needs
-costs in the model before it says anything.
+The four points first left open, then closed the same day:
+
+| Friction | Fix |
+|---|---|
+| `optimize` and `advise` ranked settings of a saturated model without a word | Both say how many of the settings tried were not in a steady state, whether the best (or the model as it is) is among them, and why a time on finished items flatters them; `optimize` also says when the best beats the next by under 5% on fewer than 3 runs (`test_opt1_optimize_says_when_the_settings_it_ranks_were_saturated`, `test_cost_advise_says_...`) |
+| Found on the way: a shared resource that is overrun (every unit held, the line for one growing) was not counted as unsteady, only components were | `stability` flags it as `resources.<name> saturated` (same test) |
+| The diagram did not show a FanOut's rule and cut a long expression | Notes give the rules with where each goes, and any expression the box cuts, in full (`test_vis1_the_diagram_gives_a_fanouts_rule_and_a_long_expression_in_full`) |
+| The sensitivity table's rank numbers skipped the knobs listed as having no effect | The rows shown are numbered 1, 2, 3 (`test_ana3_the_sensitivity_table_numbers_the_rows_it_shows`) |
+| `advise` on a model with no costs said only that it had none | The message gives the `costs:` section to write, an `--override` that works on this model, and names `optimize` and `experiment` for a comparison without costs (`test_cost_advise_says_...`) |
+
+NFR-4, found while running these: the fixed floor of 100,000 events a second failed with nothing
+wrong in the engine, because the machine was busy with other work (load average 40; 47,000 to
+77,000 events a second, the same with and without the change under test). The speed test now runs
+a reference loop just before and after the engine and holds the engine to 0.05 events per
+reference operation (0.064 to 0.072 measured at that load); the 100,000 floor is held too when
+the machine is not busy. Still open under NFR-4: no comparison against the last run's figure.
