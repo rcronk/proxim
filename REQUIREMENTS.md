@@ -1923,3 +1923,24 @@ the two agree within the spread between months. The price of a minute beyond the
 assumption with a range (0.006 to 0.008), marked as such in the ledger; the minutes are what the
 model is fitted to. What it shows: as things are now, going over costs about 6 USD a year, so no
 further cut to the workflows pays for itself on money alone.
+
+### The home server's nightly jobs since NOMAD's indexing began (2026-12-26)
+
+Looked at while choosing the next system to model (read only: the journal's start and finish
+lines for the timers, and the disk's kernel counters). Not modelled: six nights is too few to fit
+anything, and it is written down so that nobody mistakes it for a model's result.
+
+| Job | CPU time each night | Wall time before the disk was saturated | Wall time since |
+|---|---|---|---|
+| Minecraft backup, 03:00 (world saving is off while it runs) | about 2 s | 10 s (21 and 22 December) | 372 s, 15 s, 13 s, 197 s (23 to 26 December) |
+| NOMAD backup, 03:30 | 1.2 to 2.6 s | 2.4 s, 4.8 s, 10.5 s (20 to 22 December) | 455 s, 1,067 s, 49 s, 371 s (23 to 26 December) |
+| OneDrive mirror (one run, 24 December) | 105 s | - | 50 min 38 s |
+
+The same two seconds of work take from 13 seconds to 18 minutes, night by night. A 30 s sample
+of the data disk on the evening of 26 December: 60 reads and 52 writes a second, 29 ms a read,
+busy 95% of the time, 3.4 requests in flight on average (2.0 on average since boot, busy 87%).
+A disk shared fairly among three or four would slow a job three or four times, not 40 to 270
+times, so sharing alone does not explain the worst nights; cold caches under the memory cap
+(every read of the backup's own files going to the disk at 29 ms each) is the likely rest, and
+that is not measured. What would settle it: the page-cache state and the store's activity at
+03:00 on a slow night and on a fast one.
