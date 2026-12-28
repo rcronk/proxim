@@ -2373,7 +2373,20 @@ limit on the wait (miss 0.38 against 0.61), 4 ms for one of our reads and 20 ms 
   `switch_time` at each). The last is the textbook's polling system, and agrees with it: two queues
   of 2 a second, 0.1 s each, 0.3 s between them, mean wait 0.4333 s by the formula for exhaustive
   service, within 3% in the run (`test_cmp20_a_server_that_keeps_going_round_waits_as_the_textbook_says`).
-- Still open: the server's data disk with and without the vector store on it. The store was being
-  changed by its own session on the evening of 2026-12-27 (a large delete, the indexing queue
-  paused), so reads for each stored section could not be measured; to be taken up when indexing
-  runs again.
+- Still open: the server's data disk with and without the vector store on it. What two ten-minute
+  readings and the log show (2026-12-27 and 28, read only) is that the store's load on the disk is
+  not in step with the indexing:
+
+  | When (UTC) | The store's reads a second | Its writes a second | Sections indexed a second | A batch's extraction (median) |
+  |---|---|---|---|---|
+  | 27th, 20:40 to 21:55, the disk test | about 300 | under 1 | 0.26 (0.66 in the test's half hour) | 466 s |
+  | The day before that | not sampled | not sampled | 2.28 | 0.9 s |
+  | 27th, 23:25, a large delete under way, indexing paused | 910 | 2 | 0 | - |
+  | 28th, 00:38, indexing resumed | 46 to 136 | 46 to 83 | 5.7 | 0.6 s |
+
+  Hour by hour the indexing went between 0.4 and 5.1 sections a second on the same files. So reads
+  for each section stored (14 in the last row, over a thousand in the first) is not a figure of the
+  system: the store has spells of heavy reading of its own, and the indexing nearly stops in them.
+  The model needs those spells as a part (how often, how long), which needs a series and not a
+  reading. One reading a minute is being kept for a day from 2026-12-28 00:50 UTC
+  (outside this repository); the model follows from it.
