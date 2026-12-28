@@ -317,3 +317,28 @@ def test_val2_calibration_closes_in_on_the_value_and_says_when_a_factor_cannot_f
     assert res["best"]["objective"]["mean"] <= rough["best"]["objective"]["mean"]
     notes = res["comparison"]["warnings"]
     assert not any(n.startswith("a.service_time ended") for n in notes)
+
+
+def test_ana7_waiting_has_a_price_at_one_place_only():
+    # ten one-hour jobs at once on one server: they wait 0 + 1 + ... + 9 = 45 h at srv, at 2 an hour = 90
+    m = shop({"components": {"srv": {"per_waiting_hour": 2}}})
+    r = m.run()
+    c = r.cost["components"]["srv"]
+    assert c["waiting_hours"] == pytest.approx(45) and c["waiting"] == pytest.approx(90) and c["total"] == pytest.approx(90)
+    assert r.cost["spend"] == pytest.approx(90)
+    assert "for waiting there" in analysis.report(r)
+    # by the minute is the same price; a second place whose wait is not priced adds nothing
+    d = shop({"components": {"srv": {"per_waiting_minute": 2 / 60}}}).to_dict()
+    d["components"].insert(2, {"name": "pack", "type": "Server", "params": {"service_time": "2 h"}})
+    d["connections"] = [{"from": "src", "to": "srv"}, {"from": "srv", "to": "pack"}, {"from": "pack", "to": "done"}]
+    assert Model.from_dict(d).run().cost["spend"] == pytest.approx(90)
+
+
+def test_ana7_waiting_for_a_shared_resource_or_at_a_turn_server_has_a_price():
+    # four one-hour jobs on a pool of two: two wait one hour each for the pool
+    m = shop({"resources": {"pool": {"per_waiting_hour": 3}}}, source={"count": 4, "work": "1 h", "kind": "job"},
+             server={"resource": "pool"}, resources={"pool": {"capacity": 2}})
+    assert m.run().cost["resources"]["pool"]["waiting"] == pytest.approx(6)
+    d = shop({"components": {"srv": {"per_waiting_hour": 2}}}).to_dict()
+    d["components"][1] = {"name": "srv", "type": "TurnServer", "params": {"service_time": "1 h"}}
+    assert Model.from_dict(d).run().cost["components"]["srv"]["waiting"] == pytest.approx(90)

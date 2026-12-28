@@ -12,7 +12,8 @@
 A component's or resource's `per_hour` is paid for each of its servers for each hour it is provided
 (on shift, when the Server keeps shifts; every hour otherwise), `per_busy_hour` for each server-hour
 spent serving, `per_item` for each item served. A Poller's `per_tick` is paid for every look it takes. A component's `per_left` is paid for each item that left
-it unserved (gave up waiting, turned away from the queue, or was sent away at closing). An item kind's `value` is earned when one completes
+it unserved (gave up waiting, turned away from the queue, or was sent away at closing). A component's or resource's
+`per_waiting_hour` is paid for each item for each hour it waits there, and nowhere else. An item kind's `value` is earned when one completes
 and `holding_per_hour` is paid for each item for each hour it is in the system, waiting or in service.
 Nothing is simulated differently: the same run is priced afterwards.
 """
@@ -25,10 +26,10 @@ from typing import Any
 from .errors import ModelError
 
 HOUR = 3600.0
-PLACE_KEYS = ("per_hour", "per_busy_hour", "per_item")
+PLACE_KEYS = ("per_hour", "per_busy_hour", "per_item", "per_waiting_hour")
 ITEM_KEYS = ("value", "holding_per_hour", "waiting_per_hour")
 PER_MINUTE = {"per_minute": "per_hour", "per_busy_minute": "per_busy_hour", "holding_per_minute": "holding_per_hour",
-              "waiting_per_minute": "waiting_per_hour"}        # a price by the minute, kept by the hour
+              "waiting_per_minute": "waiting_per_hour", "per_waiting_minute": "per_waiting_hour"}        # a price by the minute, kept by the hour
 NO_SERVERS = ("Source", "Sink")
 COMPONENT_KEYS = PLACE_KEYS + ("per_left", "per_tick", "per_billed_unit")
 ALLOWANCE_KEYS = ("included", "over_per_unit", "per_period")
@@ -319,6 +320,18 @@ def set_path(costs: dict | None, parts: list[str], value: Any) -> dict | None:
     return read(c)
 
 
+def _waiting(stats: dict) -> float:
+    """The mean number waiting at a component (its input queues, and a line it keeps itself) or for a resource."""
+    total = 0.0
+    for key in ("queue_length", "waiting", "queue"):
+        v = stats.get(key)
+        if isinstance(v, dict) and v.get("mean") is not None:
+            total += float(v["mean"])
+            if key == "waiting":
+                break                            # a resource reports one line, under either name
+    return total
+
+
 def _servers(stats: dict) -> float:
     cap = stats.get("capacity")
     return float(cap) if isinstance(cap, (int, float)) and cap else 1.0
@@ -352,6 +365,10 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
                "items": amounts.get("per_item", 0.0) * float(st.get("in_count" if st.get("type") == "Sink" else "out_count") or 0),
                "server_hours": provided if own else None, "busy_hours": worked if own else None}
         row["total"] = row["provided"] + row["busy"] + row["items"]
+        if "per_waiting_hour" in amounts:       # the wait at this one place has a price of its own
+            row["waiting_hours"] = _waiting(st) * hours
+            row["waiting"] = amounts["per_waiting_hour"] * row["waiting_hours"]
+            row["total"] += row["waiting"]
         if "per_left" in amounts:
             row["left"] = amounts["per_left"] * float(st.get("left") or 0)
             row["total"] += row["left"]
@@ -374,6 +391,10 @@ def compute(costs: dict | None, components: dict, resources: dict, items: dict, 
                "items": amounts.get("per_item", 0.0) * float(st.get("requests") or st.get("completed") or 0),
                "server_hours": provided, "busy_hours": worked}
         row["total"] = row["provided"] + row["busy"] + row["items"]
+        if "per_waiting_hour" in amounts:
+            row["waiting_hours"] = _waiting(st) * hours
+            row["waiting"] = amounts["per_waiting_hour"] * row["waiting_hours"]
+            row["total"] += row["waiting"]
         spend += row["total"]
         out["resources"][name] = row
     for name, amounts in (costs.get("allowances") or {}).items():

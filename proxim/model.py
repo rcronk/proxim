@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import copy
+import math
+from array import array as _array
 from pathlib import Path
 import time as _time
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import yaml
 
 from . import costing, yamlio
@@ -547,6 +550,7 @@ class SimContext:
         self.left: dict[str, int] = {}
         self.latency: dict[str, SampleMonitor] = {}
         self.waited: dict[str, SampleMonitor] = {}
+        self.done_at: dict[str, Any] = {}      # when each completion was, kind by kind, in step with `latency`
         self.since = engine.now          # where the statistics start: 0, then the end of the warm-up
         self.last_completion: float | None = None
 
@@ -578,6 +582,10 @@ class SimContext:
         self._wip(item.kind).decrement(self.engine.now)
         self.completed[item.kind] = self.completed.get(item.kind, 0) + 1
         self.latency.setdefault(item.kind, SampleMonitor()).add(self.engine.now - item.created)
+        at = self.done_at.get(item.kind)
+        if at is None:
+            at = self.done_at[item.kind] = _array("d")
+        at.append(self.engine.now)
         self.last_completion = self.engine.now
         if waited is not None:
             self.waited.setdefault(item.kind, SampleMonitor()).add(waited)
@@ -611,6 +619,51 @@ class SimContext:
             m.reset()
         for m in self.waited.values():
             m.reset()
+        self.done_at = {}
+
+
+_BUCKETS = (1, 5, 10, 30, 60, 300, 600, 900, 1800, 3600, 7200, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 7 * 86400,
+            14 * 86400, 28 * 86400, 91 * 86400, 364 * 86400)
+
+
+def timeline(since: float, now: float, done: dict, wip_series: list, most: int = 24) -> dict | None:
+    """The measured time cut into at most `most` equal spans on round clock times: in each, how many items
+    completed, how long those took, and how many were in the system on average."""
+    span = now - since
+    if span <= 0 or not any(len(at) for at, _lat in done.values()):
+        return None
+    bucket = next((b for b in _BUCKETS if span / b <= most), None) or span / most
+    first = math.floor(since / bucket) * bucket
+    edges = [first + i * bucket for i in range(int(math.ceil((now - first) / bucket - 1e-9)) + 1)]
+    if len(edges) < 3:
+        return None
+    lo = np.clip(np.asarray(edges[:-1], dtype=float), since, now)
+    hi = np.clip(np.asarray(edges[1:], dtype=float), since, now)
+    at = np.concatenate([np.asarray(a, dtype=float) for a, _l in done.values()])
+    lat = np.concatenate([np.asarray(l, dtype=float) for _a, l in done.values()])
+    which = np.clip(np.searchsorted(edges, at, side="left") - 1, 0, len(lo) - 1)   # done on the hour: in the hour before
+    inside = np.zeros(len(lo))
+    for series in wip_series:                       # each kind's step curve, integrated over each span
+        if not series:
+            continue
+        t = np.asarray([p[0] for p in series], dtype=float)
+        v = np.asarray([p[1] for p in series], dtype=float)
+        t_end = np.append(t[1:], now)
+        area = np.concatenate([[0.0], np.cumsum(v * (t_end - t))])      # area under the curve up to each change
+
+        def upto(x):
+            i = np.clip(np.searchsorted(t, x, side="right") - 1, 0, len(t) - 1)
+            return np.where(x <= t[0], 0.0, area[i] + v[i] * (np.minimum(x, now) - t[i]))
+        inside += upto(hi) - upto(lo)
+    rows = []
+    for i in range(len(lo)):
+        mine = lat[which == i]
+        seconds = float(hi[i] - lo[i])
+        rows.append({"start": float(lo[i]), "end": float(hi[i]), "completed": int(len(mine)),
+                     "latency_mean": float(mine.mean()) if len(mine) else None,
+                     "latency_p95": float(np.percentile(mine, 95)) if len(mine) else None,
+                     "in_system": float(inside[i] / seconds) if seconds > 0 else None})
+    return {"bucket": float(bucket), "rows": rows}
 
 
 def component_from_dict(d: dict) -> Component:
@@ -1097,7 +1150,9 @@ class Model:
             model_dict = self.to_dict()
         except ModelError:
             model_dict = None
-        return Results(model=self.name, model_dict=model_dict, duration=dur, warmup=warm, seed=seed,
+        over_time = timeline(ctx.since, now, {k: (ctx.done_at[k], ctx.latency[k].values) for k in ctx.done_at},
+                             [m.series() for m in ctx.wip.values()])
+        return Results(timeline=over_time, model=self.name, model_dict=model_dict, duration=dur, warmup=warm, seed=seed,
                        stop_reason=engine.stop_reason.value, event_count=engine.event_count, wall_seconds=wall,
                        end_time=now, measured_time=measured, components=components, resources=resources,
                        items=items, wip=wip, throughput=(total / measured) if measured > 0 else 0.0,

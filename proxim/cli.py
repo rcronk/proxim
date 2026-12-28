@@ -412,19 +412,32 @@ def cmd_experiment(a) -> int:
                 m.with_overrides(sc.overrides)
             except ProximError as e:
                 raise ProximError(f"scenario {sc.name!r}: {e}. Nothing was run") from None
+    derived = {}                            # --metric 'name=m["a"] / m["b"]': a figure worked out from the others
+    for i, met in enumerate(a.metric or []):
+        name, sep, expr = met.partition("=")
+        if sep and "m[" in expr:
+            derived[name.strip()] = expr.strip()
+            a.metric[i] = name.strip()
     if a.metric and a.replications * len(scenarios) > 2:
         # a misspelt metric is found on one run of the first scenario and one of the last, not after all of them
         seen: set[str] = set()
         for sc in {id(x): x for x in (scenarios[0], scenarios[-1])}.values():
             probe = m.with_overrides(sc.overrides) if sc.overrides else m
-            seen |= set(probe.run(duration=cfg.duration, warmup=cfg.warmup or 0.0, items=cfg.items, seed=a.seed,
-                                  log_level="off").metrics_flat())
+            flat = probe.run(duration=cfg.duration, warmup=cfg.warmup or 0.0, items=cfg.items, seed=a.seed,
+                             log_level="off").metrics_flat()
+            for expr in derived.values():
+                from .experiments import derived_metric
+                derived_metric(expr, flat)
+            seen |= set(flat) | set(derived)
         for met in a.metric:
             if met not in seen:
                 from .errors import MetricError, unknown_metric
                 raise MetricError(unknown_metric(met, seen) + f". Nothing else was run: this was found on one run of "
                                   f"{'the first and last scenarios' if len(scenarios) > 1 else 'the model'}")
     exp = run_experiment(m, scenarios, a.replications, cfg, base_seed=a.seed, parallel=not a.no_parallel)
+    for rs in exp.scenarios.values():
+        for name, expr in derived.items():
+            rs.derive(name, expr)
     metrics = a.metric or ["throughput"] + [k for k in next(iter(exp.scenarios.values())).metrics() if k.endswith("latency.mean")]
     if a.store:
         eid = ResultsStore(a.store).save_experiment(exp, m)
@@ -449,6 +462,9 @@ def cmd_experiment(a) -> int:
 def cmd_swap_compare(a) -> int:
     from .sil import swap_comparison, swap_report
     m = Model.load(a.model)
+    settings = _parse_overrides(getattr(a, "override", None))
+    if settings:                                # both sides of the comparison run with them
+        m = m.with_overrides(settings)
     swaps = _parse_swaps([a.swap])
     (component, replacement), = swaps.items()
     cfg = RunConfig(duration=a.duration, warmup=a.warmup, items=a.items)
@@ -1101,7 +1117,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sweep", action="append", help="path=v1,v2,... (repeatable; each on its own unless --grid)")
     p.add_argument("--grid", action="store_true", help="with several --sweep: every combination of their values")
     p.add_argument("--scenario", action="append", help="name:path=value;path=value (repeatable)")
-    p.add_argument("--metric", action="append", help="metric path to tabulate (repeatable)")
+    p.add_argument("--metric", action="append", help="metric path to tabulate (repeatable); or a figure of your own worked out from the "
+                                                        "others, as 'name=m[\"cost.spend\"] / m[\"items.job.completed\"]'")
     p.add_argument("--compact", action="store_true", help="one table: a row a scenario, a column a metric")
     p.add_argument("--store", default=None, help="SQLite file to persist results")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")

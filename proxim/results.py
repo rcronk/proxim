@@ -27,7 +27,8 @@ class Results:
                  components: dict[str, dict], resources: dict[str, dict], items: dict[str, dict],
                  wip: dict[str, dict], throughput: float, event_log=None,
                  last_completion: float | None = None, random_streams: int | None = None, cost: dict | None = None,
-                 levels: dict | None = None):
+                 levels: dict | None = None, timeline: dict | None = None):
+        self.timeline = timeline                    # the measured time in equal spans: completed, time taken, in the system
         self.levels = levels or {}                  # the model's levels: final, mean, max and a series each
         self.cost = cost                            # the run priced by the model's costs section, or None
         self.model = model
@@ -62,6 +63,8 @@ class Results:
             d["levels"] = self.levels
         if self.cost is not None:
             d["cost"] = self.cost
+        if self.timeline:
+            d["timeline"] = self.timeline
         if include_model:
             d["model_dict"] = self.model_dict
             if self.event_log is not None and self.event_log.rows():
@@ -132,4 +135,4 @@ class Results:
                    measured_time=d.get("measured_time", 0.0), components=d.get("components", {}),
                    resources=d.get("resources", {}), items=d.get("items", {}), wip=d.get("wip", {}),
                    throughput=d.get("throughput", 0.0), last_completion=d.get("last_completion"),
-                   random_streams=d.get("random_streams"), cost=d.get("cost"), levels=d.get("levels"))
+                   random_streams=d.get("random_streams"), cost=d.get("cost"), levels=d.get("levels"), timeline=d.get("timeline"))

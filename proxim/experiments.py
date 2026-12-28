@@ -107,6 +107,11 @@ class ReplicationSet:
     def metric(self, path: str) -> np.ndarray:
         return np.asarray([f.get(path, np.nan) for f in self.flat], dtype=float)
 
+    def derive(self, name: str, expr: str) -> None:
+        """A metric of the caller's own, worked out for each run from the others: m["cost.spend"] / m["items.job.completed"]."""
+        for f in self.flat:
+            f[name] = derived_metric(expr, f)
+
     def ci(self, path: str, level: float = 0.95) -> dict[str, Any]:
         return _ci(self.metric(path), level)
 
@@ -124,6 +129,16 @@ class ReplicationSet:
 
 
 on_progress = None      # set to fn(done, total, workers=1) to hear of each finished run of a batch (the CLI's "still running" note)
+
+
+def derived_metric(expr: str, flat: dict[str, float]) -> float:
+    from .errors import MetricError
+    from .expr import Expression, ExpressionError
+    try:
+        return float(Expression(expr).evaluate({"m": flat}))
+    except (ExpressionError, TypeError, ValueError) as e:
+        raise MetricError(f"metric expression {expr!r}: {e} (it reads the run's metrics as m[\"path\"], for example "
+                          f"m[\"cost.spend\"] / m[\"items.job.completed\"])") from None
 
 
 def _same_for_every_seed(result: dict) -> bool:

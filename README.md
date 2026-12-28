@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 730 tests).
+and each is traced to a test (`uv run pytest`, 739 tests).
 
 ## Install
 
@@ -236,7 +236,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 
 | Type | Ports | What it does |
 |---|---|---|
-| Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` for daily clock times. `burst` emits several items per arrival (a sync pushing many events); `profile` shapes arrivals over the day; `schedule` fires at clock times. `replay` is a list of the items themselves (work, size, priority, kind, attributes, and `at` for the time), in place of `interarrival`. |
+| Source | out | Generates items: interarrival distribution, kind, size, work, priority, attrs, count, start; `profile` (24 hourly weights) for a time-of-day pattern, or `schedule: ["07:07"]` (or on some days: `"mon-fri 07:07"`, `"sat,sun 09:00"`) for daily clock times. `burst` emits several items per arrival (a sync pushing many events); `profile` shapes arrivals over the day; `schedule` fires at clock times. `replay` is a list of the items themselves (work, size, priority, kind, attributes, and `at` for the time), in place of `interarrival`. |
 | Sink | in | Absorbs items, records end-to-end latency; a batch arriving here completes its members too, each measured from its own creation; can keep items for inspection. |
 | Server | in, out, failed | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart); `failure` probability or expression, failed items leave by `failed` (or `out` when unconnected). `shifts` for working hours and `uptime`/`downtime` for breakdowns: see Working hours and breakdowns below. |
 | TurnServer | in, out, left | One server shared between groups of items (`by`, the item's kind unless given) that works on one group at a time and stays with it while it has work: a disk head between two places, a lift, a machine with a changeover, a traffic light. `switch_time` is lost at each change; `max_wait` passes the turn to a group whose oldest item has waited that long, `max_stay` and `max_served` end a turn after a time or a number of items while another group waits. `holds` limits each group's line (the rest leave by `left`); `order: round` with `groups` gives a fixed round, and `when_idle: move_on` keeps the server going round when nothing waits (a polling loop). Reports `switches`, `switching_share`, and wait and time for each group. |
@@ -469,6 +469,9 @@ costs:
   Server keeps `shifts`, every hour otherwise. Hours broken down are still paid.
 - `per_busy_hour` is paid for each server-hour spent serving (energy, metered machine time).
 - `per_item` is paid for each item served.
+- `per_waiting_hour` (a component or a resource) is paid for each item for each hour it waits there, and
+  nowhere else: the queue at the till has a price, the queue at the warehouse does not. `per_waiting_minute`
+  is the same by the minute. An item kind's `waiting_per_hour` prices its wait everywhere.
 - `per_left` (a Server) is paid for each item that left it unserved: the sale lost, the call abandoned.
 - `per_tick` (a Poller) is paid for every look it takes, whether or not it finds anything: against
   an item's `holding_per_hour`, that is what polling more often buys and costs.
@@ -503,6 +506,14 @@ compare runs by the per-hour and per-item figures. An amount is overridden like 
 proxim experiment examples/machine_shop.yaml --duration "8 weeks" --warmup "1 week" \
     --sweep machines.capacity=2,3,4 --metric cost.net_per_hour --metric items.order.latency.mean
 ```
+
+A metric can be a figure of your own, worked out for each run from the others and compared like any
+other: `--metric 'per_order=m["cost.spend"] / m["items.order.completed"]'`.
+
+The report of a run has an **Over time** table: the measured time in up to 24 equal spans on round
+clock times, with how many items completed in each, how long those took (mean and 95th percentile)
+and how many were in the system on average. That is where a queue that builds through the morning,
+or a model that never settles, shows. The same figures are `timeline` in the results.
 
 **Where an amount comes from.** Any amount may be written with its source, and a guess with its
 range:

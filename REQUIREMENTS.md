@@ -2390,3 +2390,18 @@ limit on the wait (miss 0.38 against 0.61), 4 ms for one of our reads and 20 ms 
   The model needs those spells as a part (how often, how long), which needs a series and not a
   reading. One reading a minute is being kept for a day from 2026-12-28 00:50 UTC
   (outside this repository); the model follows from it.
+
+### From the left-open list: a price for one queue, the run over time, and three smaller ones (2026-12-28)
+
+| Left open by | Now | Test |
+|---|---|---|
+| Rounds 15 and 17: waiting could be priced only by the kind of item, everywhere at once | `per_waiting_hour` (or `per_waiting_minute`) on a component or a resource: each item-hour waited there, and nowhere else. It counts the line a TurnServer or a Seize keeps as well. A column "for waiting there" in the report. | `tests/test_costing.py::test_ana7_waiting_has_a_price_at_one_place_only`, `test_ana7_waiting_for_a_shared_resource_or_at_a_turn_server_has_a_price` |
+| Round 17 (emergency room, call centre): the report had only whole-run figures | An "Over time" table and `timeline` in the results: up to 24 equal spans on round clock times; completed, mean and 95th percentile of the time taken, mean in the system. Exact, from each completion's time and the full curve of items in the system. A completion on the hour counts in the hour before. | `tests/test_timeline.py` (four, worked by hand) |
+| Round 17: a `schedule` held every day | An entry may name its days: `mon-fri 07:00`, `sat,sun 09:00`. | `test_cmp_a_schedule_holds_on_some_days_only` |
+| Round 17: `experiment --metric` took only a path | `--metric 'name=m["a"] / m["b"]'`: worked out for each run, with intervals and comparisons like any other; a wrong path in it is found on the first run. | `test_exp_a_metric_of_ones_own_is_worked_out_from_the_others` |
+| `swap-compare --override` was accepted and not applied | Both sides run with the overrides. | `test_sil_swap_compare_runs_both_sides_with_the_overrides` |
+
+Still open from the same list: Take by priority; a Server both on shifts and holding a shared
+resource (wrap-up time); a Poller that only flushes; paired differences in the compact table; the
+timeline by kind and by hour of the week; retry as one part; a half-open breaker; progress
+totals; the optimizer's refine step one at a time; the default worker count not capped by memory.

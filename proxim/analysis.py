@@ -485,6 +485,37 @@ def latency_breakdown(results: Results | dict) -> dict[str, Any]:
     return out
 
 
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _clock(t: float, bucket: float, long_run: bool) -> str:
+    """A span's start as the model's clock has it (time 0 is Monday 00:00), or as a plain time for short spans."""
+    if bucket < 60:
+        return _f(float(t), "time")
+    day, rest = divmod(int(round(t)), 86400)
+    week = f"week {day // 7 + 1} " if long_run else ""
+    if bucket >= 7 * 86400:
+        return f"week {day // 7 + 1}"
+    hhmm = f" {rest // 3600:02d}:{rest % 3600 // 60:02d}" if bucket < 86400 else ""
+    return f"{week}{_DAYS[day % 7]}{hhmm}"
+
+
+def _over_time(r: Results) -> list[str]:
+    tl = r.timeline
+    if not tl or len(tl.get("rows") or []) < 3:
+        return []
+    bucket, rows = tl["bucket"], tl["rows"]
+    long_run = rows[-1]["end"] - rows[0]["start"] > 7 * 86400
+    out = []
+    for row in rows:
+        part = row["end"] - row["start"] < bucket * (1 - 1e-9)
+        out.append([_clock(row["start"], bucket, long_run) + (" (part)" if part else ""), str(row["completed"]),
+                    _f(row["latency_mean"], "time"), _f(row["latency_p95"], "time"),
+                    f"{row['in_system']:.3g}" if row["in_system"] is not None else "-"])
+    return ["## Over time", "", f"Spans of {_f(float(bucket), 'time')}; `timeline` in the results has the figures.", "",
+            _table(["from", "completed", "mean time in the system", "95th percentile", "in the system (mean)"], out), ""]
+
+
 def _f(v: Any, dim: str | None = None) -> str:
     if v is None:
         return "-"
@@ -540,7 +571,8 @@ def cost_lines(cost: dict | None) -> list[str]:
     lost = any("left" in c for c in (cost.get("components") or {}).values())    # someone prices an item that left
     polled = any("ticks" in c for c in (cost.get("components") or {}).values())
     billed = any("billed" in c for c in (cost.get("components") or {}).values())    # jobs billed in whole units
-    kinds = (("provided", "busy", "items") + (("left",) if lost else ()) + (("ticks",) if polled else ())
+    waited = any("waiting" in c for w in ("components", "resources") for c in (cost.get(w) or {}).values())
+    kinds = (("provided", "busy", "items") + (("waiting",) if waited else ()) + (("left",) if lost else ()) + (("ticks",) if polled else ())
              + (("billed",) if billed else ()))
     ledger = cost.get("ledger") or {}
 
@@ -567,7 +599,7 @@ def cost_lines(cost: dict | None) -> list[str]:
                             source(f"{where}.{name}")] if ledger else []))
     if rows:
         lines += [_table(["where", "server-hours provided", "server-hours busy", "for being there", "for being busy",
-                          "for items"] + (["for items that left"] if lost else []) + (["for polling"] if polled else []) + (["for billed units"] if billed else [])
+                          "for items"] + (["for waiting there"] if waited else []) + (["for items that left"] if lost else []) + (["for polling"] if polled else []) + (["for billed units"] if billed else [])
                          + ["total"] + (["share of spend", "the price is"] if ledger else []), rows), ""]
     if cost.get("levels"):
         more = [(k, n, h) for k, n, h in (("ordering", "orders", "orders"), ("bought", "ordered", "units ordered"),
@@ -671,6 +703,7 @@ def report(results: Results | dict, fmt: str = "markdown", title: str | None = N
     lines += [_table(["kind", "completed", "throughput", "latency mean", "p50", "p95", "p99", "max", "wait mean", "WIP mean",
                       "metric"], rows), ""]
     lines += cost_lines(r.cost)
+    lines += _over_time(r)
     lines += ["## Components", ""]
     rows = []
     for name, c in r.components.items():

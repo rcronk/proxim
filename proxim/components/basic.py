@@ -50,7 +50,8 @@ class Source(Component):
         "attrs": Param(kind="dict", description="per-item attributes: constants or distributions"),
         "profile": Param(kind="list", description="24 hourly weights (a day) or 168 (a week from Monday 00:00) shaping arrivals over the day; the mean rate stays "
                                                    "1/mean(interarrival) (time 0 is midnight)"),
-        "schedule": Param(kind="list", description="daily clock times ('07:07') to emit one item at; replaces interarrival"),
+        "schedule": Param(kind="list", description="clock times to emit one item at, every day ('07:07') or on some days "
+                                                    "('mon-fri 07:07', 'sat,sun 09:00'; time 0 is Monday 00:00); replaces interarrival"),
         "burst": Param("count", description="items per arrival (a count or a distribution; default 1): a sync that "
                                             "pushes several events at once"),
         "replay": Param(kind="list", description="the items themselves, in order, in place of interarrival: "
@@ -112,7 +113,12 @@ class Source(Component):
                 raise ModelError(f"{name}: profile weights must not all be zero")
         sched = self.values.get("schedule")
         if sched is not None:
-            self._schedule_offsets = sorted(_clock_to_seconds(t, name) for t in sched)
+            from .availability import _days
+            entries = []
+            for t in sched:                     # '07:07', or with the days it holds on: 'mon-fri 07:07'
+                days, _sep, clock = str(t).strip().rpartition(" ")
+                entries.append((_clock_to_seconds(clock, name), frozenset(_days(days.strip(), name, "schedule")) if days.strip() else None))
+            self._schedule_offsets = sorted(entries, key=lambda e: e[0])
             if not self._schedule_offsets:
                 raise ModelError(f"{name}: schedule must list at least one clock time")
 
@@ -293,9 +299,9 @@ class Source(Component):
         limit = self.param("count")
         day = 0
         while limit is None or self.generated < limit:
-            for off in self._schedule_offsets:
+            for off, days in self._schedule_offsets:
                 t = day * 86400.0 + off
-                if t < self.now:
+                if t < self.now or (days is not None and day % 7 not in days):
                     continue
                 yield self.timeout(t - self.now)
                 yield from self._emit(limit)
