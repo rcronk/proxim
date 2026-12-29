@@ -938,15 +938,23 @@ def experiment_compact(exp, metrics: list[str], title: str = "Experiment") -> st
     names = list(exp.scenarios)
     n = len(exp.scenarios[names[0]].seeds)
     rows = []
+    paired = {met: exp.comparisons(met) for met in metrics} if len(names) > 1 else {}
     for name in names:
         row = [name]
         for met in metrics:
             c = exp.scenarios[name].ci(met)
             dim = metric_dimension(met)
-            row.append(_f(c.get("mean"), dim) + (f" ± {_f(c['half_width'], dim)}" if n > 1 and c.get("half_width") else ""))
+            cell = _f(c.get("mean"), dim) + (f" ± {_f(c['half_width'], dim)}" if n > 1 and c.get("half_width") else "")
+            d = paired.get(met, {}).get(name)
+            if d and d.get("relative_change") is not None:      # against the base, run for run on the same seeds
+                sure = d.get("exact") or (d["n"] >= 2 and d["significant"])
+                cell += f" ({d['relative_change']:+.1%}{'' if sure else ' ?'})"
+            row.append(cell)
         rows.append(row)
+    against = (" In brackets: the change against the base, paired run for run; `?` marks one that is not "
+               "significant at 5%" + (" (one run each: none is tested)." if n < 2 else ".")) if paired else ""
     return "\n".join([f"# {title}", "", f"{len(names)} scenarios, {n} replication{'s' if n != 1 else ''} each; "
-                      f"means{' ± the 95% half-width' if n > 1 else ''}. The first scenario is the base.", "",
+                      f"means{' ± the 95% half-width' if n > 1 else ''}. The first scenario is the base.{against}", "",
                       _table(["scenario"] + metrics, rows), "", *_steady_notes(exp)])
 
 

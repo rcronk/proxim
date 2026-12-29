@@ -137,3 +137,25 @@ def test_refine_sends_the_neighbours_of_the_best_setting_to_the_workers_together
     assert 4 in sizes, "the four neighbours (two parameters, up and down) are one batch"
     rough = min(t["objective"]["mean"] for t in res["trials"] if t.get("phase") != "refine")
     assert res["best"]["objective"]["mean"] <= rough
+
+
+def test_compact_table_carries_the_paired_change_against_the_base():
+    from proxim import analysis
+    from proxim.experiments import Scenario, run_experiment
+    from proxim.model import Model
+    m = Model.from_dict({"name": "m", "components": [
+        {"name": "src", "type": "Source", "params": {"interarrival": {"dist": "exponential", "mean": 10}}},
+        {"name": "srv", "type": "Server", "params": {"service_time": {"dist": "exponential", "mean": 8}}},
+        {"name": "out", "type": "Sink"}], "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "out"}]})
+    metric = "components.out.latency.mean"
+    scenarios = [Scenario("base", {}), Scenario("faster", {"srv.service_time.mean": 4}), Scenario("same", {})]
+    exp = run_experiment(m, scenarios, 4, {"duration": 20000}, parallel=False)
+    text = analysis.experiment_compact(exp, [metric])
+    rows = {line.split("|")[1].strip(): line.split("|")[2].strip() for line in text.splitlines() if line.startswith("| ") and "scenario" not in line}
+    assert "(" not in rows["base"]
+    change = exp.comparisons(metric)["faster"]["relative_change"]
+    assert change < -0.5 and rows["faster"].endswith(f"({change:+.1%})"), "a sure change has no question mark"
+    assert rows["same"].endswith("(+0.0%)") or rows["same"].endswith("(+0.0% ?)")
+    assert "paired run for run" in text
+    one = analysis.experiment_compact(run_experiment(m, scenarios[:2], 1, {"duration": 20000}, parallel=False), [metric])
+    assert "?)" in one and "none is tested" in one

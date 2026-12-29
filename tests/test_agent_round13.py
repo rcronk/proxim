@@ -145,3 +145,25 @@ def test_small_amounts_keep_their_digits_and_billed_figures_their_units():
     assert money(0.024) == "0.024" and money(0.112, "USD") == "0.112 USD" and money(12.5) == "12.50" and money(0) == "0.00"
     assert metric_dimension("components.ci.billed_time") == "time"
     assert metric_dimension("cost.components.ci.billed_units") is None
+
+
+def test_a_poller_without_a_period_releases_only_at_a_flush():
+    # events at 5, 95 and 250 s; jobs flush at 105 and 300 s: nothing leaves at any other time
+    m = Model("f")
+    m.add(Source("ev", kind="event", replay=[{"at": 5}, {"at": 95}, {"at": 250}]))
+    m.add(Source("job", kind="job", replay=[{"at": 105}, {"at": 300}]))
+    m.add(Poller("p"))
+    m.add(Unbatch("u"))
+    m.add(Sink("z", keep_items=True)), m.add(Sink("jobs"))
+    for a, b in (("ev", "p"), ("job", "p.flush"), ("p.flushed", "u"), ("u", "z"), ("u.carrier", "jobs"), ("p", "z")):
+        m.connect(a, b)
+    r = m.run(duration=400, seed=0)
+    assert sorted(i["completed_at"] for i in r.components["z"]["items"]) == [105, 105, 300]
+    p = r.components["p"]
+    assert (p["flushed"], p["flushes"], p["released"], p["ticks"]) == (3, 2, 0, 0)
+
+    alone = Model("g")
+    alone.add(Source("ev", kind="event", interarrival=10.0)), alone.add(Poller("p")), alone.add(Sink("z"))
+    alone.connect("ev", "p"), alone.connect("p", "z")
+    with pytest.raises(Exception, match="give a period"):
+        alone.run(duration=50)

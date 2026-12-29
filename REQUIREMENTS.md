@@ -2522,3 +2522,14 @@ Two from the left-open list, both about running beside other work on a full mach
 
 Tests in `tests/test_experiments.py`: the cap by hand at 64, 3.2 and 0.1 GB and with the variable set, and
 the four neighbours of two parameters arriving as one batch.
+
+### A Poller that only flushes, and the paired change in the compact table (2026-12-29)
+
+Two more from the left-open list.
+
+- `Poller.period` is no longer required. Without it there are no ticks: `flush` must be connected (a clear
+  error when it is not), and what waits leaves only with an item arriving there. Hand case in
+  `tests/test_agent_round13.py`: events at 5, 95 and 250 s leave at flushes at 105 and 300 s, with 0 ticks.
+- `experiment --compact` showed means only. Each cell of a scenario other than the base now carries, in
+  brackets, its change against the base paired run for run on the same seeds, with `?` when that change is
+  not significant at 5% (and for every cell when there is one run each). `tests/test_experiments.py`.

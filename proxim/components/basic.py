@@ -1485,7 +1485,9 @@ class Poller(Component):
     outputs = ["out", "flushed"]
     optional_outputs = ("flushed",)
     params = {
-        "period": Param("time", required=True, description="time between ticks (may be a distribution)"),
+        "period": Param("time", description="time between ticks (may be a distribution); without one nothing leaves "
+                                           "by a tick and `flush` must be connected: only an item arriving there "
+                                           "takes what is waiting"),
         "offset": Param("time", default=0.0, description="time of the first tick"),
         "overhead": Param("time", default=0.0, description="time spent per busy tick before releasing items"),
         "mode": Param(kind="string", default="individual", choices=["individual", "batch"],
@@ -1549,6 +1551,11 @@ class Poller(Component):
                 raise ModelError(f"{self.full_name}: flush is connected, so flushed must be too (where the item that "
                                  f"took the waiting items goes)")
             self.engine.process(self._flush())
+        if self.values.get("period") is None:
+            if self.in_ports["flush"].queue is None:
+                raise ModelError(f"{self.full_name}: give a period (the time between ticks), or connect flush so that "
+                                 f"an item arriving there takes what is waiting")
+            yield self.engine.event()       # no ticks: only a flush takes anything
         offset = self.param("offset") or 0.0
         if offset > 0:
             yield self.timeout(offset)
