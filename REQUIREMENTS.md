@@ -2585,3 +2585,12 @@ The memory increase on the server, first reading (the NOMAD session's figures, 2
 from about 0.7 sections a second in the six hours before to 1.71 in the three hours after (2.03 in the
 first two, 1.16 in the third), with the store reading 187 times a second and its cache still filling. Not
 a steady state; the day of once-a-minute readings that began at 20:36 UTC is what it will be judged on.
+
+Quantized vectors, the open point (the NOMAD session, from the store's source at the server's version,
+2026-12-29, not measured): with scalar quantization on, an index build scores against the quantized
+vectors and not the originals. The originals are still read in an optimization, but in file order (the
+copy into the new segment, the encoding, a warm-up before the build). So the premise of the second option
+in the ranking is supported by the code: its random reads would go. Still unmeasured: fault counts, and
+that the quantized copy stays in memory at this version. The warm-up also bears on today's spells: each
+optimization first reads the whole new segment's vectors, and under a tight memory limit those pages can
+be gone again before the build uses them.
