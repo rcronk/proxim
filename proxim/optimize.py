@@ -10,7 +10,7 @@ import numpy as np
 
 from .errors import ProximError
 from .units import UnitError, to_base
-from .experiments import RunConfig, run_replications
+from .experiments import RunConfig, default_workers, run_replications
 from .expr import Expression, ExpressionError
 from .model import Model
 
@@ -310,7 +310,7 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
         # asked a batch at a time, so the batch's runs share the worker pool: the search learns a little less from
         # each trial than one at a time would, and takes a fraction of the time
         import os
-        batch = max(1, min(8, (workers or os.cpu_count() or 1) // max(1, replications))) if parallel else 1
+        batch = max(1, min(8, (workers or default_workers()) // max(1, replications))) if parallel else 1
         left = trials
         while left > 0:
             asked = [study.ask() for _ in range(min(batch, left))]
@@ -349,24 +349,26 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
         cur = min(start, key=lambda t: sign * t["objective"]["mean"])
         frac, used = 0.25, 0
         while used < refine and frac >= 0.01:
-            moved = False
+            # every neighbour of the best so far, one step up and one down in each parameter, goes to the workers at once
+            around = []
             for p in numeric:
                 for direction in (1, -1):
-                    if used >= refine:
-                        break
                     values = {**cur["params"], p.path: step(p, cur["params"][p.path], direction * frac)}
                     k = key(values)
-                    if k in seen or values[p.path] == cur["params"][p.path]:
+                    if k in seen or values[p.path] == cur["params"][p.path] or len(around) >= refine - used:
                         continue
                     seen.add(k)
-                    t = evaluate(values)
-                    t["phase"] = "refine"
-                    used += 1
-                    if t["feasible"] and t["objective"]["mean"] is not None \
-                            and sign * t["objective"]["mean"] < sign * cur["objective"]["mean"]:
-                        cur, moved = t, True
-                        break
-            if not moved:
+                    around.append(values)
+            better = None
+            for t in evaluate_many(around) if around else []:
+                t["phase"] = "refine"
+                used += 1
+                if t["feasible"] and t["objective"]["mean"] is not None \
+                        and sign * t["objective"]["mean"] < sign * (better or cur)["objective"]["mean"]:
+                    better = t
+            if better is not None:
+                cur = better
+            else:
                 frac /= 2
 
     feasible = [t for t in results if t["feasible"] and t["objective"]["mean"] is not None]

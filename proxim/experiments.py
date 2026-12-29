@@ -147,6 +147,28 @@ def _same_for_every_seed(result: dict) -> bool:
         c.get("type") == "ExternalCall" for c in (result.get("components") or {}).values())
 
 
+WORKER_GB = 0.5         # memory allowed for one worker process when the count is not given
+
+
+def default_workers(available_gb: float | None = None) -> int:
+    """Worker processes when none are asked for: one a processor, but no more than the free memory carries
+    (one for each WORKER_GB available), and PROXIM_WORKERS when that is set."""
+    asked = os.environ.get("PROXIM_WORKERS")
+    if asked:
+        try:
+            return max(1, int(asked))
+        except ValueError:
+            raise ModelError(f"PROXIM_WORKERS must be a whole number, got {asked!r}") from None
+    cpus = os.cpu_count() or 1
+    if available_gb is None:
+        try:
+            with open("/proc/meminfo") as f:
+                available_gb = next(int(line.split()[1]) for line in f if line.startswith("MemAvailable:")) / 2**20
+        except (OSError, StopIteration, ValueError):
+            return cpus
+    return max(1, min(cpus, int(available_gb / WORKER_GB)))
+
+
 def _execute(jobs: list[tuple[dict, dict, int, dict]], parallel: bool, workers: int | None,
              draws_at_random: bool = False) -> list[dict]:
     """Run the jobs and return their results in order. Jobs that differ only in their seed are run once when
@@ -203,7 +225,7 @@ def _run_jobs(jobs: list[tuple], parallel: bool, workers: int | None, tell) -> l
     if not can_fork or threading.active_count() > 1:
         # a forked child of a process with threads can inherit a lock that no thread of its own will release
         return _run_in_worker_processes(jobs, workers, tell)
-    with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("fork")) as pool:
+    with ProcessPoolExecutor(max_workers=workers or default_workers(), mp_context=multiprocessing.get_context("fork")) as pool:
         futures = [pool.submit(_run_one, *j) for j in jobs]
         done = 0
         for _ in as_completed(futures):
@@ -216,7 +238,7 @@ def _run_in_worker_processes(jobs: list[tuple], workers: int | None, tell) -> li
     """Fresh Python processes (python -m proxim._worker), one job at a time each, fed over pipes. A job that
     cannot cross (a callable in the model) or fails over there is run here instead, so a real error is raised
     here with its own traceback and a model that only this process can build still runs."""
-    n = max(1, min(workers or os.cpu_count() or 1, len(jobs)))
+    n = max(1, min(workers or default_workers(), len(jobs)))
     env = dict(os.environ)
     here = str(Path(__file__).resolve().parent.parent)
     env["PYTHONPATH"] = os.pathsep.join([here, *sys.path, env.get("PYTHONPATH", "")]).strip(os.pathsep)

@@ -2508,3 +2508,17 @@ this evidence.
   timed out), and the 58% of indexing time that is neither embedding nor writing split by where it waits.
 - First readings after the memory increase (7 minutes at 20:36 UTC): the store holds 6.1 GB against 3.6
   to 5.1 on the 28th, so the memory is being used. Too little to say more.
+
+### Worker processes within the free memory, and a refine step that uses them (2026-12-29)
+
+Two from the left-open list, both about running beside other work on a full machine.
+
+- The default number of worker processes was one a processor (24 here) whatever memory was free. It is now
+  also no more than one for each half gigabyte available (`experiments.default_workers`, read from
+  `/proc/meminfo`), and `PROXIM_WORKERS` sets it outright. `--workers` still wins.
+- The optimizer's refine step ran one setting at a time. It now sends every neighbour of the best setting
+  (one step up and one down in each numeric parameter) to the workers together and moves to the best of
+  them; the step halves when none is better. The budget (`refine`) counts settings as before.
+
+Tests in `tests/test_experiments.py`: the cap by hand at 64, 3.2 and 0.1 GB and with the variable set, and
+the four neighbours of two parameters arriving as one batch.

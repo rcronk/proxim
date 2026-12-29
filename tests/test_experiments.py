@@ -96,3 +96,44 @@ def test_replication_results_are_compact_but_complete():
     r = reps.results[0]
     assert "components" in r and "series" not in r["wip"]["req"]
     assert reps.results[0]["seed"] != reps.results[1]["seed"]
+
+
+def test_default_worker_count_is_capped_by_free_memory(monkeypatch):
+    import os
+    from proxim import experiments
+    from proxim.errors import ModelError
+    monkeypatch.delenv("PROXIM_WORKERS", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 24)
+    assert experiments.default_workers(available_gb=64) == 24          # a processor each
+    assert experiments.default_workers(available_gb=3.2) == 6          # one for each half gigabyte free
+    assert experiments.default_workers(available_gb=0.1) == 1
+    assert 1 <= experiments.default_workers() <= 24                    # read from the machine
+    monkeypatch.setenv("PROXIM_WORKERS", "3")
+    assert experiments.default_workers(available_gb=64) == 3
+    monkeypatch.setenv("PROXIM_WORKERS", "many")
+    with pytest.raises(ModelError, match="whole number"):
+        experiments.default_workers()
+
+
+def test_refine_sends_the_neighbours_of_the_best_setting_to_the_workers_together(monkeypatch):
+    from proxim import experiments, optimize as opt
+    from proxim.model import Model
+    m = Model.from_dict({"name": "m", "components": [
+        {"name": "src", "type": "Source", "params": {"interarrival": 10}},
+        {"name": "a", "type": "Server", "params": {"service_time": 4}},
+        {"name": "b", "type": "Server", "params": {"service_time": 4}},
+        {"name": "out", "type": "Sink"}],
+        "connections": [{"from": "src", "to": "a"}, {"from": "a", "to": "b"}, {"from": "b", "to": "out"}]})
+    sizes, real = [], experiments._execute
+
+    def counting(jobs, *a, **k):
+        sizes.append(len(jobs))
+        return real(jobs, *a, **k)
+    monkeypatch.setattr(experiments, "_execute", counting)
+    space = {"a.service_time": {"type": "float", "low": 1, "high": 8}, "b.service_time": {"type": "float", "low": 1, "high": 8}}
+    res = opt.optimize(m, space, "components.out.latency.mean", {"duration": 2000}, trials=4, method="random", parallel=False, refine=8)
+    refined = [t for t in res["trials"] if t.get("phase") == "refine"]
+    assert 0 < len(refined) <= 8
+    assert 4 in sizes, "the four neighbours (two parameters, up and down) are one batch"
+    rough = min(t["objective"]["mean"] for t in res["trials"] if t.get("phase") != "refine")
+    assert res["best"]["objective"]["mean"] <= rough
