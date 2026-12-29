@@ -133,3 +133,24 @@ def test_cmp20_a_fixed_round_and_a_line_that_holds_only_so_many():
     assert r.components["s"]["left"] == 6 and r.components["k"]["completed"] == 4
     with pytest.raises(ModelError, match="not one of groups"):
         two({"service_time": 1.0, "order": "round", "groups": ["a"]}).run(duration=5, seed=1)
+
+
+def test_data_disk_shared_with_the_stores_reading_fits_one_half_day_and_is_checked_on_the_next():
+    """A day of readings of a disk shared by indexing and a store's own reading: fitted on the first half-day."""
+    import importlib.util
+    import json
+    from pathlib import Path
+    path = Path(__file__).parent.parent / "examples" / "nomad_data_disk.py"
+    spec = importlib.util.spec_from_file_location("nomad_data_disk", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    seen = json.loads(mod.RECORDED.read_text())
+    assert not any(word in mod.RECORDED.read_text() for word in ("/srv", ".zim", "home-server"))
+    first, second = seen["halves"]
+    embed, disk_s, readers = mod.fit(first)
+    light, heavy = mod.rate(embed, disk_s), mod.rate(embed, disk_s, readers)
+    assert light == pytest.approx(first["light"]["sections_per_s"], rel=0.05)
+    assert heavy == pytest.approx(first["heavy"]["sections_per_s"], rel=0.10)
+    assert light == pytest.approx(second["light"]["sections_per_s"], rel=0.10)        # held out
+    assert heavy > 1.5 * second["heavy"]["sections_per_s"]                            # the miss on record: spells differ
+    assert light / seen["day_sections_per_s"] == pytest.approx(1.9, abs=0.15)

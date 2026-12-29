@@ -2405,3 +2405,46 @@ Still open from the same list: Take by priority; a Server both on shifts and hol
 resource (wrap-up time); a Poller that only flushes; paired differences in the compact table; the
 timeline by kind and by hour of the week; retry as one part; a half-open breaker; progress
 totals; the optimizer's refine step one at a time; the default worker count not capped by memory.
+
+### The server's data disk from a day of readings (2026-12-28)
+
+The data-disk model that waited for a day's series (see "Still open" under CMP-20). One read-only reading a
+minute for 24 hours (1,440 readings from 00:49 UTC on 28 December) of the disk's counters and the store's
+and the indexer's own I/O counters, set beside the sections embedded in the indexer's log. Only rates are
+kept: `examples/data/nomad_data_disk.json`. Nothing was run on the disk and nothing changed on the server.
+
+What the day shows:
+
+- The disk was 93 to 96% busy in every hour, whatever was going on.
+- It has two states. Light: the store reads about 50 times a second and writes 60 to 70, and indexing runs
+  at about 6 sections a second. Heavy: the store reads about 250 times a second, writes about 10, and
+  indexing drops to about 1. Reads and writes a minute move against each other (correlation -0.89), and the
+  busy time splits as about 3.1 to 3.5 ms a read and 11 to 12 ms a write.
+- Heavy spells took 62% of the day, in runs from 11 minutes to 7.5 hours. Nothing in the indexer's log
+  starts them. The rise in seconds a section with the size of the store that the earlier forecast fitted
+  as a slope (`nomad_fit.py`) is at least in part the growing share of these spells.
+- The whole day indexed 3.12 sections a second.
+
+The model (`examples/nomad_data_disk.py`): two indexing jobs go round `embed` and `disk`; the disk is a
+ProcessorSharingServer that in a spell also serves a fixed number of the store's readers. Disk time a
+section (140 ms) comes from the light minutes' counters; embedding time (50 ms) and readers (9) are fitted
+to the first half-day.
+
+| half-day | state | real sections a second | model | off by |
+|---|---|---|---|---|
+| first (fitted) | light | 6.15 | 6.07 | -1% |
+| first (fitted) | heavy | 1.31 | 1.26 | -4% |
+| second (held out) | light | 5.81 | 6.07 | +5% |
+| second (held out) | heavy | 0.69 | 1.26 | +84% |
+| second (held out) | both | 2.56 | 3.02 | +18% |
+
+- The answer it gives: with the store's reading off this disk there are no spells, and indexing runs at the
+  light rate all day, about 6 sections a second, 1.9 times the day's rate.
+- What it does not give: the gain from a quicker disk for indexing's own writes. The light rate is fitted
+  as well by a slow embedder whose writes do not wait, and the log's rate when the store was small was 6.7
+  a second, so the gain beyond 1.9 times may be small. Telling the two apart needs the embedder timed alone.
+- The miss on record: heavy spells are not all alike. In the second half-day the store read as much but
+  indexing got half as much. What is left for indexing in a spell is a small remainder of the disk, so a
+  small change in the store's share doubles or halves it. A fixed number of readers does not carry that.
+- Still open: what starts a spell (a question for the NOMAD session; the guess is the store's own optimizer),
+  and a spell as a part that switches on and off within one run rather than two runs weighted by minutes.

@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 739 tests).
+and each is traced to a test (`uv run pytest`, 740 tests).
 
 ## Install
 
@@ -1159,6 +1159,12 @@ A real part can show that the model lacks a part and not a number. A busy spinni
 second user's reads sooner the more of them there were, which no service time gives.
 `examples/disk_in_turns.py` models it as a `TurnServer` between the two users, fits it at two rates
 and comes within 7% of the real disk's mean at the three it was not fitted on.
+
+A day of a real system's counters can stand in where a test would disturb it. `examples/nomad_data_disk.py`
+takes one reading a minute of a disk shared by an indexer and a vector store, finds the store's spells of
+heavy reading (62% of the day), fits a shared disk to the first half-day and checks it on the second: the
+rate between spells is within 5%, the rate inside them is not (spells differ). Its answer is that indexing
+would run about 1.9 times as fast with the store's reading off that disk.
 
 A device on a serial line (a microcontroller, an instrument) stands in for a part with
 `device: /dev/ttyUSB0`: one line is written per item and one line read back. `send: "R {size}"`
