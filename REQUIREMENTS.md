@@ -2483,3 +2483,28 @@ head) and `fits` (the first in line whose amount is there goes past one that can
 all who wait are in one line at the Take and the choice is made again whenever an item comes or the level
 changes. `tests/test_take.py` checks both against cases worked by hand, beside the first-come result on the
 same arrivals.
+
+### What would make it faster on the hard disk: the options ranked (2026-12-29)
+
+The user's decision, relayed by the orchestrator session: nothing of NOMAD moves to the SSD; the question is
+what makes indexing and search work better with everything on the hard disk. Ranked from the day of
+readings, the model above and the NOMAD session's hour of request logs. The yardstick: the model was 18 to
+32% high on the half-day it was not fitted to, so a gain smaller than about a third is not recommended on
+this evidence.
+
+| Option | Expected gain in indexing | How sure | Cost | Verdict |
+|---|---|---|---|---|
+| More memory for the store's group (done 17:55 UTC 2026-12-29) | Up to 1.9 times if the spells go (3.12 to about 6 sections a second); with the model's miss, 1.4 to 1.9. Less if the vectors (about 7.1 GB) still do not fit beside the rest of the group. Shrinks again as the store grows | Medium; being measured for 24 hours | None beyond memory other services lose | First; wait for the readings |
+| Quantized vectors held in memory | The same ceiling, and it holds as the store grows (about 1.8 GB at 2.3 million points against 7.1 GB) | Medium: rests on the spells being index builds reading vectors at random, which fits but is not confirmed | One rewrite of every segment, a long spell by itself; a small loss of search accuracy | Second: if memory alone is partial, or before the store outgrows it |
+| No index builds while ingesting, one at the end | The same ceiling if the spells are index builds | Lower: the same unconfirmed cause, and the build at the end is one long spell | Search is slow until the build | Third: only when search is not needed during an ingest |
+| Bigger write batches | At most 1.3 times: writes to the store were 24% of the hour measured | The bound is firm, the gain inside it is not | A change to NOMAD | Not on this evidence: under the yardstick |
+| Fewer files at once | The model: one job 5.3 a second against 6.1 with two (-13%), three 6.4 (+5%) | Inside the model's error | None | No |
+| Indexing only between spells | About none: in a spell indexing gets about 1 a second anyway (a fifth of the day's total), and the store's work in a spell is fixed, so it ends about a fifth sooner | Low | Scheduling in NOMAD | No |
+| One optimizer thread | Sign unknown | None | None | No, unless tested |
+
+- Search is not in any of these readings. Memory and quantization are the two that also cut the random
+  reads a search makes; the others do nothing for it or slow it.
+- What would firm the ranking up: the store's optimizer state beside the disk readings (its status call
+  timed out), and the 58% of indexing time that is neither embedding nor writing split by where it waits.
+- First readings after the memory increase (7 minutes at 20:36 UTC): the store holds 6.1 GB against 3.6
+  to 5.1 on the 28th, so the memory is being used. Too little to say more.
