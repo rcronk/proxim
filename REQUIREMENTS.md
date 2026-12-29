@@ -2542,3 +2542,21 @@ kinds). A run of two weeks or more adds `timeline.hour_of_week`: for each of the
 00:00, the items completed in it over all the weeks and their mean time in the system; the report names
 the hour with most completed and the slowest. A completion exactly on the hour counts in the hour before,
 as in the spans. Hand cases in `tests/test_timeline.py`.
+
+### Retry as one part, and a breaker with a half-open state (2026-12-29)
+
+From the left-open list of round 17, where a retry was a FanOut and a Delay with the count kept by hand
+and a breaker could not be built at all (`proxim/components/retries.py`).
+
+- `Retry`: a failed attempt in, `again` or `gave_up` out. `attempts` (default 3), `backoff`, `factor`
+  (default 2), `max_backoff`, `jitter` (`full` or `none`). The tries are counted on the item
+  (`attrs.tries`), so a rule elsewhere can read them.
+- `Breaker`: closed, open, half open. It learns the outcome of a call by the call passing through its
+  `failed` or `passed` input on the way to wherever it was going. `trip_after` failures in a row open it;
+  after `open_for` it lets `trials` calls through and refuses the rest; only those trial calls decide
+  whether it closes or opens again. A pass while closed starts the count of failures again.
+
+`tests/test_retries.py` checks both against timelines worked by hand: waits of 2, 4 and 5 (capped) seconds;
+a call answered on its third try at 12 s; the breaker open at 5 s, half open at 15 s, closed at 17 s; a
+failed trial opening it again; two trials that must both pass. `examples/retry_storm.yaml` is left as it
+was (its figures are on record); the two parts replace four of its parts in a new model.

@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 751 tests).
+and each is traced to a test (`uv run pytest`, 755 tests).
 
 ## Install
 
@@ -240,6 +240,8 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | Sink | in | Absorbs items, records end-to-end latency; a batch arriving here completes its members too, each measured from its own creation; can keep items for inspection. |
 | Server | in, out, failed | `capacity` parallel servers or a shared resource; `service_time` or `item.work / speed`; priority, preemption (resume or restart); `failure` probability or expression, failed items leave by `failed` (or `out` when unconnected). `shifts` for working hours and `uptime`/`downtime` for breakdowns: see Working hours and breakdowns below. |
 | TurnServer | in, out, left | One server shared between groups of items (`by`, the item's kind unless given) that works on one group at a time and stays with it while it has work: a disk head between two places, a lift, a machine with a changeover, a traffic light. `switch_time` is lost at each change; `max_wait` passes the turn to a group whose oldest item has waited that long, `max_stay` and `max_served` end a turn after a time or a number of items while another group waits. `holds` limits each group's line (the rest leave by `left`); `order: round` with `groups` gives a fixed round, and `when_idle: move_on` keeps the server going round when nothing waits (a polling loop). Reports `switches`, `switching_share`, and wait and time for each group. |
+| Retry | in, again, gave_up | Asking again after a failure: a failed attempt waits `backoff`, `factor` times longer each time (no longer than `max_backoff`, drawn between 0 and that with `jitter: full`), and goes out by `again`; after `attempts` retries it leaves by `gave_up`. The count is `attrs.tries`. Reports `retried`, `gave_up`, `backoff`. |
+| Breaker | in, out, refused; failed, failed_out; passed, passed_out | A circuit breaker: calls pass from `in` to `out`, and what came of each is told by sending it through `failed` or `passed`. After `trip_after` failures in a row it is open for `open_for` and calls leave by `refused`; then half open: `trials` calls go through, and it closes if they all pass or opens again at one failure. Reports `opened`, `reopened`, `closed_again`, `refused`, `share_open`. |
 | ProcessorSharingServer | in, out | A bus, link or shared CPU: `rate` divided among items in service, work from `item.work` or `item.size`. `rates: [{for: 2h, rate: 1}, {for: 30m, rate: 0.2}]` changes the capacity over time, round and round (0 stops it). |
 | Delay | in, out | Delays every item independently (propagation, pickup latency). |
 | Queue | in, out | Explicit buffer with its own capacity and discipline. |
