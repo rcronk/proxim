@@ -512,8 +512,24 @@ def _over_time(r: Results) -> list[str]:
         out.append([_clock(row["start"], bucket, long_run) + (" (part)" if part else ""), str(row["completed"]),
                     _f(row["latency_mean"], "time"), _f(row["latency_p95"], "time"),
                     f"{row['in_system']:.3g}" if row["in_system"] is not None else "-"])
-    return ["## Over time", "", f"Spans of {_f(float(bucket), 'time')}; `timeline` in the results has the figures.", "",
-            _table(["from", "completed", "mean time in the system", "95th percentile", "in the system (mean)"], out), ""]
+    head = ["from", "completed", "mean time in the system", "95th percentile", "in the system (mean)"]
+    kinds = list(rows[0].get("by_kind") or {})
+    if 2 <= len(kinds) <= 6:                    # which kinds the completed were, a column each
+        head += kinds
+        for row, cells in zip(rows, out):
+            cells += [str(row["by_kind"][k]) for k in kinds]
+    lines = ["## Over time", "", f"Spans of {_f(float(bucket), 'time')}; `timeline` in the results has the figures.", "",
+             _table(head, out), ""]
+    week = [h for h in tl.get("hour_of_week") or [] if h["completed"]]
+    if len(week) > 1:
+        days = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+        def said(h):
+            return f"{days[h['hour'] // 24]} {h['hour'] % 24:02d}:00 ({h['completed']} completed, mean {_f(h['latency_mean'], 'time')})"
+        lines += [f"By hour of the week, over all the weeks: most completed from {said(max(week, key=lambda h: h['completed']))}, "
+                  f"slowest from {said(max(week, key=lambda h: h['latency_mean']))}; "
+                  f"`timeline.hour_of_week` has all 168.", ""]
+    return lines
 
 
 def _f(v: Any, dim: str | None = None) -> str:

@@ -622,6 +622,7 @@ class SimContext:
         self.done_at = {}
 
 
+WEEK = 7 * 86400
 _BUCKETS = (1, 5, 10, 30, 60, 300, 600, 900, 1800, 3600, 7200, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 7 * 86400,
             14 * 86400, 28 * 86400, 91 * 86400, 364 * 86400)
 
@@ -655,15 +656,28 @@ def timeline(since: float, now: float, done: dict, wip_series: list, most: int =
             i = np.clip(np.searchsorted(t, x, side="right") - 1, 0, len(t) - 1)
             return np.where(x <= t[0], 0.0, area[i] + v[i] * (np.minimum(x, now) - t[i]))
         inside += upto(hi) - upto(lo)
+    kinds = [k for k, (a, _l) in done.items() if len(a)]
+    per_kind = {k: np.bincount(np.clip(np.searchsorted(edges, np.asarray(done[k][0], dtype=float), side="left") - 1, 0, len(lo) - 1),
+                               minlength=len(lo)) for k in kinds} if len(kinds) > 1 else {}
     rows = []
     for i in range(len(lo)):
         mine = lat[which == i]
         seconds = float(hi[i] - lo[i])
-        rows.append({"start": float(lo[i]), "end": float(hi[i]), "completed": int(len(mine)),
-                     "latency_mean": float(mine.mean()) if len(mine) else None,
-                     "latency_p95": float(np.percentile(mine, 95)) if len(mine) else None,
-                     "in_system": float(inside[i] / seconds) if seconds > 0 else None})
-    return {"bucket": float(bucket), "rows": rows}
+        row = {"start": float(lo[i]), "end": float(hi[i]), "completed": int(len(mine)),
+               "latency_mean": float(mine.mean()) if len(mine) else None,
+               "latency_p95": float(np.percentile(mine, 95)) if len(mine) else None,
+               "in_system": float(inside[i] / seconds) if seconds > 0 else None}
+        if per_kind:
+            row["by_kind"] = {k: int(per_kind[k][i]) for k in kinds}
+        rows.append(row)
+    out = {"bucket": float(bucket), "rows": rows}
+    if span >= 2 * WEEK:            # two weeks or more: each hour of the week over all the weeks (hour 0 is Monday 00:00)
+        hour = (np.ceil(at / 3600.0).astype(int) - 1) % 168        # done on the hour: in the hour before
+        n = np.bincount(hour, minlength=168)
+        total = np.bincount(hour, weights=lat, minlength=168)
+        out["hour_of_week"] = [{"hour": h, "completed": int(n[h]), "latency_mean": float(total[h] / n[h]) if n[h] else None}
+                               for h in range(168)]
+    return out
 
 
 def component_from_dict(d: dict) -> Component:

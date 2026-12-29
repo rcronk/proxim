@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 749 tests).
+and each is traced to a test (`uv run pytest`, 751 tests).
 
 ## Install
 
@@ -513,7 +513,10 @@ other: `--metric 'per_order=m["cost.spend"] / m["items.order.completed"]'`.
 The report of a run has an **Over time** table: the measured time in up to 24 equal spans on round
 clock times, with how many items completed in each, how long those took (mean and 95th percentile)
 and how many were in the system on average. That is where a queue that builds through the morning,
-or a model that never settles, shows. The same figures are `timeline` in the results.
+or a model that never settles, shows. The same figures are `timeline` in the results. With more than one
+kind of item each span also says how many of each completed. A run of two weeks or more adds each hour
+of the week over all the weeks (`timeline.hour_of_week`), and the report names the hour with most
+completed and the slowest.
 
 **Where an amount comes from.** Any amount may be written with its source, and a guess with its
 range:

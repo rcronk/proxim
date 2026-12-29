@@ -2533,3 +2533,12 @@ Two more from the left-open list.
 - `experiment --compact` showed means only. Each cell of a scenario other than the base now carries, in
   brackets, its change against the base paired run for run on the same seeds, with `?` when that change is
   not significant at 5% (and for every cell when there is one run each). `tests/test_experiments.py`.
+
+### The timeline by kind and by hour of the week (2026-12-29)
+
+From the left-open list. Each span of `timeline` carries `by_kind` (how many of each kind completed) when
+more than one kind completed in the run, and the report's Over time table gains a column a kind (two to six
+kinds). A run of two weeks or more adds `timeline.hour_of_week`: for each of the 168 hours from Monday
+00:00, the items completed in it over all the weeks and their mean time in the system; the report names
+the hour with most completed and the slowest. A completion exactly on the hour counts in the hour before,
+as in the spans. Hand cases in `tests/test_timeline.py`.

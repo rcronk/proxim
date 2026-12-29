@@ -106,3 +106,34 @@ def test_sil_swap_compare_runs_both_sides_with_the_overrides(tmp_path, capsys):
     plain = json.loads(_cli(capsys, *args)[1])
     slow = json.loads(_cli(capsys, *args, "--override", "src.interarrival=20")[1])
     assert json.dumps(plain) != json.dumps(slow)                        # half the arrivals: both sides half as busy
+
+
+def test_ana_the_spans_say_which_kinds_completed():
+    # letters every hour from 1:00, parcels every two hours from 2:00, half an hour each on two clerks, for 6 hours
+    m = Model.from_dict({"components": [
+        {"name": "letters", "type": "Source", "params": {"interarrival": "1 h", "kind": "letter"}},
+        {"name": "parcels", "type": "Source", "params": {"interarrival": "2 h", "kind": "parcel"}},
+        {"name": "desk", "type": "Server", "params": {"service_time": "30 min", "capacity": 2}},
+        {"name": "done", "type": "Sink"}],
+        "connections": [{"from": "letters", "to": "desk"}, {"from": "parcels", "to": "desk"}, {"from": "desk", "to": "done"}]})
+    r = m.run(duration="6 h")
+    rows = r.timeline["rows"]
+    assert sum(row["by_kind"]["letter"] for row in rows) == 5 and sum(row["by_kind"]["parcel"] for row in rows) == 2
+    assert rows[5]["by_kind"] == {"letter": 1, "parcel": 0} and rows[9]["by_kind"] == {"letter": 1, "parcel": 1}   # 1:30 and 2:30
+    assert all(row["completed"] == sum(row["by_kind"].values()) for row in rows)
+    text = analysis.report(r)
+    assert "| in the system (mean) | letter | parcel |" in text
+    assert "by_kind" not in shop({"interarrival": "1 h"}).run(duration="6 h").timeline["rows"][0], "one kind: no split"
+
+
+def test_ana_each_hour_of_the_week_over_all_the_weeks():
+    # a job at 09:00 on Monday and on Thursday, each week for three weeks; Monday's take 1 h, Thursday's 2 h
+    r = shop({"schedule": ["mon 09:00", "thu 09:00"]},
+             {"service_time": {"expr": "3600 if now % 604800 < 86400 else 7200"}}).run(duration="21 d")
+    week = r.timeline["hour_of_week"]
+    assert len(week) == 168 and sum(h["completed"] for h in week) == 6
+    assert week[9] == {"hour": 9, "completed": 3, "latency_mean": pytest.approx(3600)}          # done at Mon 10:00: the hour from 09:00
+    assert week[3 * 24 + 10] == {"hour": 82, "completed": 3, "latency_mean": pytest.approx(7200)}  # done at Thu 11:00
+    text = analysis.report(r)
+    assert "most completed from Mon 09:00 (3 completed, mean 1 h)" in text and "slowest from Thu 10:00 (3 completed, mean 2 h)" in text
+    assert "hour_of_week" not in shop({"interarrival": "1 h"}).run(duration="6 h").timeline
