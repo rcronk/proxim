@@ -261,5 +261,74 @@
    "disk_busy_pct": 96,
    "disk_ms_per_read": 53.3
   }
+ ],
+ "spells": {
+  "about": "runs of minutes in order from the first reading: [heavy?, minutes]; heavy when the store's reads, averaged over 5 minutes, were over 115 a second",
+  "runs": [
+   [
+    true,
+    123
+   ],
+   [
+    false,
+    105
+   ],
+   [
+    true,
+    26
+   ],
+   [
+    false,
+    79
+   ],
+   [
+    true,
+    23
+   ],
+   [
+    false,
+    48
+   ],
+   [
+    true,
+    454
+   ],
+   [
+    false,
+    113
+   ],
+   [
+    true,
+    343
+   ],
+   [
+    false,
+    3
+   ],
+   [
+    true,
+    11
+   ],
+   [
+    false,
+    2
+   ],
+   [
+    true,
+    2
+   ],
+   [
+    false,
+    96
+   ],
+   [
+    true,
+    11
+   ]
+  ]
+ },
+ "half_day_sections_per_s": [
+  3.586,
+  2.65
  ]
 }

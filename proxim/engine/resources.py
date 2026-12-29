@@ -181,6 +181,14 @@ class ProcessorSharing:
             self._admit(job)
         return evt
 
+    def set_rate(self, rate: float) -> None:
+        """Change the capacity from now on; work in hand goes on at the new rate (0 stops it)."""
+        if rate < 0:
+            raise ValueError(f"processor-sharing resource {self.name!r}: rate must be >= 0")
+        self._update()
+        self.rate = float(rate)
+        self._reschedule()
+
     def _admit(self, job: _PSJob) -> None:
         now = self.engine.now
         self._update()
@@ -202,7 +210,7 @@ class ProcessorSharing:
 
     def _reschedule(self) -> None:
         self._gen += 1
-        if not self.jobs:
+        if not self.jobs or self.rate <= 0:
             return
         share = self.rate / len(self.jobs)
         nxt = min(self.jobs.values(), key=lambda j: j.remaining)

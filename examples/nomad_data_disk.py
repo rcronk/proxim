@@ -46,6 +46,16 @@ def rate(embed: float, disk_s: float, readers: int = 0, hours: float = 6) -> flo
     return r.components["embed"]["out_count"] * SECTIONS / r.end_time
 
 
+def day(embed: float, disk_s: float, share: float, runs: list, minutes: int) -> float:
+    """Sections a second over the first `minutes` of the day in one run: in a spell indexing has `share` of the disk."""
+    m = disk(embed, disk_s).to_dict()
+    part = next(c for c in m["components"] if c["name"] == "disk")
+    del part["params"]["rate"]
+    part["params"]["rates"] = [{"for": n * 60, "rate": share if heavy else 1} for heavy, n in runs]
+    r = Model.from_dict(m).run(duration=minutes * 60, seed=1)
+    return r.components["embed"]["out_count"] * SECTIONS / r.end_time
+
+
 def fit(first: dict) -> tuple[float, float, int]:
     """Disk seconds a section from the light minutes' counters, then embedding time and readers from the two rates."""
     light, heavy = first["light"], first["heavy"]
@@ -71,6 +81,14 @@ def main() -> None:
         print(f"| {name} | both, {share:.0%} heavy | {real:.2f} | {both:.2f} | {both / real - 1:+.0%} |")
     print(f"\nthe whole day indexed {seen['day_sections_per_s']:.2f} sections a second")
     print(f"with the store's reading off this disk (no spells): {light:.2f} a second, {light / seen['day_sections_per_s']:.1f} times the day's rate")
+    runs, total = seen["spells"]["runs"], sum(n for _, n in seen["spells"]["runs"])
+    half = total // 2
+    share = min((x / 100 for x in range(4, 41, 2)), key=lambda x: abs(day(embed, disk_s, x, runs, half) - seen["half_day_sections_per_s"][0]))
+    one, both = day(embed, disk_s, share, runs, half), day(embed, disk_s, share, runs, total)
+    two = (both * total - one * half) / (total - half)
+    print(f"\nthe day as one run, the disk's capacity for indexing dropping to {share:.0%} in each recorded spell (fitted to the first half):")
+    for name, real, model in (("first half", seen["half_day_sections_per_s"][0], one), ("second half, held out", seen["half_day_sections_per_s"][1], two)):
+        print(f"  {name}: real {real:.2f}, model {model:.2f} ({model / real - 1:+.0%})")
     print("how much faster a quicker disk for indexing's own writes would be is not in these readings: the same light rate is fitted\n"
           "as well by a slow embedder and writes that do not wait, and the log's early rate, with a small store, was 6.7 a second")
 

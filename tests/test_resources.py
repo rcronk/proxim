@@ -138,3 +138,37 @@ def test_res_a_server_on_a_shared_resource_reports_the_wait_for_it():
                          "connections": [{"from": "src", "to": "srv"}, {"from": "srv", "to": "done"}]})
     w = m.run().components["srv"]["wait"]
     assert (w["count"], w["mean"], w["max"]) == (4, 15, 30)
+
+
+def _changing(rates, work=1.0, n=1, **extra):
+    from proxim.model import Model
+    return Model.from_dict({"name": "m", "components": [
+        {"name": "src", "type": "Source", "params": {"interarrival": 0, "count": n}},
+        {"name": "disk", "type": "ProcessorSharingServer", "params": {"rates": rates, "work": work, **extra}},
+        {"name": "out", "type": "Sink", "params": {"keep_items": True}}],
+        "connections": [{"from": "src", "to": "disk"}, {"from": "disk", "to": "out"}]})
+
+
+def test_shared_server_capacity_changes_over_time_and_goes_round():
+    """Capacity 1 for 10 s, then 0.25 for 10 s, and round again: 25 units of work by hand."""
+    r = _changing([{"for": "10s", "rate": 1}, {"for": "10s", "rate": 0.25}], work=25).run(duration=100, seed=1)
+    # each 20 s round does 12.5 units: two rounds are 25 units at t = 40
+    assert r.components["out"]["items"][0]["completed_at"] == pytest.approx(40.0)
+    r = _changing([{"for": "10s", "rate": 1}, {"for": "10s", "rate": 0.25}], work=11).run(duration=100, seed=1)
+    assert r.components["out"]["items"][0]["completed_at"] == pytest.approx(14.0)      # 10 at rate 1, then 1 at 0.25
+    # two items share it: each gets half, so 22 units in all take the same 14 s as... 10 + 12 / 0.25 = 58 s
+    r = _changing([{"for": "10s", "rate": 1}, {"for": "100s", "rate": 0.25}], work=11, n=2).run(duration=100, seed=1)
+    assert [i["completed_at"] for i in r.components["out"]["items"]] == pytest.approx([58.0, 58.0])
+
+
+def test_shared_server_stands_still_at_rate_zero():
+    r = _changing([{"for": "5s", "rate": 2}, {"for": "1min", "rate": 0}], work=12).run(duration=200, seed=1)
+    assert r.components["out"]["items"][0]["completed_at"] == pytest.approx(66.0)      # 10 done, 60 s still, 1 s more
+
+
+def test_shared_server_rates_are_checked():
+    from proxim.errors import ModelError
+    for rates, extra, said in (([{"for": "5s"}], {}, "for: 2h, rate: 1"), ([{"for": 0, "rate": 1}], {}, "above 0"),
+                               ([{"for": 5, "rate": 0}], {}, "at least one"), ([{"for": 5, "rate": 1}], {"rate": 2}, "not both")):
+        with pytest.raises(ModelError, match=said):
+            _changing(rates, **extra).run(duration=1)

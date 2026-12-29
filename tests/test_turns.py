@@ -154,3 +154,5 @@ def test_data_disk_shared_with_the_stores_reading_fits_one_half_day_and_is_check
     assert light == pytest.approx(second["light"]["sections_per_s"], rel=0.10)        # held out
     assert heavy > 1.5 * second["heavy"]["sections_per_s"]                            # the miss on record: spells differ
     assert light / seen["day_sections_per_s"] == pytest.approx(1.9, abs=0.15)
+    runs, half = seen["spells"]["runs"], sum(n for _, n in seen["spells"]["runs"]) // 2
+    assert mod.day(embed, disk_s, 0.36, runs, half) == pytest.approx(seen["half_day_sections_per_s"][0], rel=0.05)   # one run, 15 spells

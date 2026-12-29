@@ -2448,3 +2448,29 @@ to the first half-day.
   small change in the store's share doubles or halves it. A fixed number of readers does not carry that.
 - Still open: what starts a spell (a question for the NOMAD session; the guess is the store's own optimizer),
   and a spell as a part that switches on and off within one run rather than two runs weighted by minutes.
+
+### A shared server whose capacity changes over time (2026-12-29)
+
+From the data-disk model's still-open list: a spell inside one run. `ProcessorSharingServer` takes
+`rates: [{for: 2h, rate: 1}, {for: 30m, rate: 0.2}]`, gone through in order and then again from the start;
+work in hand goes on at the new rate, and rate 0 stops it. `rate` and `rates` together are refused.
+Tests in `tests/test_resources.py` check completion times worked by hand (two rounds, two items sharing,
+a stop at rate 0) and the error messages.
+
+Used on the data disk: the 15 recorded spells of 2026-12-28 (`spells` in `examples/data/nomad_data_disk.json`)
+as one day's run, the disk's capacity for indexing dropping in each spell. Fitted to the first half-day the
+drop is to 36%; the first half is then 3.60 sections a second against 3.59 real, and the held-out second
+half 3.51 against 2.65 (+32%). The same miss as with two weighted runs, now from one run: spells are not
+all alike, and one depth for all of them does not carry the second half-day.
+
+What the NOMAD session found from logs and settings (2026-12-29, nothing run):
+
+- The store's logs do not record optimizer runs at the default level, so the cause of the spells is not
+  confirmed. The reading pattern fits index builds or segment merges over vectors that are not in memory.
+- The collection runs on the store's defaults. The group it runs in was at its memory limit (6.34 GB of
+  6.44 GB), and the raw vectors alone are about 7.1 GB.
+- In one hour, embedding took about 18% of the time and writes to the store about 24%; 58% was neither.
+  So removing the write cost alone gains at most about 1.3 times; the 1.9 times above needs extraction and
+  embedding to speed up too once the disk is not saturated. The model lumps that 58% into disk time.
+- The memory limit was raised at 17:55 UTC on 2026-12-29 (the user's decision, made through the NOMAD
+  session). A second day of once-a-minute readings began at 20:36 UTC to see whether the spells shrink.
