@@ -17,7 +17,7 @@ observe real system -> import measurements -> build calibrated model
 ```
 
 Status: v1.0. All "Must" requirements in [REQUIREMENTS.md](REQUIREMENTS.md) are implemented
-and each is traced to a test (`uv run pytest`, 755 tests).
+and each is traced to a test (`uv run pytest`, 758 tests).
 
 ## Install
 
@@ -226,7 +226,7 @@ required); `proxim metrics MODEL.yaml` lists every metric path a run of the mode
 | Composite | A component whose behavior is an internal topology; children can reference its parameters with `$name`. |
 | Item | The thing that flows: job, request, packet, box. Carries `kind`, `priority`, `size`, `work`, `attrs`, history. |
 | Connection | Output port to input port, with a queue: capacity, discipline (fifo, lifo, priority, random), block or drop on full. |
-| Resource | Shared capacity: exclusive, counted (N slots), processor sharing (rate split among users), with priority and preemption. |
+| Resource | Shared capacity: exclusive, counted (N slots), processor sharing (rate split among users), with priority and preemption. A counted or exclusive one can keep `shifts`, written like a Server's (`resources: {doctors: {capacity: 2, shifts: [{days: mon-fri, from: '08:00', to: '17:00'}]}}`): a unit going off duty finishes what it holds, and every part that uses the resource waits for the hours. |
 | Spec | A named parameter set for a component type with provenance (datasheet, measurement, estimate), stored as YAML. |
 | Model | Components, connections, resources. Lossless YAML round trip. |
 | Scenario / Experiment | A model plus overrides; N seeded replications per scenario with the same seeds across scenarios. |

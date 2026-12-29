@@ -128,6 +128,7 @@ class ReplicationSet:
         return cls(Scenario(sc["name"], sc.get("overrides", {}), sc.get("description", "")), d["seeds"], d["results"])
 
 
+expected_runs = None    # set by a command of several batches (a search) to the most runs it will make in all
 on_progress = None      # set to fn(done, total, workers=1) to hear of each finished run of a batch (the CLI's "still running" note)
 
 

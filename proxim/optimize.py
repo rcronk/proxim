@@ -232,6 +232,9 @@ def optimize(model: Model, space: dict | ParameterSpace, objective: Any, config:
     model_dict = model.to_dict()
     random_seen: list[bool] = []
     seeds = [base_seed + i for i in range(replications)]
+    from . import experiments as _exp
+    if _exp.on_progress is not None and _exp.expected_runs is None:     # for the "still running" note: the whole search
+        _exp.expected_runs = ((len(ps.grid()) if method == "grid" else trials) + max(0, refine)) * replications
 
     def evaluate_many(many: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Several settings at once: all their runs go to the worker pool together, so a search uses every core

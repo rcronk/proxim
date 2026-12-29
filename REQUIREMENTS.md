@@ -2560,3 +2560,28 @@ and a breaker could not be built at all (`proxim/components/retries.py`).
 a call answered on its third try at 12 s; the breaker open at 5 s, half open at 15 s, closed at 17 s; a
 failed trial opening it again; two trials that must both pass. `examples/retry_storm.yaml` is left as it
 was (its figures are on record); the two parts replace four of its parts in a new model.
+
+### A shared resource that keeps shifts, and the whole of a search in the progress note (2026-12-29)
+
+The last two of the left-open list.
+
+- A Server could be on shifts or use a shared resource, not both, so a doctor on shifts who is needed at
+  two places (to see a patient, and again to wrap up) could not be written. The hours now belong to the
+  resource: `resources: {doctors: {capacity: 2, shifts: [...]}}`, written like a Server's shifts, with
+  `capacity` a window for fewer on duty. A unit going off duty finishes what it holds and is then kept
+  from everyone until it is back. The resource reports `on_duty`, and its `utilization` is of the units on
+  duty. A Server's own `shifts` beside `resource` are still refused, with the same message.
+  Hand cases in `tests/test_resources.py`: a patient seen past the end of the shift whose wrap-up waits a
+  week less 4 h 20 min; two doctors, then one.
+- The "still running" note counted the runs of one batch. A search (`optimize`, and what uses it) now says
+  how many of at most how many runs in all are done and about how long they all need
+  (`experiments.expected_runs`). `tests/test_cli.py`.
+
+With these the left-open list of round 17 and of 2026-12-28 is closed. Older leftovers that remain, none
+asked for since: a shelf life for stock, an addition that waits for room, `--sweep` values with commas, a
+level rule that looks at the hour, NFR-4, MCP-2 schemas, GitLab child pipelines.
+
+The memory increase on the server, first reading (the NOMAD session's figures, 2026-12-29): indexing went
+from about 0.7 sections a second in the six hours before to 1.71 in the three hours after (2.03 in the
+first two, 1.16 in the third), with the store reading 187 times a second and its cache still filling. Not
+a steady state; the day of once-a-minute readings that began at 20:36 UTC is what it will be judged on.

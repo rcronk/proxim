@@ -1347,7 +1347,14 @@ def _batch_watch():
         # runs finish a pool-full at a time: count what is left in pool-fulls, not in runs
         w = max(1, min(workers, total))
         left = (now - state["batch_start"]) * -(-(total - done) // w) / -(-done // w)
-        more = f", {state['runs']} runs in all" if state["batches"] > 1 else ""
+        from . import experiments
+        most = experiments.expected_runs
+        if most and most > total and state["runs"] < most:      # a search of several batches: where it is in the whole
+            rest = elapsed * (most - state["runs"]) / state["runs"]
+            more = (f", {state['runs']} of at most {most} runs in all (about "
+                    f"{format_quantity(float(f'{rest:.2g}'), 'time')} more for them all)")
+        else:
+            more = f", {state['runs']} runs in all" if state["batches"] > 1 else ""
         print(f"still running after {format_quantity(elapsed, 'time')}: {done} of {total} runs of this batch done{more}; "
               f"about {format_quantity(float(f'{left:.2g}'), 'time')} more for this batch at this rate. Ctrl-C stops it and keeps nothing",
               file=sys.stderr, flush=True)
@@ -1370,6 +1377,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     finally:
         experiments.on_progress = None
+        experiments.expected_runs = None
 
 
 if __name__ == "__main__":

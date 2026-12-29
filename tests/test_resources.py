@@ -172,3 +172,45 @@ def test_shared_server_rates_are_checked():
                                ([{"for": 5, "rate": 0}], {}, "at least one"), ([{"for": 5, "rate": 1}], {"rate": 2}, "not both")):
         with pytest.raises(ModelError, match=said):
             _changing(rates, **extra).run(duration=1)
+
+
+def _clinic(shifts, arrivals, capacity=1):
+    return Model.from_dict({"name": "clinic", "resources": {"doctors": {"capacity": capacity, "shifts": shifts}}, "components": [
+        {"name": "patients", "type": "Source", "params": {"replay": [{"at": t} for t in arrivals], "kind": "patient"}},
+        {"name": "see", "type": "Server", "params": {"service_time": "30 min", "resource": "doctors"}},
+        {"name": "wrap", "type": "Server", "params": {"service_time": "15 min", "resource": "doctors"}},
+        {"name": "home", "type": "Sink", "params": {"keep_items": True}}],
+        "connections": [{"from": "patients", "to": "see"}, {"from": "see", "to": "wrap"}, {"from": "wrap", "to": "home"}]})
+
+
+def test_a_shared_resource_keeps_shifts_and_is_used_at_two_places():
+    """One doctor on Monday 08:00 to 12:00, needed to see a patient and again to wrap up."""
+    h = 3600
+    # A comes at 07:00: seen 08:00-08:30, wrapped up by 08:45. B comes at 11:50: seen until 12:20, past the end of
+    # the shift (what is begun is finished); the wrap-up then waits for the doctor until next Monday 08:00
+    r = _clinic([{"days": "mon", "from": "08:00", "to": "12:00"}], [7 * h, 11 * h + 50 * 60]).run(duration="8 d")
+    assert [i["completed_at"] for i in r.components["home"]["items"]] == pytest.approx([8.75 * h, 7 * 86400 + 8.25 * h])
+    doctors = r.resources["doctors"]
+    assert doctors["on_duty"]["mean"] == pytest.approx(8 / (8 * 24))         # two Mondays of 4 h in 8 days
+    assert doctors["in_use"]["mean"] * 8 * 24 == pytest.approx(1.5)          # 45 min for each patient
+    assert doctors["utilization"] == pytest.approx(1.5 / 8)
+    assert doctors["wait"]["max"] == pytest.approx(7 * 86400 - 4 * h - 20 * 60)
+
+
+def test_a_shared_resource_with_two_on_some_hours_and_shift_errors():
+    h = 3600
+    # two doctors 08:00-10:00, one 10:00-12:00, on Monday. Three patients at 08:00: two seen at once until 08:30.
+    # Then, in the order asked: the third is seen and the first wrapped up (by 08:45), the second wrapped up by 09:00
+    r = _clinic([{"days": "mon", "from": "08:00", "to": "10:00"}, {"days": "mon", "from": "10:00", "to": "12:00", "capacity": 1}],
+                [8 * h] * 3 + [10 * h] * 2, capacity=2).run(duration="1 d")
+    done = sorted(i["completed_at"] for i in r.components["home"]["items"])
+    assert done[:3] == pytest.approx([8.75 * h, 9 * h, 9.25 * h]) and len(done) == 5
+    assert done[3] >= 10.75 * h and done[4] >= done[3] + 0.25 * h            # after 10:00 one doctor: one at a time
+    assert r.resources["doctors"]["on_duty"]["max"] == 2 and r.resources["doctors"]["in_use"]["max"] == 2
+    again = Model.from_dict(_clinic([{"days": "mon", "from": "08:00", "to": "12:00"}], [7 * h]).to_dict())
+    assert again.to_dict()["resources"]["doctors"]["shifts"] == [{"days": "mon", "from": "08:00", "to": "12:00"}]
+    from proxim.errors import ModelError
+    with pytest.raises(ModelError, match="resource 'doctors'"):
+        _clinic([{"days": "mon", "from": "08:00", "to": "12:00", "capacity": 3}], [0])
+    with pytest.raises(ModelError, match="counted or exclusive"):
+        Model.from_dict({"name": "m", "resources": {"bus": {"kind": "processor_sharing", "rate": 1, "shifts": []}}, "components": []})

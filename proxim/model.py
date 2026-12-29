@@ -114,8 +114,8 @@ def _unrouted_values(fanout, flat) -> list[str]:
 
 MODEL_KEYS = ["name", "description", "library", "resources", "levels", "components", "connections", "costs"]
 RESOURCE_FIELDS = {
-    "counted": {"capacity": "count", "preemptive": None},
-    "exclusive": {"preemptive": None},
+    "counted": {"capacity": "count", "preemptive": None, "shifts": None},
+    "exclusive": {"preemptive": None, "shifts": None},
     "processor_sharing": {"rate": None, "max_users": "count"},
 }
 
@@ -774,7 +774,7 @@ class Model:
         self.connections = [c for c in self.connections if c.src != name and c.dst != name]
 
     def add_resource(self, name: str, kind: str = "counted", capacity: int | None = None, preemptive: bool = False,
-                     rate: Any = None, max_users: int | None = None) -> None:
+                     rate: Any = None, max_users: int | None = None, shifts: list | None = None) -> None:
         if name in self.resources:
             raise ModelError(f"duplicate resource name {name!r}")
         if kind not in RESOURCE_FIELDS:
@@ -786,6 +786,12 @@ class Model:
             spec["capacity"] = int(to_base(capacity if capacity is not None else 1, "count"))
         if kind in ("counted", "exclusive"):
             spec["preemptive"] = bool(preemptive)
+            if shifts is not None:      # the hours the resource keeps, written like a Server's shifts
+                from .components.availability import Calendar
+                Calendar(shifts, spec["capacity"], f"resource {name!r}")
+                spec["shifts"] = shifts
+        elif shifts is not None:
+            raise ModelError(f"resource {name!r}: shifts are for a counted or exclusive resource, not {kind}")
         if kind == "processor_sharing":
             if rate is None:
                 raise ModelError(f"resource {name!r}: processor_sharing needs a rate")
@@ -1087,6 +1093,9 @@ class Model:
                 ctx.resources[name] = ProcessorSharing(engine, name, spec["rate"], spec.get("max_users"))
             else:
                 ctx.resources[name] = CountedResource(engine, name, spec.get("capacity", 1), spec.get("preemptive", False))
+                if spec.get("shifts"):
+                    from .components.availability import Calendar
+                    ctx.resources[name].follow(Calendar(spec["shifts"], spec.get("capacity", 1), f"resource {name!r}"))
         for name, initial in self.levels.items():
             ctx.levels.define(name, initial, engine.now, self.level_resets.get(name), self.level_max.get(name))
         for name, ro in self.level_reorder.items():

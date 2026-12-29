@@ -152,3 +152,18 @@ def test_a_mistyped_metric_is_named_with_its_neighbours(tmp_path, capsys):
                  "--trials", "2"] + run) == 2
     assert "items.x.latency.mean" in capsys.readouterr().err
     assert main(["experiment", str(p), "--sweep", "s.capacity=1,2"] + run) == 0      # the default metrics are known ones
+
+
+def test_a_search_says_where_it_is_in_all_its_runs(tmp_path, capsys, monkeypatch):
+    """The note counted the runs of one batch only: a search of many batches gave no idea of the whole."""
+    import proxim.cli as cli
+    import proxim.experiments as experiments
+    p = tmp_path / "m.yaml"
+    p.write_text(MODEL)
+    monkeypatch.setattr(cli, "PROGRESS_AFTER", 0.0)
+    assert main(["optimize", str(p), "--objective", "items.x.latency.mean", "--duration", "200", "--trials", "6", "--replications", "2",
+                 "--method", "bayesian", "--space", "{s.service_time: {type: float, low: 0.5, high: 3}}", "--no-parallel",
+                 "--format", "json"]) == 0
+    err = capsys.readouterr().err
+    assert "of at most 12 runs in all (about " in err and "more for them all)" in err
+    assert experiments.expected_runs is None and experiments.on_progress is None

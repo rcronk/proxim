@@ -63,6 +63,33 @@ class CountedResource:
         self._granted: set = set()
         self._queued: set = set()
         self._t0: dict = {}
+        self.on_duty = None             # with a calendar: how many units are on duty over time
+
+    def follow(self, calendar) -> None:
+        """Keep the hours of `calendar` (.at(time) units on duty, .next_change(time)): a unit going off duty
+        finishes what it holds first and is then kept from anyone else until it is back."""
+        self.on_duty = LevelMonitor(self.engine.now, self.capacity)
+        self.engine.process(self._keep_hours(calendar))
+
+    def _keep_hours(self, calendar):
+        away: list = []                 # one request for each unit off duty, ahead of everyone in the line
+        while True:
+            now = self.engine.now
+            off = self.capacity - calendar.at(now)
+            while len(away) > off:
+                req = away.pop()
+                if req.triggered:
+                    self._res.release(req)
+                else:
+                    req.cancel()
+            while len(away) < off:
+                away.append(self._res.request(priority=float("-inf"), preempt=False) if self.preemptive
+                            else self._res.request(priority=float("-inf")))
+            self.on_duty.record(now, self.capacity - off)
+            change = calendar.next_change(now)
+            if change is None:
+                return
+            yield self.engine.timeout(change - now)
 
     @property
     def kind(self) -> str:
@@ -110,17 +137,22 @@ class CountedResource:
 
     def reset(self, now: float) -> None:
         self.in_use.reset(now)
+        if self.on_duty is not None:
+            self.on_duty.reset(now)
         self.queue.reset(now)
         self.wait.reset()
         self.preemptions = 0
         self.requests = 0
 
     def stats(self, now: float) -> dict:
+        duty = self.on_duty.time_weighted_mean(now) if self.on_duty is not None else None
         return {
             "kind": self.kind,
             "capacity": self.capacity,
             "preemptive": self.preemptive,
-            "utilization": self.in_use.time_weighted_mean(now) / self.capacity,
+            # of the units on duty, where the resource keeps hours: work finished after hours can take it past 1
+            "utilization": self.in_use.time_weighted_mean(now) / (duty if duty else self.capacity),
+            **({"on_duty": self.on_duty.summary(now)} if duty is not None else {}),
             "in_use": self.in_use.summary(now),
             "queue": self.queue.summary(now),
             "wait": self.wait.summary(),
