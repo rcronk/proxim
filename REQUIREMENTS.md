@@ -2474,3 +2474,12 @@ What the NOMAD session found from logs and settings (2026-12-29, nothing run):
   embedding to speed up too once the disk is not saturated. The model lumps that 58% into disk time.
 - The memory limit was raised at 17:55 UTC on 2026-12-29 (the user's decision, made through the NOMAD
   session). A second day of once-a-minute readings began at 20:36 UTC to see whether the spells shrink.
+
+### Take in an order of its own (2026-12-29)
+
+From the left-open list of round 17. `Take` gains `order`: `arrival` (the default, unchanged), `priority`
+(the waiting item with the lowest `item.priority` is served next, even one that came after the one at the
+head) and `fits` (the first in line whose amount is there goes past one that cannot be met). With either,
+all who wait are in one line at the Take and the choice is made again whenever an item comes or the level
+changes. `tests/test_take.py` checks both against cases worked by hand, beside the first-come result on the
+same arrivals.

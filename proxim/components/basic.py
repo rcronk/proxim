@@ -1215,9 +1215,16 @@ class Take(Component):
     outputs = ["out"]
     params = {"level": Param(kind="name", required=True, description="the level to take from"),
               "amount": Param(default=1, description="how much each item takes: a number, a distribution or an "
-                                                     "expression over the item")}
+                                                     "expression over the item"),
+              "order": Param(kind="string", default="arrival", choices=["arrival", "priority", "fits"],
+                             description="who is served next: `arrival` (first come, first served: the first waits for "
+                                         "its amount before any behind it is looked at), `priority` (the waiting item "
+                                         "with the lowest item.priority, even one that came later), or `fits` (the "
+                                         "first in line whose amount is there goes past one that cannot be met)")}
 
     def setup(self):
+        self._line = []                 # with an order of its own: (priority, seq, item, amount, since when)
+        self._came = None
         name = self.param("level")
         if name not in self.ctx.levels:
             raise ModelError(f"{self.full_name}: takes from {name!r}, which is not one of the model's levels "
@@ -1234,9 +1241,72 @@ class Take(Component):
         self.taken = 0.0
         self.short = 0
 
+    def _never(self, item, amount):
+        name, levels = self.param("level"), self.ctx.levels
+        if levels.next_reset(name, self.now) is not None and levels.start_of(name) < amount:
+            raise ModelError(f"{self.full_name}: item {item.id} needs {amount:g} of {name!r}, which goes "
+                             f"back to {levels.start_of(name):g} each period: it can never have that much")
+        if levels.holds(name) is not None and levels.holds(name) < amount:
+            raise ModelError(f"{self.full_name}: item {item.id} needs {amount:g} of {name!r}, which holds "
+                             f"at most {levels.holds(name):g}: it can never have that much")
+
+    def _in_its_own_order(self):
+        """`priority` or `fits`: everyone waits in one line here, and the next is chosen each time something changes."""
+        name, levels, by_priority = self.param("level"), self.ctx.levels, self.param("order") == "priority"
+        while True:
+            here = getattr(levels, name)
+            if by_priority:
+                pick = min(self._line, key=lambda e: e[:2], default=None)
+                if pick is not None and pick[3] > here:
+                    pick = None
+            else:
+                pick = next((e for e in self._line if e[3] <= here), None)
+            if pick is not None:
+                _, _, item, amount, asked = pick
+                self._line.remove(pick)
+                self.waiting.decrement(self.now)
+                if self.now > asked:
+                    self.short += 1
+                    if item.history and item.history[-1][2] is None:
+                        item.history[-1][1] = self.now
+                self.wait.add(self.now - asked)
+                levels.take(name, amount, self.now)
+                self.taken += amount
+                first = min(self._line, key=lambda e: e[:2] if by_priority else e[1], default=None)
+                self.head = (first[3], first[4]) if first else None
+                yield self.send("out", item)
+                continue
+            self._came = self.engine.event()
+            events = [self._came]
+            if self._line:
+                events.append(levels.changed(name))
+                left = levels.next_reset(name, self.now)
+                if left is not None:
+                    events.append(self.engine.timeout(left))
+            yield self.engine.any_of(events)
+
+    def _join_the_line(self):
+        name, by_priority, seq = self.param("level"), self.param("order") == "priority", 0
+        while True:
+            item = yield self.receive("in")
+            amount = float(self.sample("amount", item))
+            if amount < 0:
+                raise ModelError(f"{self.full_name}: an item cannot take {amount:g} of {name!r}; an amount is 0 or more")
+            self._never(item, amount)
+            seq += 1
+            self._line.append((item.priority, seq, item, amount, self.now))
+            self.waiting.increment(self.now)
+            first = min(self._line, key=lambda e: e[:2] if by_priority else e[1])
+            self.head = (first[3], first[4])
+            if self._came is not None and not self._came.triggered:
+                self._came.succeed()
+
     def process(self):
         name = self.param("level")
         levels = self.ctx.levels
+        if self.param("order") != "arrival":
+            self.engine.process(self._in_its_own_order())
+            yield from self._join_the_line()
         while True:
             item = yield self.receive("in")
             amount = float(self.sample("amount", item))

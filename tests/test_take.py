@@ -156,3 +156,28 @@ def test_cmp17_a_level_holds_only_so_much_and_the_rest_is_lost():
     assert m.with_overrides({"levels.stock": 0}).run(duration=30).levels["stock"]["lost"] == 2, "the override keeps the ceiling"
     with pytest.raises(ProximError, match="levels.stock: it starts at 9, above the most it holds .5."):
         Model.from_dict(shop([{"at": 0}], {"start": 9, "max": 5}))
+
+
+def test_take_by_priority_serves_the_most_urgent_waiting_item_first():
+    # nothing on the shelf; buyers at 0 (priority 5), 1 (priority 9) and 2 s (priority 1); one arrives at 10, 20 and 30 s
+    arrivals = [{"at": 0, "priority": 5, "attrs": {"who": "a"}}, {"at": 1, "priority": 9, "attrs": {"who": "b"}},
+                {"at": 2, "priority": 1, "attrs": {"who": "c"}}]
+    r = Model.from_dict(shop(arrivals, 0, refills=(10, 20, 30))).run(duration=40)
+    assert [(i["attrs"]["who"], i["completed_at"]) for i in r.components["sold"]["items"]] == [("a", 10), ("b", 20), ("c", 30)]
+    r = Model.from_dict(shop(arrivals, 0, take={"order": "priority"}, refills=(10, 20, 30))).run(duration=40)
+    assert [(i["attrs"]["who"], i["completed_at"]) for i in r.components["sold"]["items"]] == [("c", 10), ("a", 20), ("b", 30)]
+    take = r.components["take"]
+    assert (take["taken"], take["short"]) == (3, 3)
+    assert take["wait"]["mean"] == pytest.approx((8 + 20 + 29) / 3)
+    assert r.items["buyer"]["wait"]["mean"] == pytest.approx(19.0)
+
+
+def test_take_fits_lets_a_later_item_past_one_that_cannot_be_met():
+    # one on the shelf; the first buyer wants 3, the second 1, the third 1; two more arrive at 10 s
+    arrivals = [{"at": 0, "size": 3}, {"at": 1, "size": 1}, {"at": 2, "size": 1}]
+    first_come = Model.from_dict(shop(arrivals, 1, take={"amount": {"expr": "item.size"}}, refills=(10,), amount=2)).run(duration=40)
+    assert ends(first_come) == [10]                      # 3 at 10 s, and nothing is left for the two behind
+    r = Model.from_dict(shop(arrivals, 1, take={"amount": {"expr": "item.size"}, "order": "fits"}, refills=(10, 20), amount=2)).run(duration=40)
+    assert ends(r) == [1, 10, 20]                        # the second goes past at 1 s; at 10 s two arrive: the third; at 20 s the first has 3
+    stuck = Model.from_dict(shop(arrivals, 1, take={"amount": {"expr": "item.size"}, "order": "fits"})).run(duration=40)
+    assert stuck.components["take"]["stuck"]["amount"] == 3 and stuck.components["take"]["queue_length"]["current"] == 2
