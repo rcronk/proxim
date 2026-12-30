@@ -2605,15 +2605,15 @@ beside the 1,439 of the 28th, a minute counted heavy when the store reads 100 ti
 | sections a second in heavy / light minutes | 1.92 / 5.87 | 1.45 / 5.84 |
 | store reads a second in heavy / light minutes | 214 / 50 | 215 / 52 |
 | major page faults a second, whole group | 203 | 218 |
-| store's memory, mean | 4.1 GB | 6.7 GB |
+| store's memory, mean | 4.1 GiB | 6.7 GiB |
 | disk busy | 95% | 95% |
 
-So the increase did not make indexing faster: the store holds 2.6 GB more and faults as often. The first
+So the increase did not make indexing faster: the store holds 2.6 GiB more and faults as often. The first
 option of the ranking ("up to 1.9 times") is not borne out. That figure was what the model gives with no
 heavy spells at all, and the spells did not go; the last one of the day had run 969 minutes without a
-break when the readings ended (the longest on the 28th was 454). The group stood at 9.2 GB of its 9.5 GB
-limit at the end, 7.5 GB of it file cache, against raw vectors of 7.1 GB and growing, with the payload and
-index files besides: the vectors still do not fit. What the model had right is the two states: the light
+break when the readings ended (the longest on the 28th was 454). The group stood at 9.2 GB of its 9.7 GB
+limit at the end, 7.5 GB of it file cache, against raw vectors of 7.1 GB at the last count and more since,
+with the payload and index files sharing that cache: by these figures the vectors still do not all stay in. What the model had right is the two states: the light
 rate is unchanged (5.84 against 5.87), and its fitted state rates (6.07 and 1.26) at a 79% share give 2.27
 a second against the 2.39 measured (-5%, arithmetic, not a run). What it cannot say is how long a spell
 lasts, which is the store's own work and grows with the store. One day each side, and the store grew
