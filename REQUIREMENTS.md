@@ -2594,3 +2594,33 @@ in the ranking is supported by the code: its random reads would go. Still unmeas
 that the quantized copy stays in memory at this version. The warm-up also bears on today's spells: each
 optimization first reads the whole new segment's vectors, and under a tight memory limit those pages can
 be gone again before the build uses them.
+
+The memory increase judged on a day of readings (2026-12-30; 1,439 minutes from 20:36 UTC on the 29th,
+beside the 1,439 of the 28th, a minute counted heavy when the store reads 100 times a second or more):
+
+| | 28th (before) | 29th-30th (after) |
+|---|---|---|
+| sections indexed a second, whole day | 3.12 | 2.39 |
+| share of minutes heavy | 70% | 79% |
+| sections a second in heavy / light minutes | 1.92 / 5.87 | 1.45 / 5.84 |
+| store reads a second in heavy / light minutes | 214 / 50 | 215 / 52 |
+| major page faults a second, whole group | 203 | 218 |
+| store's memory, mean | 4.1 GB | 6.7 GB |
+| disk busy | 95% | 95% |
+
+So the increase did not make indexing faster: the store holds 2.6 GB more and faults as often. The first
+option of the ranking ("up to 1.9 times") is not borne out. That figure was what the model gives with no
+heavy spells at all, and the spells did not go; the last one of the day had run 969 minutes without a
+break when the readings ended (the longest on the 28th was 454). The group stood at 9.2 GB of its 9.5 GB
+limit at the end, 7.5 GB of it file cache, against raw vectors of 7.1 GB and growing, with the payload and
+index files besides: the vectors still do not fit. What the model had right is the two states: the light
+rate is unchanged (5.84 against 5.87), and its fitted state rates (6.07 and 1.26) at a 79% share give 2.27
+a second against the 2.39 measured (-5%, arithmetic, not a run). What it cannot say is how long a spell
+lasts, which is the store's own work and grows with the store. One day each side, and the store grew
+between them, so the drop from 3.12 to 2.39 is not shown to be the memory's doing; that nothing improved is.
+
+For the second option the NOMAD session measured on its development copy at the server's version (one run
+of each configuration, nothing run on the server): with `always_ram` the quantized copy is held in heap,
+86 MB for 100,000 vectors against 77 MB expected, so about 1.8 GB at 2.32 million points and 0.77 GB for
+each further million. It cannot be evicted as file cache can and counts against the group's limit. After
+this day it is the option that is left with a reason behind it: a copy of 1.8 GB fits where 7.1 GB did not.
